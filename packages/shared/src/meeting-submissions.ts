@@ -14,6 +14,7 @@ export interface PersonalMeetingSubmission {
   state: 'draft'|'submitted';
   text: string;
   canEdit: boolean;
+  canWithdraw: boolean;
   submittedAt: string|null;
   materials: PrivateMeetingMaterial[];
 }

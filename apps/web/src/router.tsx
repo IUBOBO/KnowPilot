@@ -24,6 +24,7 @@ const AdminTraceDetailPage = lazy(() => import('./pages/AdminTracePage.tsx').the
 const AsksPage = lazy(() => import('./pages/AsksPage.tsx').then((m) => ({ default: m.AsksPage })));
 const ChunkPage = lazy(() => import('./pages/ChunkPage.tsx').then((m) => ({ default: m.ChunkPage })));
 const CodePage = lazy(() => import('./pages/CodePage.tsx').then((m) => ({ default: m.CodePage })));
+const MyMeetingRecordPage = lazy(() => import('./pages/MyMeetingRecordPage.tsx'));
 const MeetingsPage = lazy(() => import('./pages/MeetingsPage.tsx'));
 const DocumentsPage = lazy(() => import('./pages/DocumentsPage.tsx').then((m) => ({ default: m.DocumentsPage })));
 const SearchPage = lazy(() => import('./pages/SearchPage.tsx').then((m) => ({ default: m.SearchPage })));
@@ -67,6 +68,7 @@ export const router = createBrowserRouter([
       { path: 'chunk/:chunkId', element: <ChunkPage /> },
       { path: 'search', element: <SearchPage /> },
       { path: 'meetings', element: <MeetingsPage /> },
+      { path: 'meetings/:id/submissions/:owner', element: <MyMeetingRecordPage /> },
       { path: 'meetings/:id', element: <MeetingsPage /> },
       { path: 'docs', element: <DocumentsPage /> },
       // 这三条是**旧入口的保底**。它们原先各自是一个页面组件，只是把材料类型锁死，

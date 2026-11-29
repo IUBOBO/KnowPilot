@@ -48,6 +48,13 @@ export const ROUTE_PERMISSIONS: readonly RoutePermission[] = [
   { method: 'PATCH', path: '/api/v1/meeting-groups/:group/series/:series/rule', rule: 'meeting.access' },
   { method: 'PATCH', path: '/api/v1/meeting-groups/:group/series/:series/occurrences/:occurrence', rule: 'meeting.access' },
 
+  { method: 'GET', path: '/api/v1/meeting-submissions', rule: 'meeting.access' },
+  { method: 'GET', path: '/api/v1/meetings/:occ/submissions/:owner', rule: 'meeting.access' },
+  { method: 'PUT', path: '/api/v1/meetings/:occ/submissions/:owner', rule: 'meeting.access' },
+  { method: 'POST', path: '/api/v1/meetings/:occ/submissions/:owner/materials', rule: 'meeting.access' },
+  { method: 'POST', path: '/api/v1/meetings/:occ/submissions/:owner/materials/:mid', rule: 'meeting.access' },
+  { method: 'GET', path: '/api/v1/meetings/:occ/submissions/:owner/materials/:mid/file', rule: 'meeting.access' },
+
   // ── 认证 ──────────────────────────────────────────────────
   // 登录必须公开（还没有会话），但要限流 —— 限流在 handler 里做，
   // 不属于"需要什么身份"这一类。

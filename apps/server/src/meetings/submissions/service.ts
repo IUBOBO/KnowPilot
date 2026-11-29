@@ -1,7 +1,7 @@
 import { createHash,randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
 import { AppError } from '@knowpilot/shared';
-import { PRIVATE_MATERIAL_MAX_BYTES, type PersonalMeetingSubmission, type PrivateMeetingMaterial } from '../../../../../packages/shared/src/meeting-submissions.ts';
+import { PRIVATE_MATERIAL_MAX_BYTES, type PersonalMeetingSubmission, type PrivateMeetingMaterial } from '@knowpilot/shared';
 import { assertSubmissionOpen } from '../instances.ts';
 import { withWriteTransaction,type Db } from '../../db/index.ts';
 
@@ -36,16 +36,18 @@ export function readSubmission(db:Db,occ:string,owner:string,viewer:string):Pers
     const row=load(db,occ,owner,viewer);
     const materials=db.prepare(`SELECT m.id,m.name,m.bytes,m.status,m.error,(f.material_id IS NOT NULL) AS available
       FROM meeting_materials m LEFT JOIN meeting_material_originals f ON f.material_id=m.id
-      WHERE m.occurrence_id=? AND m.owner_id=? ORDER BY m.rowid`).all(occ,owner);
+      WHERE m.occurrence_id=? AND m.owner_id=? AND (? OR m.status<>'withdrawn') ORDER BY m.rowid`).all(occ,owner,Number(owner===viewer));
     return {occurrenceId:occ,ownerId:owner,title:String(row.title),revision:Number(row.revision),
       state:row.state as PersonalMeetingSubmission['state'], text:String(row.text),submittedAt:row.submittedAt as string|null,
-      canEdit:owner===viewer && row.included===1 && row.active===1 && row.submission_open===1,
+      canWithdraw:owner===viewer && row.included===1 && row.active===1,
+      canEdit:owner===viewer && row.state==='draft' && row.included===1 && row.active===1 && row.submission_open===1,
       materials:materials.map(m=>({id:String(m.id),name:String(m.name),bytes:Number(m.bytes),status:m.status as PrivateMeetingMaterial['status'],error:m.error as string|null,available:m.available===1}))};
   });
 }
 function gate(db:Db,occ:string,owner:string,revision:unknown,withdraw=false) {
   const row=load(db,occ,owner,owner);
   if(row.revision!==revision)throw conflict('提交内容已变化，请重新加载。');
+  if(withdraw && (row.active!==1||row.included!==1))throw new AppError('permission_denied','历史提交仅供本人只读。');
   if(!withdraw)assertSubmissionOpen(db,occ,owner);
   if(!withdraw && row.state!=='draft')throw conflict('当前提交未开放编辑，请检查参与资格、提交窗口和草稿状态。');
   db.prepare('INSERT OR IGNORE INTO meeting_submissions(occurrence_id,owner_id) VALUES (?,?)').run(occ,owner);
@@ -103,7 +105,7 @@ export async function addMaterial(db:Db,occ:string,owner:string,revision:number,
 }
 export function changeMaterial(db:Db,occ:string,owner:string,id:string,revision:unknown,action:unknown){
   withWriteTransaction(db,()=>{
-    gate(db,occ,owner,revision);
+    gate(db,occ,owner,revision,action==='remove');
     if(action==='remove')remove(db,occ,owner,id);
     else if(action==='retry'){
       const r=db.prepare("UPDATE meeting_materials SET status='queued',error=NULL WHERE id=? AND occurrence_id=? AND owner_id=? AND status='failed' AND EXISTS(SELECT 1 FROM meeting_material_originals WHERE material_id=?)").run(id,occ,owner,id);

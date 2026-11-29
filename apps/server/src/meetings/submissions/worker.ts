@@ -40,14 +40,16 @@ function scratch(db:Db,cfg:AppConfig) {
   });
   return root;
 }
-async function parse(file:string,cfg:AppConfig):Promise<string>{
+async function parse(file:string,cfg:AppConfig,timeoutMs:number):Promise<string>{
   return new Promise((resolve,reject)=>{
     const child=fork(fileURLToPath(new URL('parse-child.ts',import.meta.url)),[file,cfg.ocrEnabled?'1':'0',String(cfg.ocrMaxPages)],{
+      env:Object.fromEntries(['SystemRoot','SystemDrive','WINDIR','PATH','TEMP','TMP','TMPDIR','LOCALAPPDATA','HOME','USERPROFILE'].flatMap(key=>
+        process.env[key]===undefined?[]:[[key,process.env[key]!]])),
       execArgv:['--max-old-space-size=256','--import','tsx'],stdio:['ignore','ignore','ignore','ipc'],windowsHide:true,
     });
     let data:string|undefined;
     let error='解析进程未正常完成。';
-    const timer=setTimeout(()=>{error='解析超时，请缩小文件后重试。';child.kill();},TIMEOUT);
+    const timer=setTimeout(()=>{error='解析超时，请缩小文件后重试。';child.kill();},timeoutMs);
     child.once('error',e=>{clearTimeout(timer);reject(e);});
     child.on('message',(msg:unknown)=>{
       if(typeof msg!=='object'||msg===null)return;
@@ -58,7 +60,7 @@ async function parse(file:string,cfg:AppConfig):Promise<string>{
     child.once('exit',code=>{clearTimeout(timer); if(code===0&&data!==undefined)resolve(data);else reject(new Error(error));});
   });
 }
-export async function runPrivateMaterialJob(db:Db,cfg:AppConfig):Promise<boolean> {
+export async function runPrivateMaterialJob(db:Db,cfg:AppConfig,timeoutMs=TIMEOUT):Promise<boolean> {
   const job=claim(db);
   if(!job)return false;
   let file:string|undefined;
@@ -66,7 +68,7 @@ export async function runPrivateMaterialJob(db:Db,cfg:AppConfig):Promise<boolean
     if(!['.pdf','.docx','.md','.txt'].includes(job.ext))throw new Error('不支持的材料格式。');
     file=join(scratch(db,cfg),job.token+job.ext);
     writeFileSync(file,job.content,{flag:'wx',mode:0o600});
-    const data=await parse(file,cfg);
+    const data=await parse(file,cfg,Math.min(TIMEOUT,Math.max(1,timeoutMs)));
     db.prepare("UPDATE meeting_materials SET blocks_json=?,status='ready',lease=NULL,expires_at=NULL WHERE id=? AND lease=? AND status='processing'").run(data,job.id,job.token);
   }catch(err){
     const reason=err instanceof Error && ['解析超时，请缩小文件后重试。','未能提取正文。','文件超过解析预算。','文件已加密，请提供解密副本。','解析失败，文件可能已损坏。'].includes(err.message)?err.message:'解析未完成，请重试或替换文件。';

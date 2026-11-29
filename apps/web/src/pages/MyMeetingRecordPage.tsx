@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { apiGet,apiPost,apiPut,apiUploadForm,isAbort,toApiError } from '../api.ts';
 import { useAuth } from '../auth.tsx';
-import type { PersonalMeetingSubmission,PrivateMeetingMaterial } from '../../../../packages/shared/src/meeting-submissions.ts';
+import type { PersonalMeetingSubmission,PrivateMeetingMaterial } from '@knowpilot/shared';
 
 const statusText:Record<PrivateMeetingMaterial['status'],string>={queued:'等待解析',processing:'解析中',ready:'解析完成',failed:'解析失败',withdrawn:'已移除'};
 export default function MyMeetingRecordPage(){
@@ -84,8 +84,8 @@ function Submission({occurrence,viewer,owner}:{occurrence:string;viewer:string;o
       {mine&&<p>可只写文字，也可只附材料。草稿仅自己可见，提交后授权导师可查看。附件在本地解析，不进入公共知识库。</p>}
       {edit?<label>本次科研进展与问题<textarea value={body} onChange={e=>setBody(e.target.value)} rows={7} maxLength={30000}/></label>:<p style={{whiteSpace:'pre-wrap'}}>{entry.text||'未填写文字。'}</p>}
       {edit&&<><button disabled={busy} onClick={()=>save('save')}>保存草稿</button> <button disabled={busy} onClick={()=>setConfirm({action:'submit'})}>提交给导师</button></>}
-      {mine&&entry.state==='submitted'&&<button disabled={busy} onClick={()=>setConfirm({action:'withdraw'})}>撤回提交</button>}
-      {mine&&!entry.canEdit&&<p>当前提交窗口或参与资格不允许编辑。</p>}
+      {entry.canWithdraw&&entry.state==='submitted'&&<button disabled={busy} onClick={()=>setConfirm({action:'withdraw'})}>撤回提交</button>}
+      {mine&&entry.state==='draft'&&!entry.canEdit&&<p>当前提交窗口或参与资格不允许编辑。</p>}
     </section><section className="card"><h2>私人材料</h2>
       {edit&&<div onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(!busy)setFile(e.dataTransfer.files[0]);}}>
         <label>{replacement?'选择替换文件':'选择或拖入一份材料'} <input type="file" accept=".pdf,.docx,.md,.txt" ref={input} disabled={busy} onChange={e=>setFile(e.target.files?.[0])}/></label>
@@ -98,7 +98,8 @@ function Submission({occurrence,viewer,owner}:{occurrence:string;viewer:string;o
         {m.available&&m.status!=='withdrawn'?<a className="link-btn" href={url+'/materials/'+m.id+'/file'}>下载原件</a>:<span>　原件不可下载</span>}
         {edit&&m.status!=='withdrawn'&&<>{m.status==='failed'&&m.available&&<button disabled={busy} onClick={()=>void perform(()=>apiPost(url+'/materials/'+m.id,{action:'retry',revision:entry.revision}),'已重新排队。')}>重试解析</button>}
         <button disabled={busy} onClick={()=>{setReplacement(m.id);setFile(undefined);input.current?.click();}}>替换</button>
-        <button disabled={busy} onClick={()=>setConfirm({action:'remove',material:m})}>移除</button></>}
+        </>}
+        {entry.canWithdraw&&m.status!=='withdrawn'&&<button disabled={busy} onClick={()=>setConfirm({action:'remove',material:m})}>移除</button>}
       </li>)}</ul>}
     </section></>}
     {confirm&&entry&&<section className="notice warn" role="alert"><p>{confirm.action==='remove'?'确认移除《'+confirm.material?.name+'》的原件和解析内容？':confirm.action==='submit'?'确认将当前文字和材料提交给授权导师？':'确认撤回提交并停止向导师展示？'}</p>
