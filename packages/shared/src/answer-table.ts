@@ -1,3 +1,5 @@
+import { answerInlineToken, mapAnswerProse } from './answer-math.ts';
+
 interface AnswerTableRow {
   line: string;
   cells: readonly string[];
@@ -6,8 +8,21 @@ interface AnswerTableRow {
 function cellsOf(line: string): string[] | null {
   const text = line.trim();
   if (!text.startsWith('|') || !text.endsWith('|')) return null;
-  const cells = text.slice(1, -1).split(/(?<!\\)\|/u);
-  return cells.length > 1 ? cells.map((cell) => cell.trim().replace(/\\\|/gu, '|')) : null;
+  const row = text.slice(1, -1);
+  const tokens = [...row.matchAll(answerInlineToken(false))];
+  const cells: string[] = [];
+  let start = 0;
+  let tokenIndex = 0;
+  for (const pipe of row.matchAll(/(?<!\\)\|/gu)) {
+    while (tokens[tokenIndex] !== undefined && tokens[tokenIndex]!.index + tokens[tokenIndex]![0].length <= pipe.index) {
+      tokenIndex += 1;
+    }
+    if (tokens[tokenIndex] !== undefined && tokens[tokenIndex]!.index <= pipe.index) continue;
+    cells.push(row.slice(start, pipe.index));
+    start = pipe.index + 1;
+  }
+  cells.push(row.slice(start));
+  return cells.length > 1 ? cells.map((cell) => mapAnswerProse(cell.trim(), (prose) => prose.replace(/\\\|/gu, '|'))) : null;
 }
 
 export function readAnswerTable(lines: readonly string[], start: number): {

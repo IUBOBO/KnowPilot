@@ -48,6 +48,14 @@ export const mainPdf = pdf([
   `${raster}\n${line(48, 724, 'Invisible OCR from the index.', 3)}`,
 ], '/PageLabels << /Nums [0 << /S /r >> 1 << /S /D /St 12 >>] >>');
 export const otherPdf = pdf([line(48, 724, 'Second document with independent text')]);
+export const formulaPdf = pdf([
+  line(48, 724, 'A selectable formula x = x is numbered \\(11\\).'),
+  [
+    line(48, 724, 'The equation on this page uses drawing commands only.'),
+    '1 w 220 660 m 235 675 l 235 660 m 220 675 l 244 664 m 260 664 l 244 670 m 260 670 l 267 660 m 282 675 l 282 660 m 267 675 l S',
+    line(520, 667, '\\(12\\)'),
+  ].join('\n'),
+]);
 
 const clip = '2 2 5 5 re W n';
 export const paintedPdf = pdf([

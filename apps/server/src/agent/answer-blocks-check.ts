@@ -206,7 +206,8 @@ const models = createLabModels();
 const fakeModel = models as unknown as { streamSimple: (model: Model<Api>) => AssistantMessageEventStream };
 const fixtureExcerpt = 'answerblockfixture 合成手册片段可供复验。';
 const backedSummary = fixtureExcerpt + ' [E1]';
-const ownBody = '定位到合成手册记录。[E1]';
+const ownBody = '定位到合成手册记录。[E1]\n\n' +
+  String.raw`\begin{equation} f([E9])=\frac{x^2}{2}\tag{11}\label{eq:fixture}\end{equation}`;
 
 try {
   db.prepare("INSERT INTO users (id,username,display_name,password_hash,role,created_at,updated_at) VALUES ('fixture','fixture','合成人员','unused','member',?,?)").run(now, now);

@@ -11,9 +11,11 @@ import { createLabModels } from '../../server/src/agent/models.ts';
 import { insertUser } from '../../server/src/auth/users.ts';
 import { loadConfig } from '../../server/src/config.ts';
 import { openDb } from '../../server/src/db/index.ts';
+import { chunkDocument } from '../../server/src/documents/chunk.ts';
+import { extractDocument } from '../../server/src/documents/extract.ts';
 import { matchPdfText } from '../src/components/evidence/pdf-text-match.ts';
 import { cases } from './fixtures/pdf-preview-cases.mjs';
-import { cjkPdf, layeredPdf, mainPdf, otherPdf, paintedPdf } from './fixtures/synthetic-pdf.mjs';
+import { cjkPdf, formulaPdf, layeredPdf, mainPdf, otherPdf, paintedPdf } from './fixtures/synthetic-pdf.mjs';
 
 const item = (str, x, y, width, hasEOL = false) => ({
   str, transform: [12, 0, 0, 12, x, y], dir: 'ltr', width, height: 12, hasEOL,
@@ -54,6 +56,17 @@ await Promise.all([
   writeFile(join(uploads, 'large.pdf'), ''),
 ]);
 await truncate(join(uploads, 'large.pdf'), 64 * 1024 * 1024 + 1);
+const formulaPath = join(root, 'formula-extraction.pdf');
+await writeFile(formulaPath, formulaPdf);
+const extracted = await extractDocument(formulaPath, { ocr: { enabled: true, maxPages: 1 } });
+const formulaChunks = chunkDocument(extracted.blocks);
+const selectable = formulaChunks.filter((chunk) => chunk.page === 1).map((chunk) => chunk.text).join(' ');
+const painted = formulaChunks.filter((chunk) => chunk.page === 2).map((chunk) => chunk.text).join(' ');
+assert.match(selectable, /x = x.*\(11\)/u);
+assert.match(painted, /\(12\)/u);
+assert.doesNotMatch(painted, /x\s*=\s*x/u);
+assert.equal(extracted.ocrPageCount, 0);
+console.log('PASS PDF extraction and chunk pages: selectable equation retained, vector-only formula has no text representation.');
 
 const now = new Date();
 const dbPath = join(root, 'reader.sqlite');

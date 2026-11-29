@@ -240,6 +240,13 @@ console.log('证据标记解析');
   check('不认小写 e', extractEvidenceIds('[e1]').length === 0);
   const del = removeEvidenceMarkers('甲[E1]乙[E9]丙', new Set(['E9']));
   check('只删指定编号', del.text === '甲[E1]乙丙' && del.removed[0] === 'E9');
+  const formula = String.raw`\begin{equation} f([E9])=\frac{x}{2}\tag{11}\label{eq:fixture}\end{equation}`;
+  const inline = String.raw`$\mathrm{P}[E9]$`;
+  const withMath = formula + ' [E1] [E9]\r\n段落内 ' + inline;
+  const verified = verifyAnswer(withMath, pool);
+  check('公式及标签原样保留，公式外仍校验引用', verified.answer === formula + ' [E1] \r\n段落内 ' + inline &&
+    verified.citations.length === 1 && verified.citations[0]?.id === 'E1');
+  check('公式内的变量不计为证据引用', extractEvidenceIds(formula + '\n' + inline).length === 0);
 }
 
 console.log('依据缺口行提取（回落路径）');

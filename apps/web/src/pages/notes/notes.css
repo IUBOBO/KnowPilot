@@ -6,6 +6,9 @@
 .notes-search, .notes-editor form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; margin-block: 0.75rem; }
 .notes-layout .field > input { min-width: 0; }
 .notes-editor textarea { resize: vertical; font-size: var(--reading-size); line-height: var(--reading-leading); }
+.notes-preview { min-width: 0; }
+.notes-preview > summary { color: var(--accent-ink); cursor: pointer; }
+.notes-preview > .ask-answer-copy { margin-block-start: .75rem; }
 .notes-editor li { overflow-wrap: anywhere; }
 .notes-layout .note-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .notes-editor [aria-label="继续研究"], .notes-editor [aria-label="关联问答与来源"] {

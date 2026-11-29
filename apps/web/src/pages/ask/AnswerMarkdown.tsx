@@ -1,85 +1,34 @@
-import { lazy, Suspense, type ReactNode } from 'react';
-import { evidenceMarker, extractEvidenceIds, readAnswerTable, type Citation } from '@knowpilot/shared';
+import { lazy, Suspense, useId, type ReactNode } from 'react';
+import {
+  answerInlineToken, evidenceMarker, extractEvidenceIds, mapAnswerProse, MAX_ANSWER_FORMULA_LENGTH,
+  readAnswerCodeFence, readAnswerDisplayMath, readAnswerTable, type Citation,
+} from '@knowpilot/shared';
 import { formatAnswerQueryTimes } from '../../format.ts';
 import { renderAnswerCitations, type CitationOpenContext } from './AnswerSources.tsx';
+import { answerEquations, equationLabels, prepareEquation, type EquationReference } from './answer-equations.ts';
 
-const MathFormula = lazy(() => import('./MathFormula.tsx'));
-const MAX_FORMULA_LENGTH = 4000;
+const MathFormula = lazy(() => import('./MathFormula.tsx').catch(() => ({
+  default: ({ raw }: { raw: string }) => <code className="ask-answer-math-source">{raw}</code>,
+})));
 const DETAILS_HEADING = /^##[ \t]+详细说明[ \t]*[：:]?[ \t]*$/u;
-const CODE_FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/u;
-const DISPLAY_OPEN = /^\s*(\$\$|\\\[)(.*)$/u;
-const INLINE_TOKEN = /\\(?<escaped>[*`\\$])|(?<ticks>`+)(?<code>[^`\r\n]+)\k<ticks>|\\\((?<paren>.+?)\\\)|(?<!\$)\$(?![\s$])(?<dollar>[^$\r\n]+?)(?<!\s)\$(?![\d$])|\*\*(?<strong>[^\r\n]+?)\*\*|(?<!\*)\*(?<emphasis>[^*\s][^*\r\n]*?)\*(?!\*)/gu;
+type EquationReferences = ReadonlyMap<string, EquationReference>;
 
-function readFence(lines: readonly string[], start: number) {
-  const opening = CODE_FENCE.exec(lines[start] ?? '');
-  if (opening === null) return null;
-  const marker = opening[1]!;
-  let end = start + 1;
-  for (; end < lines.length; end += 1) {
-    const closing = CODE_FENCE.exec(lines[end]!);
-    if (closing !== null && closing[1]!.startsWith(marker) && closing[2]!.trim() === '') break;
-  }
-  return { code: lines.slice(start + 1, end).join('\n'), end: end + 1 };
-}
-
-function readDisplayMath(lines: readonly string[], start: number) {
-  const opening = DISPLAY_OPEN.exec(lines[start] ?? '');
-  if (opening === null) return null;
-  const closing = opening[1] === '$$' ? '$$' : '\\]';
-  const body = [opening[2]!];
-  let length = opening[2]!.length;
-  for (let end = start; end < lines.length && length <= MAX_FORMULA_LENGTH; end += 1) {
-    const text = body.at(-1)!.trimEnd();
-    if (text.endsWith(closing)) {
-      body[body.length - 1] = text.slice(0, -closing.length);
-      const source = body.join('\n').trim();
-      return source === '' ? null : { source, end: end + 1 };
-    }
-    const next = lines[end + 1];
-    if (next !== undefined) {
-      body.push(next);
-      length += next.length + 1;
-    }
-  }
-  return null;
-}
-
-/** Apply text transforms only where answer Markdown can display citation markers. */
-export function mapAnswerProse(text: string, map: (prose: string) => string): string {
-  function inline(line: string): string {
-    let result = '';
-    let end = 0;
-    for (const token of line.matchAll(INLINE_TOKEN)) {
-      const start = token.index;
-      result += map(line.slice(end, start));
-      const { strong, emphasis } = token.groups!;
-      result += strong === undefined && emphasis === undefined ? token[0]
-        : strong !== undefined ? '**' + inline(strong) + '**' : '*' + inline(emphasis!) + '*';
-      end = start + token[0].length;
-    }
-    return result + map(line.slice(end));
-  }
-
-  const lines = text.split(/\r?\n/u);
-  const result: string[] = [];
-  for (let i = 0; i < lines.length;) {
-    const literal = readFence(lines, i) ?? readDisplayMath(lines, i);
-    if (literal === null) result.push(inline(lines[i++]!));
-    else {
-      result.push(...lines.slice(i, literal.end));
-      i = literal.end;
-    }
-  }
-  return result.join('\n');
-}
-
-function AnswerMath({ source, display = false }: { source: string; display?: boolean }) {
-  const formula = source.length > MAX_FORMULA_LENGTH
-    ? <code>{source}</code>
-    : <Suspense fallback={<code>{source}</code>}><MathFormula source={source} display={display} /></Suspense>;
-  return display
-    ? <div className="ask-answer-math-display" role="region" aria-label="回答公式" tabIndex={0}>{formula}</div>
-    : formula;
+function AnswerMath({ source, raw, display = false, standalone = false, equations }: {
+  source: string; raw: string; display?: boolean; standalone?: boolean; equations: EquationReferences;
+}) {
+  const fallback = <code className="ask-answer-math-source">{raw}</code>;
+  const prepared = source.length > MAX_ANSWER_FORMULA_LENGTH ? undefined : prepareEquation(source, equations);
+  const formula = prepared === undefined ? fallback : prepared.missing ? <>
+    {fallback} <span className="ask-answer-math-missing">公式主体缺失，请核对原文。</span>
+  </> : <Suspense fallback={fallback}>
+    <MathFormula source={prepared.rendered} raw={raw} display={display} scrollInline={!standalone} />
+  </Suspense>;
+  const target = standalone ? Array.from(equationLabels(source).keys(), (label) => equations.get(label))
+    .find((reference) => reference !== undefined) : undefined;
+  return standalone
+    ? <div className="ask-answer-math-display" id={target?.id} role="region" aria-label="回答公式"
+        data-answer-formula={raw} tabIndex={0}>{formula}</div>
+    : <span className="ask-answer-formula" data-answer-formula={raw}>{formula}</span>;
 }
 
 export function FinalAnswerBody({ text, byId, citationOpen }: {
@@ -87,12 +36,13 @@ export function FinalAnswerBody({ text, byId, citationOpen }: {
   byId: ReadonlyMap<string, Citation>;
   citationOpen?: CitationOpenContext;
 }) {
-  const sources = citationOpen === undefined ? { byId } : { byId, citationOpen };
+  const equations = answerEquations(text, useId());
+  const sources = citationOpen === undefined ? { byId, equations } : { byId, citationOpen, equations };
   const lines = text.split(/\r?\n/u);
   let detailAt = -1;
   for (let i = 0; i < lines.length;) {
-    const code = readFence(lines, i);
-    const math = code === null ? readDisplayMath(lines, i) : null;
+    const code = readAnswerCodeFence(lines, i);
+    const math = code === null ? readAnswerDisplayMath(lines, i) : null;
     const block = code ?? math;
     if (block !== null) {
       i = block.end;
@@ -120,22 +70,24 @@ export function FinalAnswerBody({ text, byId, citationOpen }: {
   );
 }
 
-export function AnswerBody({ text, byId, citationOpen }: {
-  text: string; byId: ReadonlyMap<string, Citation>; citationOpen?: CitationOpenContext;
+export function AnswerBody({ text, byId, citationOpen, equations: answerRefs }: {
+  text: string; byId: ReadonlyMap<string, Citation>; citationOpen?: CitationOpenContext; equations?: EquationReferences;
 }) {
   const lines = text.split(/\r?\n/u);
+  const prefix = useId();
+  const equations = answerRefs ?? answerEquations(text, prefix);
   const blocks: ReactNode[] = [];
   let start = 0;
 
   function addProse(end: number) {
     const prose = lines.slice(start, end).join('\n').trim();
-    if (prose) blocks.push(<p className="answer-body" key={start}>{renderAnswerInline(prose, byId, citationOpen)}</p>);
+    if (prose) blocks.push(<p className="answer-body" key={start}>{renderAnswerInline(prose, byId, equations, citationOpen)}</p>);
   }
 
   for (let i = 0; i < lines.length;) {
     const line = lines[i]!;
-    const fence = readFence(lines, i);
-    const math = fence === null ? readDisplayMath(lines, i) : null;
+    const fence = readAnswerCodeFence(lines, i);
+    const math = fence === null ? readAnswerDisplayMath(lines, i) : null;
     if (fence !== null) {
       addProse(i);
       blocks.push(
@@ -146,7 +98,12 @@ export function AnswerBody({ text, byId, citationOpen }: {
     }
     if (math !== null) {
       addProse(i);
-      blocks.push(<AnswerMath key={i} source={math.source} display />);
+      blocks.push(<AnswerMath key={i} source={math.source} raw={math.raw} display standalone equations={equations} />);
+      if (math.tail.trim() !== '') {
+        blocks.push(<p key={'formula-tail-' + i} className="answer-body">
+          {renderAnswerInline(math.tail.trimStart(), byId, equations, citationOpen)}
+        </p>);
+      }
       i = start = math.end;
       continue;
     }
@@ -159,18 +116,18 @@ export function AnswerBody({ text, byId, citationOpen }: {
       blocks.push(
         <div className="ask-table-scroll" key={'table-' + i} tabIndex={0} role="region" aria-label="回答表格">
           <table className="ask-answer-table" style={{ minWidth: table.headers.length * 7.5 + 'rem' }}>
-            <thead><tr>{table.headers.map((cell, col) => <th scope="col" key={col}>{renderAnswerInline(cell, byId, citationOpen)}</th>)}</tr></thead>
+            <thead><tr>{table.headers.map((cell, col) => <th scope="col" key={col}>{renderAnswerInline(cell, byId, equations, citationOpen)}</th>)}</tr></thead>
             <tbody>
               {table.rows.map((row, index) => {
                 const ids = extractEvidenceIds(row.line);
-                const cells = row.cells.map((cell) => cell.replace(evidenceMarker(), '').trim());
+                const cells = row.cells.map((cell) => mapAnswerProse(cell, (prose) => prose.replace(evidenceMarker(), '')).trim());
                 const coreColumn = cells.findIndex((cell, col) => cell !== '' && !/^(序号|行号|#)$/u.test(table.headers[col]!));
                 const markers = ids.map((id) => `[${id}]`).join(' ');
                 return (
                   <tr key={index}>
                     {cells.map((cell, col) => (
                       <td key={col}>
-                        {renderAnswerInline(cell, byId, citationOpen)}
+                        {renderAnswerInline(cell, byId, equations, citationOpen)}
                         {col === Math.max(0, coreColumn) && markers !== '' && <> {renderAnswerCitations(markers, byId, citationOpen)}</>}
                       </td>
                     ))}
@@ -187,7 +144,7 @@ export function AnswerBody({ text, byId, citationOpen }: {
       const listStart = i;
       const children: ReactNode[] = [];
       for (let row: ReturnType<typeof answerListItem> = item; row !== null && row.ordered === item.ordered; row = answerListItem(lines[i] ?? '')) {
-        children.push(<li key={i}>{renderAnswerInline(row.text, byId, citationOpen)}</li>);
+        children.push(<li key={i}>{renderAnswerInline(row.text, byId, equations, citationOpen)}</li>);
         i += 1;
       }
       blocks.push(item.ordered
@@ -195,7 +152,7 @@ export function AnswerBody({ text, byId, citationOpen }: {
         : <ul className="ask-answer-list" key={listStart}>{children}</ul>);
     } else if (heading !== null) {
       addProse(i);
-      blocks.push(<h3 className="ask-answer-heading" key={i}>{renderAnswerInline(heading[1]!, byId, citationOpen)}</h3>);
+      blocks.push(<h3 className="ask-answer-heading" key={i}>{renderAnswerInline(heading[1]!, byId, equations, citationOpen)}</h3>);
       i += 1;
     } else if (line.trim() === '') {
       addProse(i);
@@ -215,22 +172,32 @@ function answerListItem(line: string) {
   return match === null ? null : { ordered: match[1] !== undefined, ordinal: Number(match[1] ?? 1), text: match[2]! };
 }
 
-function renderAnswerInline(text: string, byId: ReadonlyMap<string, Citation>, citationOpen?: CitationOpenContext): ReactNode[] {
+function renderAnswerInline(text: string, byId: ReadonlyMap<string, Citation>, equations: EquationReferences, citationOpen?: CitationOpenContext): ReactNode[] {
   const nodes: ReactNode[] = [];
   let end = 0;
-  for (const token of text.matchAll(INLINE_TOKEN)) {
+  for (const token of text.matchAll(answerInlineToken())) {
     const start = token.index;
     if (start > end) nodes.push(<span key={end}>{renderAnswerCitations(formatAnswerQueryTimes(text.slice(end, start)), byId, citationOpen)}</span>);
-    const { escaped, code, paren, dollar, strong, emphasis } = token.groups!;
-    const formula = paren ?? dollar;
+    const { escaped, code, paren, dollar, displayDollar, displayBracket, ref, label, strong, emphasis } = token.groups!;
+    const display = displayDollar ?? displayBracket;
+    const formula = display ?? paren ?? dollar;
     if (escaped !== undefined) nodes.push(<span key={start}>{escaped}</span>);
     else if (code !== undefined) nodes.push(<code key={start}>{code}</code>);
-    else if (formula !== undefined) nodes.push(<AnswerMath key={start} source={formula} />);
-    else if (strong !== undefined) {
+    else if (formula !== undefined) {
+      nodes.push(<AnswerMath key={start} source={formula} raw={token[0]} display={display !== undefined} equations={equations} />);
+    } else if (ref !== undefined) {
+      const target = equations.get(label!);
+      if (target === undefined) nodes.push(<code key={start}>{token[0]}</code>);
+      else {
+        const number = target.tag ?? label!;
+        const rendered = ref === 'eqref' ? '（' + number + '）' : number;
+        nodes.push(<a key={start} className="ask-equation-ref" href={'#' + target.id} aria-label={'公式' + rendered}>{rendered}</a>);
+      }
+    } else if (strong !== undefined) {
       const bold = strong.trim();
-      nodes.push(bold ? <strong key={start}>{renderAnswerInline(bold, byId, citationOpen)}</strong> : <span key={start}>{token[0]}</span>);
+      nodes.push(bold ? <strong key={start}>{renderAnswerInline(bold, byId, equations, citationOpen)}</strong> : <span key={start}>{token[0]}</span>);
     } else if (emphasis !== undefined) {
-      nodes.push(<em key={start}>{renderAnswerInline(emphasis, byId, citationOpen)}</em>);
+      nodes.push(<em key={start}>{renderAnswerInline(emphasis, byId, equations, citationOpen)}</em>);
     }
     end = start + token[0].length;
   }

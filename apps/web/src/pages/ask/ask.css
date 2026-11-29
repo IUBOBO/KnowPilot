@@ -93,15 +93,33 @@
   padding: 10px 14px;
   color: var(--ink);
   text-align: center;
-  white-space: pre-wrap;
+  min-width: 0;
+  scroll-margin-block-start: 5rem;
 }
 
+.ask-answer-math-display .katex-display {
+  width: max-content;
+  min-width: 100%;
+  margin-block: .25rem;
+}
+.ask-answer-math-source {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ask-answer-math-missing {
+  display: block;
+  color: var(--warn-ink);
+  font-size: .875rem;
+}
+.ask-equation-ref { color: var(--citation-ink); }
+.ask-answer-formula { overflow-wrap: normal; }
 .ask-answer-math-inline {
   display: inline-block;
   max-inline-size: 100%;
   overflow-x: auto;
   vertical-align: middle;
 }
+.ask-answer-math-inline .katex { white-space: nowrap; }
 
 .ask-answer-math-inline:focus-visible,
 .ask-answer-code:focus-visible,
