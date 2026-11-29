@@ -11,6 +11,8 @@ import { createSession, SESSION_COOKIE } from '../auth/session.ts';
 import { loadConfig } from '../config.ts';
 import { migrate, openDb } from '../db/index.ts';
 import { MIGRATIONS } from '../db/migrations.ts';
+import { startDocumentIngestWorker } from '../documents/ingest-worker.ts';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createResearchNote, deleteResearchNote } from '../research-notes/repo.ts';
 import { insertAskRecord } from '../agent/records.ts';
 import { discoverMatch, recordAskDiscovery, recordDiscovery } from './discovery.ts';
@@ -55,8 +57,8 @@ restored.close();
 
 const { db, migration } = openDb(dbPath);
 assert.equal(migration.fromVersion, 37);
-assert.equal(migration.toVersion, 38);
-assert.deepEqual(migration.applied, ['v38:private-knowledge-discovery']);
+assert.equal(migration.toVersion, MIGRATIONS.at(-1)!.version);
+assert.deepEqual(migration.applied, MIGRATIONS.filter(({ version }) => version > 37).map(({ version, name }) => `v${version}:${name}`));
 assert.deepEqual(db.prepare('SELECT * FROM schema_migrations WHERE version<=37 ORDER BY version').all(), beforeRows);
 assert.equal(db.prepare('SELECT title FROM research_notes WHERE id=?').get(current.id)?.title, '旧库测试');
 assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
@@ -184,7 +186,17 @@ function upload(who: string) {
 const uploadUser = insertUser(db, 'g4-upload', 'member');
 const uploader = cookie(uploadUser);
 assert.equal((await upload(uploader)).status, 201);
-const uploadSuggestion = (await list(uploader)).items[0]!;
+const stopWorker = startDocumentIngestWorker(db, config);
+let uploadSuggestion;
+try {
+  for (let i = 0; uploadSuggestion === undefined && i < 100; i++) {
+    uploadSuggestion = (await list(uploader)).items[0];
+    if (uploadSuggestion === undefined) await delay(25);
+  }
+} finally {
+  await stopWorker();
+}
+assert(uploadSuggestion);
 assert.equal(uploadSuggestion.source.kind, 'document');
 const malformedPreview = '合成的无效问答摘要正文含控制字符用于回归测试。\u0000无效标记';
 insertAskRecord(db, {

@@ -83,6 +83,9 @@ export const ROUTE_PERMISSIONS: readonly RoutePermission[] = [
   { method: 'POST', path: '/api/v1/documents', rule: 'material.upload' },
   { method: 'GET', path: '/api/v1/documents', rule: 'knowledge.read' },
   { method: 'POST', path: '/api/v1/documents/:id/reindex', rule: 'material.manage' },
+  { method: 'GET', path: '/api/v1/document-ingest-jobs', rule: 'material.upload' },
+  { method: 'GET', path: '/api/v1/document-ingest-jobs/:id', rule: 'material.upload' },
+  { method: 'POST', path: '/api/v1/document-ingest-jobs/:id/retry', rule: 'material.upload' },
 
   // ── 检索与原文（阶段 1/2）──────────────────────────────────
   { method: 'GET', path: '/api/v1/search', rule: 'knowledge.read' },

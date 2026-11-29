@@ -11,7 +11,7 @@
  * 只把行插成 uploaded，索引成功后才由 ingest 置 ready。
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { extname, join, relative } from 'node:path';
 import { AppError, MATERIALS, type Material } from '@knowpilot/shared';
 import { embeddingModelKey, type AppConfig } from '../config.ts';
@@ -121,7 +121,14 @@ export async function prepareDocumentUpload(cfg: AppConfig, input: UploadInput):
   const absPath = join(cfg.uploadDir, `${contentHash}${ext}`);
   function storeOriginal() {
     mkdirSync(cfg.uploadDir, { recursive: true });
-    if (!existsSync(absPath)) writeFileSync(absPath, buf);
+    if (existsSync(absPath)) return;
+    const pending = join(cfg.uploadDir, `.${randomUUID()}.upload`);
+    try {
+      writeFileSync(pending, buf, { flag: 'wx', flush: true });
+      renameSync(pending, absPath);
+    } finally {
+      rmSync(pending, { force: true });
+    }
   }
 
   // 存【相对仓库根】的路径，不是绝对路径也不是相对 cwd 的路径：

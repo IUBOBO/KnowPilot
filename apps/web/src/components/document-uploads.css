@@ -1,0 +1,26 @@
+.document-jobs-trigger { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.document-jobs-panel-actions { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.document-jobs-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.document-jobs-item {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px 10px;
+  padding: 11px 12px; border: 1px solid var(--line); background: var(--surface); border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.document-jobs-item > p, .document-jobs-item > progress, .document-job-actions { grid-column: 1 / -1; margin: 0; }
+.document-jobs-item > progress { width: 100%; accent-color: var(--accent); }
+.document-job-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.document-jobs-notice {
+  position: fixed; right: 16px; bottom: 16px; z-index: 35; display: flex; align-items: center; gap: 8px;
+  max-width: min(360px, calc(100vw - 32px)); padding: 9px 12px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow-pop);
+  overflow-wrap: anywhere;
+}
+.document-upload-drop {
+  padding: 12px; border: 1px dashed var(--line); border-radius: 8px; background: var(--surface);
+}
+.document-upload-drop[data-dragging="true"] { border-color: var(--accent); }
+.document-upload-selected { display: grid; gap: 4px; padding: 0; margin: 4px 0; list-style: none; }
+.document-upload-selected li { display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .document-jobs-label { display: none; }
+}

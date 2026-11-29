@@ -7,11 +7,11 @@ import {
   type ListDocumentsResponse,
   type Material,
   type ReindexDocumentResponse,
-  type UploadDocumentResponse,
 } from '@knowpilot/shared';
-import { apiGet, apiPost, apiPostForm, isAbort, toApiError, type ApiError } from '../api.ts';
+import { apiGet, apiPost, isAbort, toApiError, type ApiError } from '../api.ts';
 import { DocumentTable, isStale } from '../components/DocumentTable.tsx';
 import { DocumentParsingNotice } from '../components/DocumentParsingNotice.tsx';
+import { useDocumentUploads } from '../components/DocumentUploads.tsx';
 import { describeDocumentParsing, describeParsingFailure, type DocumentParsing } from '../document-parsing.ts';
 import { ConsentBar } from '../components/ConsentBar.tsx';
 import { ErrorNotice } from '../components/ErrorNotice.tsx';
@@ -83,12 +83,10 @@ export function DocumentsPage() {
   // 上传表单里选的材料类型。与上面那个筛选是**两件事**：
   // 一个是"这份文件属于哪一类"，一个是"我现在在看哪一类"，不要合并。
   const [material, setMaterial] = useState<Material>('paper');
-  const [uploading, setUploading] = useState(false);
-  /** 「上传文档」弹窗是否展开（原先那张表单常驻在文档表格上方）。 */
   const [showUpload, setShowUpload] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
+  const [dragging, setDragging] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [uploadError, setUploadError] = useState<ApiError | null>(null);
-  const [outcome, setOutcome] = useState<UploadDocumentResponse | null>(null);
 
   const [reindexing, setReindexing] = useState<ReindexProgress | null>(null);
   const [reindexResult, setReindexResult] = useState<ReindexResult | null>(null);
@@ -108,6 +106,8 @@ export function DocumentsPage() {
   // 但按钮对所有人显示的话，成员点下去只拿到一句 403 —— 界面得先说实话。
   const { can } = useAuth();
   const canReindex = can('material.manage');
+  const canUpload = can('material.upload');
+  const { enqueue, documentListRevision } = useDocumentUploads();
 
   const loadList = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -131,52 +131,33 @@ export function DocumentsPage() {
     const ac = new AbortController();
     void loadList(ac.signal);
     return () => ac.abort();
-  }, [loadList]);
+  }, [loadList, documentListRevision]);
 
   // ⌘K 搜到某份文档、而它没有可打开的块时，会带 `?material=…&focus=…`
   // 回到这一页；定位发生在对应标签页的数据加载之后。
   useFocusTarget('document-', docs !== null);
 
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const file = fileRef.current?.files?.[0];
-    if (file === undefined) {
-      setFormError('还没有选择文件。');
-      return;
-    }
-    // 界面上按钮已经是禁用的，这里是第二道。禁用只是不给点，
-    // 而"回车提交表单"这类路径不会经过按钮的 disabled。
-    if (!consent) {
-      setFormError('请先勾选下方的确认。');
-      return;
-    }
-
+  function closeUpload() {
+    setFiles([]);
+    setDragging(false);
     setFormError(null);
-    setUploadError(null);
-    setOutcome(null);
-    setUploading(true);
+    setShowUpload(false);
+  }
 
-    const form = new FormData();
-    form.append('file', file);
-    form.append('material', material);
-    // multipart 的字段都是字符串，后端按字面量 'true' 比对。
-    form.append('consentConfirmed', 'true');
-    const title = titleRef.current?.value.trim() ?? '';
-    if (title !== '') form.append('title', title);
+  function addFiles(incoming: FileList | null) {
+    const selected = Array.from(incoming ?? []);
+    setFiles((current) => [...current, ...selected]);
+    setFormError(null);
+  }
 
-    try {
-      setOutcome(await apiPostForm<UploadDocumentResponse>('/api/v1/documents', form));
-      // 传完立刻清空输入，否则用户会怀疑"到底传上去没有"而再点一次。
-      if (fileRef.current !== null) fileRef.current.value = '';
-      if (titleRef.current !== null) titleRef.current.value = '';
-      // 成功才关弹窗；失败**不关** —— 错误提示就在弹窗里，关掉等于让用户重选一次文件。
-      setShowUpload(false);
-      await loadList();
-    } catch (err) {
-      setUploadError(toApiError(err));
-    } finally {
-      setUploading(false);
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canUpload || !consent || files.length === 0) {
+      setFormError(files.length === 0 ? '请先选择文件。' : '请先确认上传授权。');
+      return;
     }
+    enqueue(files, material, files.length === 1 ? titleRef.current?.value.trim() ?? '' : '');
+    closeUpload();
   }
 
   /**
@@ -264,9 +245,11 @@ export function DocumentsPage() {
             <RefreshIcon />
             刷新
           </button>
-          <button type="button" className="btn-primary" onClick={() => setShowUpload(true)}>
-            + 上传文档
-          </button>
+          {canUpload && (
+            <button type="button" className="btn-primary" onClick={() => setShowUpload(true)}>
+              + 上传文档
+            </button>
+          )}
         </div>
       </div>
 
@@ -298,19 +281,19 @@ export function DocumentsPage() {
         initialFocusTo={fileRef}
         wide
         title="上传文档"
-        onClose={() => setShowUpload(false)}
+        onClose={closeUpload}
         footer={
           <>
-            <button type="button" className="link-btn" disabled={uploading} onClick={() => setShowUpload(false)}>
+            <button type="button" className="link-btn" onClick={closeUpload}>
               取消
             </button>
             <button
               type="submit"
               form="doc-upload"
               className="btn-primary"
-              disabled={uploading || !consent}
+              disabled={!consent || files.length === 0}
             >
-              {uploading ? '上传解析中…' : '上传并建索引'}
+              加入上传队列
             </button>
           </>
         }
@@ -330,7 +313,7 @@ export function DocumentsPage() {
         <ConsentBar
           checked={consent}
           onCheckedChange={onConsentChange}
-          pending="这份文件入库后，问答命中的片段会发往云端模型"
+          pending="这些文件入库后，问答命中的片段会发往云端模型"
           granted="已授权：入库后命中的片段可能随问答发往 DeepSeek"
         >
           <p style={{ margin: 0 }}>
@@ -343,7 +326,7 @@ export function DocumentsPage() {
           </p>
         </ConsentBar>
 
-        <form id="doc-upload" className="form-row" onSubmit={(e) => void onSubmit(e)}>
+        <form id="doc-upload" className="form-row" onSubmit={onSubmit}>
           <label className="field">
             <span>材料类型</span>
             <select value={material} onChange={(e) => setMaterial(e.target.value as Material)}>
@@ -353,40 +336,48 @@ export function DocumentsPage() {
             </select>
           </label>
 
-          <label className="field">
-            <span>文件</span>
-            <input ref={fileRef} type="file" accept=".pdf,.docx,.md,.txt" />
+          <label className="field document-upload-drop" data-dragging={dragging}
+            onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
+            onDragLeave={(event) => {
+              if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false);
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              setDragging(false);
+              addFiles(event.dataTransfer.files);
+            }}>
+            <span>选择文件或拖拽到这里</span>
+            <input ref={fileRef} type="file" multiple accept=".pdf,.docx,.md,.txt" onChange={(event) => {
+              addFiles(event.currentTarget.files);
+              event.currentTarget.value = '';
+            }} />
           </label>
 
-          <label className="field">
-            <span>标题（可留空）</span>
-            <input ref={titleRef} type="text" placeholder="留空则用文件名" />
-          </label>
-
-          {/* 提交按钮在弹窗底部动作区（`form="doc-upload"`），不在这里。 */}
+          {files.length > 0 && (
+            <div>
+              <p className="dim" role="status">已选择 {files.length} 份文档</p>
+              <ul className="document-upload-selected">
+                {files.map((file, index) => (
+                  <li key={index}>
+                    <span>{file.name}</span>
+                    <button type="button" className="link-btn" aria-label={'移除 ' + file.name}
+                      onClick={() => setFiles((current) => current.filter((_, item) => item !== index))}>移除</button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {files.length === 1 && (
+            <label className="field">
+              <span>标题（可留空）</span>
+              <input ref={titleRef} type="text" placeholder="留空则用文件名" />
+            </label>
+          )}
         </form>
 
-        {/* 这几段落里的换行是**排版换行**，不是内容里的空格：JSX 会把它折成一个空格，
-            中文句子中间于是多出一个空格（"50 MB。 解析到…"）。所以句子断在哪一行、
-            要不要空格，得写成一行或显式用 {' '}。 */}
-        <p className="dim" style={{ fontSize: '0.8125rem', margin: '10px 0 0' }}>
-          支持 PDF / Word(.docx) / Markdown / 纯文本，单文件上限 50 MB。解析到建索引是同步完成的，
-          一份论文通常 1–2 秒；没有文字层的扫描件会走 OCR，每页约 2 秒。
-        </p>
-
-        {formError !== null && <div className="notice err"><p className="notice-body">{formError}</p></div>}
-
-        {uploadError !== null && (
-          <div className="notice err" role="alert">
-            <p className="notice-title">文档未能入库</p>
-            <p className="notice-body">{describeParsingFailure(uploadError, 'upload')}</p>
-          </div>
-        )}
+        <p className="dim">支持 PDF、DOCX、Markdown 和纯文本，单文件上限 50 MB。上传完成后会在后台解析，可在顶部「后台任务」查看进度。</p>
+        {formError !== null && <p className="notice err" role="alert">{formError}</p>}
       </Modal>
-
-      {/* 解析回执落在**页面上**（弹窗此时已经关上）—— 它说的是"这份文件被切成了多少块、
-          有没有走 OCR"，是刚发生的一件事，用户要看得见。 */}
-      {outcome !== null && <UploadOutcome outcome={outcome} />}
 
       <div className="card">
         <h2>
@@ -442,7 +433,7 @@ export function DocumentsPage() {
               busy={busy}
               canReindex={canReindex}
               onReindex={(id) => void runReindex([id])}
-              emptyAction={
+              emptyAction={canUpload &&
                 // 空态直接打开上传弹窗。弹窗初始焦点落在文件框，
                 // 不自动打开系统文件选择器，保留用户的操作节奏。
                 <button type="button" className="link-btn" onClick={() => setShowUpload(true)}>
@@ -502,21 +493,6 @@ function ReindexReceipt({ item }: { item: ReindexDocumentResponse }) {
     <div className="doc-parse-receipt">
       <strong>{item.document.title}</strong>
       <DocumentParsingNotice parsing={describeDocumentParsing(item.document, item.ingest)} />
-    </div>
-  );
-}
-
-function UploadOutcome({ outcome }: { outcome: UploadDocumentResponse }) {
-  const { document: doc, duplicated, ingest } = outcome;
-  const parsing = describeDocumentParsing(doc, ingest);
-  return (
-    <div className={`notice ${parsing.tone}`} role="status">
-      <p className="notice-title">
-        <span className={`pill ${parsing.tone}`}>{parsing.status}</span>{' '}
-        <span className="dim">{doc.title}</span>
-      </p>
-      {duplicated && ingest === null && <p className="notice-body">已使用知识库里这份相同内容的文档。</p>}
-      <DocumentParsingNotice parsing={parsing} />
     </div>
   );
 }
