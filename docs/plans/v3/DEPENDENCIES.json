@@ -1,0 +1,716 @@
+{
+  "version": 1,
+  "repo": "IUBOBO/KnowPilot",
+  "plan_version": "0.2",
+  "planning_base": {
+    "branch": "main",
+    "sha": "f723ce98a65e2cff805c46fff05cdec29c6af249",
+    "compare_status": "identical",
+    "ahead_by": 0,
+    "behind_by": 0
+  },
+  "implementation_gate": [
+    "V2 Issue #41 closed OR explicit user approval of a named baseline SHA",
+    "V2 release migration/backup documentation reconciled from v38 to current v40",
+    "V3-18 G0 baseline accepted",
+    "18 GitHub Issues created and linked to approved Plans",
+    "explicit user authorization to start implementation"
+  ],
+  "state_path": "docs/plans/v3/EXECUTION-STATE.json",
+  "stages": [
+    {
+      "id": "G0",
+      "name": "基线与契约",
+      "pass_node": "G0.pass",
+      "tasks": [
+        "V3-18-A",
+        "V3-01"
+      ]
+    },
+    {
+      "id": "G1",
+      "name": "组会基础管理",
+      "pass_node": "G1.pass",
+      "tasks": [
+        "V3-02",
+        "V3-04"
+      ],
+      "optional_tasks": [
+        "V3-03"
+      ]
+    },
+    {
+      "id": "G2",
+      "name": "个人记录与导师反馈",
+      "pass_node": "G2.pass",
+      "tasks": [
+        "V3-05",
+        "V3-06",
+        "V3-07",
+        "V3-08"
+      ]
+    },
+    {
+      "id": "G3",
+      "name": "科研进度与跨组会任务",
+      "pass_node": "G3.pass",
+      "tasks": [
+        "V3-09",
+        "V3-10"
+      ]
+    },
+    {
+      "id": "G4",
+      "name": "科研历史与双端界面",
+      "pass_node": "G4.pass",
+      "tasks": [
+        "V3-11",
+        "V3-12",
+        "V3-13"
+      ]
+    },
+    {
+      "id": "G5",
+      "name": "科研建议、组会准备与通知",
+      "pass_node": "G5.pass",
+      "tasks": [
+        "V3-14",
+        "V3-15",
+        "V3-16"
+      ],
+      "optional_tasks": [
+        "V3-17"
+      ]
+    },
+    {
+      "id": "G6",
+      "name": "端到端最终验收",
+      "pass_node": "G6.pass",
+      "tasks": [
+        "V3-18-C"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "stable_id": "V3-01",
+      "github_issue": null,
+      "title": "组会领域模型与权限契约",
+      "priority": "P0",
+      "stage": "G0",
+      "plan": "docs/plans/v3/V3-01.md",
+      "owner_role": "domain/auth",
+      "optional": false,
+      "start_dependencies": [],
+      "merge_dependencies": [],
+      "nodes": [
+        "01.N1",
+        "01.N2",
+        "01.N3"
+      ],
+      "start_node": "01.ready",
+      "merge_node": "01.merged",
+      "release_node": "01.released"
+    },
+    {
+      "stable_id": "V3-02",
+      "github_issue": null,
+      "title": "固定双周周期与组会调度",
+      "priority": "P0",
+      "stage": "G1",
+      "plan": "docs/plans/v3/V3-02.md",
+      "owner_role": "schedule/backend",
+      "optional": false,
+      "start_dependencies": [
+        "V3-01"
+      ],
+      "merge_dependencies": [],
+      "nodes": [
+        "02.N1",
+        "02.N2",
+        "02.N3"
+      ],
+      "start_node": "02.ready",
+      "merge_node": "02.merged",
+      "release_node": "02.released"
+    },
+    {
+      "stable_id": "V3-03",
+      "github_issue": null,
+      "title": "外部群聊组会安排适配器",
+      "priority": "P1",
+      "stage": "G1",
+      "plan": "docs/plans/v3/V3-03.md",
+      "owner_role": "channel-integration",
+      "optional": true,
+      "start_dependencies": [
+        "V3-02"
+      ],
+      "merge_dependencies": [],
+      "nodes": [
+        "03.N1",
+        "03.N2",
+        "03.N3"
+      ],
+      "start_node": "03.ready",
+      "merge_node": "03.merged",
+      "release_node": "03.released",
+      "fallback": "群聊平台不可用时使用负责人手动调整或转发安排消息；不阻塞核心组会周期"
+    },
+    {
+      "stable_id": "V3-04",
+      "github_issue": null,
+      "title": "组会实例与参与成员管理",
+      "priority": "P0",
+      "stage": "G1",
+      "plan": "docs/plans/v3/V3-04.md",
+      "owner_role": "meeting/backend-ui",
+      "optional": false,
+      "start_dependencies": [
+        "V3-01",
+        "V3-02"
+      ],
+      "merge_dependencies": [],
+      "nodes": [
+        "04.N1",
+        "04.N2",
+        "04.N3"
+      ],
+      "start_node": "04.ready",
+      "merge_node": "04.merged",
+      "release_node": "04.released"
+    },
+    {
+      "stable_id": "V3-05",
+      "github_issue": null,
+      "title": "会后个人内容与私有材料管理",
+      "priority": "P0",
+      "stage": "G2",
+      "plan": "docs/plans/v3/V3-05.md",
+      "owner_role": "private-materials",
+      "optional": false,
+      "start_dependencies": [
+        "V3-01",
+        "V3-04"
+      ],
+      "merge_dependencies": [],
+      "nodes": [
+        "05.N1",
+        "05.N2",
+        "05.N3"
+      ],
+      "start_node": "05.ready",
+      "merge_node": "05.merged",
+      "release_node": "05.released"
+    },
+    {
+      "stable_id": "V3-06",
+      "github_issue": null,
+      "title": "个人组会记录提取 Agent",
+      "priority": "P0",
+      "stage": "G2",
+      "plan": "docs/plans/v3/V3-06.md",
+      "owner_role": "agent-records",
+      "optional": false,
+      "start_dependencies": [
+        "V3-05"
+      ],
+      "merge_dependencies": [],
+      "nodes": [
+        "06.N1",
+        "06.N2",
+        "06.N3"
+      ],
+      "start_node": "06.ready",
+      "merge_node": "06.merged",
+      "release_node": "06.released"
+    },
+    {
+      "stable_id": "V3-07",
+      "github_issue": null,
+      "title": "个人记录编辑、确认与版本管理",
+      "priority": "P0",
+      "stage": "G2",
+      "plan": "docs/plans/v3/V3-07.md",
+      "owner_role": "record-workflow",
+      "optional": false,
+      "start_dependencies": [
+        "V3-06"
+      ],
+      "merge_dependencies": [],
+      "nodes": [
+        "07.N1",
+        "07.N2",
+        "07.N3"
+      ],
+      "start_node": "07.ready",
+      "merge_node": "07.merged",
+      "release_node": "07.released"
+    },
+    {
+      "stable_id": "V3-08",
+      "github_issue": null,
+      "title": "导师反馈录入、提取与确认",
+      "priority": "P0",
+      "stage": "G2",
+      "plan": "docs/plans/v3/V3-08.md",
+      "owner_role": "mentor-feedback",
+      "optional": false,
+      "start_dependencies": [
+        "V3-07"
+      ],
+      "merge_dependencies": [],
+      "nodes": [
+        "08.N1",
+        "08.N2",
+        "08.N3"
+      ],
+      "start_node": "08.ready",
+      "merge_node": "08.merged",
+      "release_node": "08.released"
+    },
+    {
+      "stable_id": "V3-09",
+      "github_issue": null,
+      "title": "跨组会科研待办管理",
+      "priority": "P0",
+      "stage": "G3",
+      "plan": "docs/plans/v3/V3-09.md",
+      "owner_role": "research-tasks",
+      "optional": false,
+      "start_dependencies": [
+        "V3-08"
+      ],
+      "merge_dependencies": [],
+      "nodes": [
+        "09.N1",
+        "09.N2",
+        "09.N3"
+      ],
+      "start_node": "09.ready",
+      "merge_node": "09.merged",
+      "release_node": "09.released"
+    },
+    {
+      "stable_id": "V3-10",
+      "github_issue": null,
+      "title": "周期内科研进展更新与材料分析",
+      "priority": "P0",
+      "stage": "G3",
+      "plan": "docs/plans/v3/V3-10.md",
+      "owner_role": "progress-analysis",
+      "optional": false,
+      "start_dependencies": [
+        "V3-05"
+      ],
+      "merge_dependencies": [
+        "V3-09"
+      ],
+      "nodes": [
+        "10.N1",
+        "10.N2",
+        "10.N3"
+      ],
+      "start_node": "10.ready",
+      "merge_node": "10.merged",
+      "release_node": "10.released"
+    },
+    {
+      "stable_id": "V3-11",
+      "github_issue": null,
+      "title": "个人科研历史与成长指标",
+      "priority": "P0",
+      "stage": "G4",
+      "plan": "docs/plans/v3/V3-11.md",
+      "owner_role": "history-analytics",
+      "optional": false,
+      "start_dependencies": [
+        "V3-07",
+        "V3-08",
+        "V3-09",
+        "V3-10"
+      ],
+      "merge_dependencies": [],
+      "nodes": [
+        "11.N1",
+        "11.N2",
+        "11.N3"
+      ],
+      "start_node": "11.ready",
+      "merge_node": "11.merged",
+      "release_node": "11.released"
+    },
+    {
+      "stable_id": "V3-12",
+      "github_issue": null,
+      "title": "学生端组会与科研进展界面",
+      "priority": "P0",
+      "stage": "G4",
+      "plan": "docs/plans/v3/V3-12.md",
+      "owner_role": "student-ui",
+      "optional": false,
+      "start_dependencies": [
+        "V3-04",
+        "V3-05",
+        "V3-07",
+        "V3-09",
+        "V3-10"
+      ],
+      "merge_dependencies": [],
+      "nodes": [
+        "12.N1",
+        "12.N2",
+        "12.N3"
+      ],
+      "start_node": "12.ready",
+      "merge_node": "12.merged",
+      "release_node": "12.released"
+    },
+    {
+      "stable_id": "V3-13",
+      "github_issue": null,
+      "title": "导师端工作台与成员科研档案",
+      "priority": "P0",
+      "stage": "G4",
+      "plan": "docs/plans/v3/V3-13.md",
+      "owner_role": "mentor-ui",
+      "optional": false,
+      "start_dependencies": [
+        "V3-08",
+        "V3-09",
+        "V3-10",
+        "V3-11"
+      ],
+      "merge_dependencies": [],
+      "nodes": [
+        "13.N1",
+        "13.N2",
+        "13.N3"
+      ],
+      "start_node": "13.ready",
+      "merge_node": "13.merged",
+      "release_node": "13.released"
+    },
+    {
+      "stable_id": "V3-14",
+      "github_issue": null,
+      "title": "历史科研分析与优化建议 Agent",
+      "priority": "P0",
+      "stage": "G5",
+      "plan": "docs/plans/v3/V3-14.md",
+      "owner_role": "research-advisor",
+      "optional": false,
+      "start_dependencies": [
+        "V3-11"
+      ],
+      "merge_dependencies": [],
+      "nodes": [
+        "14.N1",
+        "14.N2",
+        "14.N3"
+      ],
+      "start_node": "14.ready",
+      "merge_node": "14.merged",
+      "release_node": "14.released"
+    },
+    {
+      "stable_id": "V3-15",
+      "github_issue": null,
+      "title": "下次组会准备报告",
+      "priority": "P1",
+      "stage": "G5",
+      "plan": "docs/plans/v3/V3-15.md",
+      "owner_role": "meeting-preparation",
+      "optional": false,
+      "start_dependencies": [
+        "V3-02",
+        "V3-09",
+        "V3-10",
+        "V3-11",
+        "V3-14"
+      ],
+      "merge_dependencies": [],
+      "nodes": [
+        "15.N1",
+        "15.N2",
+        "15.N3"
+      ],
+      "start_node": "15.ready",
+      "merge_node": "15.merged",
+      "release_node": "15.released"
+    },
+    {
+      "stable_id": "V3-16",
+      "github_issue": null,
+      "title": "持久化自动巡检与站内通知",
+      "priority": "P1",
+      "stage": "G5",
+      "plan": "docs/plans/v3/V3-16.md",
+      "owner_role": "scheduler-notification",
+      "optional": false,
+      "start_dependencies": [
+        "V3-02",
+        "V3-04",
+        "V3-09",
+        "V3-10"
+      ],
+      "merge_dependencies": [],
+      "nodes": [
+        "16.N1",
+        "16.N2",
+        "16.N3"
+      ],
+      "start_node": "16.ready",
+      "merge_node": "16.merged",
+      "release_node": "16.released"
+    },
+    {
+      "stable_id": "V3-17",
+      "github_issue": null,
+      "title": "外部通知渠道适配器",
+      "priority": "P2",
+      "stage": "G5",
+      "plan": "docs/plans/v3/V3-17.md",
+      "owner_role": "notification-channel",
+      "optional": true,
+      "start_dependencies": [
+        "V3-16"
+      ],
+      "merge_dependencies": [],
+      "nodes": [
+        "17.N1",
+        "17.N2",
+        "17.N3"
+      ],
+      "start_node": "17.ready",
+      "merge_node": "17.merged",
+      "release_node": "17.released",
+      "fallback": "站内通知为必备，外部渠道不可用或未获授权时跳过"
+    },
+    {
+      "stable_id": "V3-18",
+      "github_issue": null,
+      "title": "全链路质量、安全与最终验收",
+      "priority": "P0",
+      "stage": "G0-G6",
+      "plan": "docs/plans/v3/V3-18.md",
+      "owner_role": "quality-eval",
+      "optional": false,
+      "start_dependencies": [],
+      "merge_dependencies": [
+        "V3-01",
+        "V3-02",
+        "V3-04",
+        "V3-05",
+        "V3-06",
+        "V3-07",
+        "V3-08",
+        "V3-09",
+        "V3-10",
+        "V3-11",
+        "V3-12",
+        "V3-13",
+        "V3-14",
+        "V3-15",
+        "V3-16"
+      ],
+      "optional_evidence_dependencies": [
+        "V3-03",
+        "V3-17"
+      ],
+      "nodes": [
+        "18-A.baseline",
+        "18-B.per-PR",
+        "18-C.final"
+      ],
+      "start_node": "18-A.baseline",
+      "merge_node": "18-C.merged",
+      "release_node": "G6.pass",
+      "note": "03/17 若未能通过平台授权验证，需验收降级路径，不阻塞核心功能；所有功能 PR 均需 18-B 合并前/后质量证据"
+    }
+  ],
+  "edges": [
+    {
+      "from": "V3-01",
+      "to": "V3-02",
+      "type": "hard"
+    },
+    {
+      "from": "V3-01",
+      "to": "V3-04",
+      "type": "hard"
+    },
+    {
+      "from": "V3-02",
+      "to": "V3-04",
+      "type": "hard"
+    },
+    {
+      "from": "V3-02",
+      "to": "V3-03",
+      "type": "optional-platform"
+    },
+    {
+      "from": "V3-04",
+      "to": "V3-05",
+      "type": "hard"
+    },
+    {
+      "from": "V3-05",
+      "to": "V3-06",
+      "type": "hard"
+    },
+    {
+      "from": "V3-06",
+      "to": "V3-07",
+      "type": "hard"
+    },
+    {
+      "from": "V3-07",
+      "to": "V3-08",
+      "type": "hard"
+    },
+    {
+      "from": "V3-08",
+      "to": "V3-09",
+      "type": "hard"
+    },
+    {
+      "from": "V3-05",
+      "to": "V3-10",
+      "type": "hard"
+    },
+    {
+      "from": "V3-07",
+      "to": "V3-11",
+      "type": "hard"
+    },
+    {
+      "from": "V3-08",
+      "to": "V3-11",
+      "type": "hard"
+    },
+    {
+      "from": "V3-09",
+      "to": "V3-11",
+      "type": "hard"
+    },
+    {
+      "from": "V3-10",
+      "to": "V3-11",
+      "type": "hard"
+    },
+    {
+      "from": "V3-04",
+      "to": "V3-12",
+      "type": "hard"
+    },
+    {
+      "from": "V3-05",
+      "to": "V3-12",
+      "type": "hard"
+    },
+    {
+      "from": "V3-07",
+      "to": "V3-12",
+      "type": "hard"
+    },
+    {
+      "from": "V3-09",
+      "to": "V3-12",
+      "type": "hard"
+    },
+    {
+      "from": "V3-10",
+      "to": "V3-12",
+      "type": "hard"
+    },
+    {
+      "from": "V3-08",
+      "to": "V3-13",
+      "type": "hard"
+    },
+    {
+      "from": "V3-09",
+      "to": "V3-13",
+      "type": "hard"
+    },
+    {
+      "from": "V3-10",
+      "to": "V3-13",
+      "type": "hard"
+    },
+    {
+      "from": "V3-11",
+      "to": "V3-13",
+      "type": "hard"
+    },
+    {
+      "from": "V3-11",
+      "to": "V3-14",
+      "type": "hard"
+    },
+    {
+      "from": "V3-02",
+      "to": "V3-15",
+      "type": "hard"
+    },
+    {
+      "from": "V3-09",
+      "to": "V3-15",
+      "type": "hard"
+    },
+    {
+      "from": "V3-10",
+      "to": "V3-15",
+      "type": "hard"
+    },
+    {
+      "from": "V3-11",
+      "to": "V3-15",
+      "type": "hard"
+    },
+    {
+      "from": "V3-14",
+      "to": "V3-15",
+      "type": "hard"
+    },
+    {
+      "from": "V3-02",
+      "to": "V3-16",
+      "type": "hard"
+    },
+    {
+      "from": "V3-04",
+      "to": "V3-16",
+      "type": "hard"
+    },
+    {
+      "from": "V3-09",
+      "to": "V3-16",
+      "type": "hard"
+    },
+    {
+      "from": "V3-10",
+      "to": "V3-16",
+      "type": "hard"
+    },
+    {
+      "from": "V3-16",
+      "to": "V3-17",
+      "type": "optional-platform"
+    },
+    {
+      "from": "V3-09",
+      "to": "V3-10",
+      "type": "integration-merge"
+    }
+  ],
+  "rules": [
+    "每个稳定编号对应一个独立 GitHub Issue 和一份独立 Plan；GitHub issue number 在创建后回填。",
+    "所有硬依赖必须以已验收合并 SHA 和合并后回归为准，不以 PR 已打开或本地完成为准。",
+    "共享数据库迁移、shared 契约、权限注册和导航入口由协调者单写或串行合并。",
+    "V3-03 和 V3-17 为平台可选增强；未取得授权/平台能力时执行手动安排与站内通知降级验收。",
+    "V3-18 从 G0 开始；每个功能 PR 必须有合并前和合并后证据，G6 才做全链路最终验收。"
+  ]
+}
