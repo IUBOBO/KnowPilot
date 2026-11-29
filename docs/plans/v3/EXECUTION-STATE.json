@@ -25,12 +25,13 @@
   "stages": [
     {
       "id": "G0",
-      "status": "in_progress",
-      "gate": "V2 release baseline reconciled or user-approved SHA; V3 baseline and security fixtures frozen"
+      "status": "passed",
+      "gate": "V2 release baseline reconciled or user-approved SHA; V3 baseline and security fixtures frozen",
+      "evidence": "7c49c49afd85d599631fca89ceab185ca1b4c7d6"
     },
     {
       "id": "G1",
-      "status": "not_started",
+      "status": "in_progress",
       "gate": "schedule and meeting management independently verified"
     },
     {
@@ -63,18 +64,18 @@
     {
       "stable_id": "V3-01",
       "github_issue": 58,
-      "state": "planned",
-      "branch": null,
-      "pr": null,
-      "merge_sha": null,
-      "accepted": false,
+      "state": "completed",
+      "branch": "codex/v3-01",
+      "pr": 78,
+      "merge_sha": "7c49c49afd85d599631fca89ceab185ca1b4c7d6",
+      "accepted": true,
       "plan": "docs/plans/v3/V3-01.md"
     },
     {
       "stable_id": "V3-02",
       "github_issue": 59,
-      "state": "planned",
-      "branch": null,
+      "state": "in_progress",
+      "branch": "codex/v3-02",
       "pr": null,
       "merge_sha": null,
       "accepted": false,
@@ -234,8 +235,8 @@
       "stable_id": "V3-18",
       "github_issue": 75,
       "state": "cross_cutting",
-      "branch": null,
-      "pr": null,
+      "branch": "codex/v3-18-quality",
+      "pr": 76,
       "merge_sha": null,
       "accepted": false,
       "plan": "docs/plans/v3/V3-18.md",
@@ -265,8 +266,9 @@
     }
   ],
   "next_actions": [
-    "V3-01 契约、权限边界和追加迁移验收后完成 G0。",
-    "按已验收合并 SHA 与合并后回归释放依赖；V3-18 持续开放到 G6。"
+    "在独立工作树完成 #59 双周调度及合并后回归。",
+    "待 #59 验收后并行实施 #60 外部群聊安排降级和 #61 组会实例与参与成员管理。",
+    "持续执行 #75 的合并前后回归。"
   ],
   "non_goals": [
     "Production deployment",
