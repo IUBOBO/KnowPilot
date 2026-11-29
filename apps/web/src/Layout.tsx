@@ -177,6 +177,12 @@ const USER_NAV: readonly NavGroup[] = [
   { title: '个人', items: [{ to: '/me/usage', label: '我的用量', icon: 'usage' }] },
 ];
 
+const MENTOR_NAV: NavGroup = {
+  title: '科研指导',
+  items: [{ to: '/mentor-workspace', label: '导师工作台', icon: 'users', permission: 'meeting.access' }],
+};
+const MENTOR_USER_NAV = [USER_NAV[0]!, MENTOR_NAV, ...USER_NAV.slice(1)];
+
 const ADMIN_NAV: readonly NavGroup[] = [
   {
     title: '',
@@ -430,7 +436,13 @@ function ThemeToggle() {
 
 export function Layout() {
   const { can, user } = useAuth();
-  const userNav:readonly NavGroup[]=user?.role==='member'?USER_NAV.map(g=>g.title===''?{...g,items:[...g.items,{to:'/student-workspace',label:'我的科研工作区',icon:'users',permission:'meeting.access'}]}:g):USER_NAV;
+  let userNav: readonly NavGroup[] = USER_NAV;
+  if (user?.role === 'mentor') userNav = MENTOR_USER_NAV;
+  if (user?.role === 'member') {
+    userNav = USER_NAV.map(group => group.title === ''
+      ? { ...group, items: [...group.items, { to: '/student-workspace', label: '我的科研工作区', icon: 'users', permission: 'meeting.access' }] }
+      : group);
+  }
   const { button: documentJobsButton } = useDocumentUploads();
   const { pathname, state } = useLocation();
   const showAsk = pathname === '/ask' || pathname === '/ask/';
