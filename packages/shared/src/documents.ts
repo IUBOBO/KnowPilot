@@ -172,7 +172,23 @@ export interface IngestReport {
   warnings: readonly string[];
 }
 
-/** POST /api/v1/documents 的响应体 */
+export type DocumentIngestStatus = 'QUEUED' | 'PROCESSING' | 'INDEXING' | 'COMPLETED' | 'FAILED';
+
+export interface DocumentIngestJob {
+  jobId: string;
+  documentId: string;
+  fileName: string;
+  status: DocumentIngestStatus;
+  updatedAt: string;
+  error: string | null;
+  ingest: IngestReport | null;
+}
+
+export interface ListDocumentIngestJobsResponse {
+  items: readonly DocumentIngestJob[];
+}
+
+/** POST /api/v1/documents 的响应体（原件已保存，解析可能仍在后台执行）。 */
 export interface UploadDocumentResponse {
   document: DocumentSummary;
   /**
@@ -180,7 +196,8 @@ export interface UploadDocumentResponse {
    * 上传是幂等的：同一份文件传两次不会产生两条记录。
    */
   duplicated: boolean;
-  /** 本次的解析与索引结果；复用已有且已就绪的文档时为 null */
+  job: DocumentIngestJob;
+  /** 保留原响应字段。新上传的解析结果通过 job 查询。 */
   ingest: IngestReport | null;
 }
 

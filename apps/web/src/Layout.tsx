@@ -6,6 +6,7 @@ import { NavIcon, type NavIconName } from './nav-icons.tsx';
 import { CommandPalette, type PalettePage } from './components/CommandPalette.tsx';
 import { RecentRail } from './components/RecentRail.tsx';
 import { ADMIN_ENTRY_PERMISSIONS, roleLabel, useAuth } from './auth.tsx';
+import { useDocumentUploads } from './components/DocumentUploads.tsx';
 import { toApiError } from './api.ts';
 import { readNoteSearchState, type AskActivity, type NoteSearchState } from './ask-session.ts';
 
@@ -422,6 +423,7 @@ function ThemeToggle() {
 
 export function Layout() {
   const { can, user } = useAuth();
+  const { button: documentJobsButton } = useDocumentUploads();
   const { pathname, state } = useLocation();
   const showAsk = pathname === '/ask' || pathname === '/ask/';
   const [askVisited, setAskVisited] = useState(showAsk);
@@ -562,6 +564,7 @@ export function Layout() {
               <Link to="/ask" state={askReturnState} className="topbar-ask-status">问答：{ASK_ACTIVITY_LABELS[visibleAskActivity]}</Link>
             )}
             <CommandPalette pages={palettePages([...USER_NAV, ...ADMIN_NAV], can)} />
+            {documentJobsButton}
             {showRail && (
               <button
                 type="button"

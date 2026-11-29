@@ -77,7 +77,7 @@ import {
   type FeedbackRating,
   type GetUploadResponse,
   type HealthResponse,
-  type IngestReport,
+  type ListDocumentIngestJobsResponse,
   type JournalSystem,
   type KnowledgeEntry,
   type KnowledgeResolution,
@@ -165,7 +165,6 @@ import {
   type UpdateSubmissionStatusResponse,
   type UpdateUserRequest,
   type UpdateUserResponse,
-  type UploadDocumentResponse,
   type UserStatus,
   type WithdrawKnowledgeResponse,
 } from '@knowpilot/shared';
@@ -307,6 +306,7 @@ import { embeddingModelKey, type AppConfig } from './config.ts';
 import type { Db } from './db/index.ts';
 import { isInside } from './paths.ts';
 import { ingestDocument } from './documents/ingest.ts';
+import { enqueueDocumentUpload, getDocumentIngestJob, listDocumentIngestJobs, retryDocumentIngestJob } from './documents/ingest-jobs.ts';
 import { admitEntry } from './knowledge/admit.ts';
 import { assertStillDirectPublication, checkDraftPublication, resolveLifecycle } from './knowledge/discovery-review.ts';
 import {
@@ -343,7 +343,6 @@ import {
   type DocumentFileRow,
 } from './documents/repo.ts';
 import { retrieveDocumentPage, retrieveDocumentsV1, retrieveRecordsV1 } from './retrieval/service.ts';
-import { uploadDocument } from './documents/upload.ts';
 import {
   countJournals,
   createSubmission,
@@ -1027,39 +1026,37 @@ export function createApp(deps: AppDeps): Hono<Env> {
     }
 
     const title = form['title'];
-    const uploader = c.get('user');
-    const result = await uploadDocument(deps.db, deps.config, {
+    const uploader = c.get('user')!;
+    const body = await enqueueDocumentUpload(deps.db, deps.config, {
       file,
       material,
       ...(typeof title === 'string' ? { title } : {}),
-      uploadedBy: uploader?.id ?? null,
+      uploadedBy: uploader.id,
       // 能走到这里就说明刚才那道 consentConfirmed 闸门已经放行了 ——
       // 所以"谁确认的"就是上传者本人。这不是又一次校验，是把那次确认**记下来**。
-      consentConfirmedBy: uploader?.id ?? null,
+      consentConfirmedBy: uploader.id,
     });
 
-    // 上传之后紧接着解析与建索引。为什么同步做而不是丢后台队列：
-    //   单实验室几十人、几百份文档，一份 PDF 解析实测 1–2 秒，用户等得起；
-    //   而丢队列就要处理"传完了但还没索引好"的中间态展示、失败重试、进程重启丢任务，
-    //   复杂度远超收益。等到文档量大到秒级不可接受时再改。
-    // 已经就绪的重复上传直接跳过，不重复解析。
-    let ingest: IngestReport | null = null;
-    const before = getDocumentSummary(deps.db, result.documentId, model);
-    if (before !== null && before.status !== 'ready') {
-      ingest = await ingestDocument(deps.db, deps.config, result.documentId);
+    const { document, duplicated } = body;
+    if (duplicated && document.status === 'ready' && document.firstChunkId !== null) {
+      const chunkId = document.firstChunkId;
+      suggestQuietly(() => recordDocumentDiscovery(deps.db, uploader, document.id, chunkId, document.indexVersion));
     }
+    return c.json(body, duplicated ? 200 : 201);
+  });
 
-    const document = getDocumentSummary(deps.db, result.documentId, model) ?? before;
-    if (document === null) {
-      throw new AppError('internal', '文档刚写入却查不到，请把请求 ID 提供给管理员。');
-    }
+  app.get('/api/v1/document-ingest-jobs', (c) => {
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({ items: listDocumentIngestJobs(deps.db, c.get('user')!.id) } satisfies ListDocumentIngestJobsResponse);
+  });
 
-    if (uploader !== null && document.status === 'ready' && document.firstChunkId !== null) {
-      suggestQuietly(() => recordDocumentDiscovery(deps.db, uploader, document.id, document.firstChunkId!, document.indexVersion));
-    }
-    const body: UploadDocumentResponse = { document, duplicated: result.duplicated, ingest };
-    // 201 = 新建；200 = 内容已存在，复用了原记录。状态码本身就是给客户端的信号。
-    return c.json(body, result.duplicated ? 200 : 201);
+  app.get('/api/v1/document-ingest-jobs/:id', (c) => {
+    c.header('Cache-Control', 'private, no-store');
+    return c.json(getDocumentIngestJob(deps.db, c.get('user')!.id, c.req.param('id')));
+  });
+
+  app.post('/api/v1/document-ingest-jobs/:id/retry', (c) => {
+    return c.json(retryDocumentIngestJob(deps.db, c.get('user')!.id, c.req.param('id')));
   });
 
   // ── 文档列表（阶段 1）──────────────────────────────────────
@@ -1085,10 +1082,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   //   "还剩几份"。一个批处理接口要么返回一个笼统的总结果（失败了也说不清是哪份），
   //   要么就得引入后台任务与进度轮询，对一个几十份文档的库是明显过度设计。
   //
-  // 【已知限制：同一份文档并发重建没有互斥】
-  //   两个请求同时进来时，两次重建都会跑完，事务保证最终状态一致（后提交的赢），
-  //   代价只是向量算了两遍。界面上按钮在请求期间是禁用的，单实验室场景下
-  //   两个人在两秒内点同一份文档的概率可以忽略，不值得为此引入进程内的锁。
+  // 同一文档的手动重建与后台解析共用执行权，避免同时替换索引。
   app.post('/api/v1/documents/:id/reindex', async (c) => {
     const id = c.req.param('id');
     if (getDocumentSummary(deps.db, id, model) === null) {

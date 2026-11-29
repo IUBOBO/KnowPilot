@@ -3,8 +3,9 @@ import { mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as delay } from 'node:timers/promises';
 import type {
-  AuthUser, ChunkContextResponse, ConfirmKnowledgeGroupResponse, KnowledgeEntry, KnowledgeReviewQueueResponse, ResolveKnowledgeResponse,
+  AuthUser, ChunkContextResponse, ConfirmKnowledgeGroupResponse, DocumentIngestJob, ListDocumentsResponse, KnowledgeEntry, KnowledgeReviewQueueResponse, ResolveKnowledgeResponse,
   Role, KnowledgeDraftSource, UploadDocumentResponse,
 } from '@knowpilot/shared';
 import { createLabModels } from '../agent/models.ts';
@@ -12,6 +13,7 @@ import { createApp } from '../app.ts';
 import { createSession, SESSION_COOKIE } from '../auth/session.ts';
 import { embeddingModelKey, loadConfig } from '../config.ts';
 import { openDb } from '../db/index.ts';
+import { startDocumentIngestWorker } from '../documents/ingest-worker.ts';
 import { createResearchNote } from '../research-notes/repo.ts';
 import type { ConflictCheck } from './conflict.ts';
 import { assertStillDirectPublication, checkDraftPublication } from './discovery-review.ts';
@@ -251,7 +253,22 @@ upload.set('consentConfirmed','true');
 const cookie = SESSION_COOKIE+'='+createSession(db,{userId:author.id,now,idleDays:1,maxDays:1,ip:null,userAgent:null}).token;
 const result = await app.request('/api/v1/documents',{method:'POST',headers:{cookie},body:upload});
 assert.equal(result.status,201);
-const rawDocument = (await result.json() as UploadDocumentResponse).document;
+const queuedUpload = await result.json() as UploadDocumentResponse;
+const stopWorker = startDocumentIngestWorker(db, config);
+let job = queuedUpload.job;
+try {
+  for (let i = 0; job.status !== 'COMPLETED' && job.status !== 'FAILED' && i < 100; i++) {
+    await delay(25);
+    const status = await app.request('/api/v1/document-ingest-jobs/' + job.jobId, { headers: { cookie } });
+    job = await status.json() as DocumentIngestJob;
+  }
+} finally {
+  await stopWorker();
+}
+assert.equal(job.status, 'COMPLETED');
+const documentsResponse = await app.request('/api/v1/documents', { headers: { cookie } });
+const rawDocument = (await documentsResponse.json() as ListDocumentsResponse).items.find((item) => item.id === job.documentId);
+assert(rawDocument);
 const firstChunkId = rawDocument.firstChunkId;
 assert(firstChunkId);
 const documentDraft = await create(documentBody,author,{kind:'document',id:rawDocument.id,chunkId:firstChunkId,

@@ -16,6 +16,7 @@ import { lazy, Suspense } from 'react';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { ADMIN_ENTRY_PERMISSIONS, RequireAnyPermission, RequireAuth, RequirePermission } from './auth.tsx';
 import { Layout } from './Layout.tsx';
+import { DocumentUploads } from './components/DocumentUploads.tsx';
 const AdminFeedbackPage = lazy(() => import('./pages/AdminFeedbackPage.tsx').then((m) => ({ default: m.AdminFeedbackPage })));
 const AdminHomePage = lazy(() => import('./pages/AdminHomePage.tsx').then((m) => ({ default: m.AdminHomePage })));
 const AdminTracePage = lazy(() => import('./pages/AdminTracePage.tsx').then((m) => ({ default: m.AdminTracePage })));
@@ -50,7 +51,7 @@ export const router = createBrowserRouter([
     path: '/',
     element: (
       <RequireAuth>
-        <Layout />
+        <DocumentUploads><Layout /></DocumentUploads>
       </RequireAuth>
     ),
     children: [

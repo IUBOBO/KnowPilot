@@ -1572,4 +1572,38 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX idx_knowledge_discoveries_owner_time ON knowledge_discoveries(owner_id, created_at);
     `,
   },
+  {
+    version: 39,
+    name: 'document-ingest-jobs',
+    sql: `
+      CREATE TABLE document_ingest_jobs (
+        document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+        status TEXT NOT NULL CHECK (status IN ('QUEUED','PROCESSING','INDEXING','COMPLETED','FAILED')),
+        queued_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        error TEXT,
+        report_json TEXT
+      );
+      CREATE INDEX idx_document_ingest_queue ON document_ingest_jobs(status, queued_at, document_id);
+
+      -- Duplicate uploads can share indexing without exposing another account's task.
+      CREATE TABLE document_ingest_receipts (
+        id TEXT PRIMARY KEY,
+        document_id TEXT NOT NULL REFERENCES document_ingest_jobs(document_id) ON DELETE CASCADE,
+        owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        file_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (owner_id, document_id, file_name)
+      );
+      CREATE INDEX idx_document_ingest_receipts_owner ON document_ingest_receipts(owner_id, created_at DESC, id);
+      CREATE INDEX idx_document_ingest_receipts_document ON document_ingest_receipts(document_id);
+
+      -- Both a background job and a direct reindex must hold the same per-document lease.
+      CREATE TABLE document_ingest_leases (
+        document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+        token TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
+    `,
+  },
 ];

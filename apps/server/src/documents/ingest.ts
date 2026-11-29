@@ -23,23 +23,52 @@
  */
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { isAbsolute, resolve } from 'node:path';
+import { basename, isAbsolute, resolve } from 'node:path';
 import { AppError, INDEX_VERSION, segmentForIndex, type IngestReport } from '@knowpilot/shared';
 import { embeddingModelKey, type AppConfig } from '../config.ts';
 import type { Db } from '../db/index.ts';
 import { chunkDocument } from './chunk.ts';
 import { EMBED_DIM, embedTexts, isModelReady } from './embed.ts';
 import { extractDocument } from './extract.ts';
+import { acquireDirectIngestLease, finishDirectIngestJob, withDocumentIngestLease, type DocumentIngestLease } from './ingest-jobs.ts';
 import { findByContentHash, findById } from './repo.ts';
 import type { PreparedDocumentUpload, StagedDocumentOriginal } from './upload.ts';
 import { rankingText } from './ranking-text.ts';
 import { invalidateVectorCache, saveEmbeddings } from './vector.ts';
 
+interface Publication {
+  validate: () => void;
+  finish: () => void;
+  staged?: { upload: PreparedDocumentUpload; original: StagedDocumentOriginal };
+}
+
+interface BackgroundIngest {
+  lease: DocumentIngestLease;
+  indexing: () => void;
+  complete: (report: IngestReport) => void;
+}
+
 export async function ingestDocument(
   db: Db,
   cfg: AppConfig,
   documentId: string,
-  publication?: { validate: () => void; finish: () => void; staged?: { upload: PreparedDocumentUpload; original: StagedDocumentOriginal } },
+  publication?: Publication,
+  background?: BackgroundIngest,
+): Promise<IngestReport> {
+  if (publication?.staged !== undefined || background !== undefined) {
+    return runIngest(db, cfg, documentId, publication, background?.lease, background);
+  }
+  const lease = acquireDirectIngestLease(db, documentId);
+  return withDocumentIngestLease(lease, () => runIngest(db, cfg, documentId, publication, lease));
+}
+
+async function runIngest(
+  db: Db,
+  cfg: AppConfig,
+  documentId: string,
+  publication: Publication | undefined,
+  lease: DocumentIngestLease | undefined,
+  background?: BackgroundIngest,
 ): Promise<IngestReport> {
   const model = embeddingModelKey(cfg);
   const staged = publication?.staged;
@@ -62,8 +91,8 @@ export async function ingestDocument(
 
   if (!existsSync(absPath)) {
     const note = `原件不在磁盘上：${row.source_path}。请重新上传这份文件。`;
-    if (prepared === undefined) markFailed(db, documentId, note);
-    throw new AppError('invalid_argument', note);
+    if (prepared === undefined) markFailed(db, documentId, note, lease);
+    throw new AppError('invalid_argument', background === undefined ? note : '原件已丢失，请重新上传这份文件后重试。');
   }
 
   let parsed: Awaited<ReturnType<typeof extractDocument>>;
@@ -75,7 +104,12 @@ export async function ingestDocument(
   } catch (err) {
     // 解析失败的原因（损坏、加密、格式不符）对用户是可行动的，必须落库，
     // 这样他过半小时回来看到的是"这份文件损坏"，而不是一个空白的 failed。
-    if (prepared === undefined) markFailed(db, documentId, err instanceof AppError ? err.message : '解析失败。');
+    if (background !== undefined && err instanceof AppError) {
+      const note = err.message.replaceAll(basename(absPath), '上传的原件');
+      markFailed(db, documentId, note, lease);
+      throw new AppError(err.code, note, { cause: err });
+    }
+    if (prepared === undefined) markFailed(db, documentId, err instanceof AppError ? err.message : '解析失败。', lease);
     throw err;
   }
 
@@ -87,7 +121,7 @@ export async function ingestDocument(
     // 不抛错：文档确实传上来了，只是没有可检索的内容（典型是扫描件）。
     // 抛错会让用户以为"上传失败"，而他要做的是改用 OCR 或换一份文件。
     const note = warnings[0] ?? '这份文件没有提取到任何可检索的文字。';
-    if (prepared === undefined) markFailed(db, documentId, note);
+    if (prepared === undefined) markFailed(db, documentId, note, lease);
     return {
       blockCount: parsed.blocks.length,
       headingCount,
@@ -132,6 +166,8 @@ export async function ingestDocument(
   // 这是整条流水线最慢的一步（一次模型推理十几毫秒，几百个块就是十几秒），
   // 放进事务里会让整个数据库的写锁被占住十几秒，期间别处的写入全部排队。
   // 而且它算错了不会损坏数据 —— 失败就把向量整个跳过，块照常入库。
+  lease?.validate();
+  background?.indexing();
   const vectors = await embedChunks(
     cfg,
     chunks.map((c) => rankingText(title, c.sectionPath, c.text)),
@@ -142,11 +178,21 @@ export async function ingestDocument(
     // 初次上传或原本就无向量的文档仍允许关键词降级。
     throw new AppError('internal', `向量化未完成，旧索引已保留。${warnings.at(-1) ?? '请检查本地模型。'}`);
   }
+  const report: IngestReport = {
+    blockCount: parsed.blocks.length,
+    headingCount,
+    chunkCount: chunks.length,
+    embeddedChunkCount: vectors === null ? 0 : chunks.length,
+    droppedBoilerplate: parsed.droppedBoilerplate,
+    ocrPageCount: parsed.ocrPageCount,
+    warnings,
+  };
 
   // 块与状态必须一起生效：只写块不改状态，文档会永远停在 uploaded；
   // 只改状态不写块，就会"状态 ready 但搜不到"—— 两种半成品都极难排查。
-  db.exec(publication === undefined ? 'BEGIN' : 'BEGIN IMMEDIATE');
+  db.exec('BEGIN IMMEDIATE');
   try {
+    lease?.validate();
     publication?.validate();
     if (staged !== undefined) {
       if (findByContentHash(db, staged.upload.contentHash, model) !== undefined) {
@@ -218,6 +264,8 @@ export async function ingestDocument(
       documentId,
     );
     publication?.finish();
+    if (background !== undefined) background.complete(report);
+    else if (lease !== undefined) finishDirectIngestJob(db, documentId, report);
     staged?.original.promote();
     db.exec('COMMIT');
   } catch (err) {
@@ -231,15 +279,7 @@ export async function ingestDocument(
 
   invalidateVectorCache();
 
-  return {
-    blockCount: parsed.blocks.length,
-    headingCount,
-    chunkCount: chunks.length,
-    embeddedChunkCount: vectors === null ? 0 : chunks.length,
-    droppedBoilerplate: parsed.droppedBoilerplate,
-    ocrPageCount: parsed.ocrPageCount,
-    warnings,
-  };
+  return report;
 }
 
 /**
@@ -269,10 +309,14 @@ async function embedChunks(
   }
 }
 
-function markFailed(db: Db, documentId: string, note: string): void {
-  db.prepare('UPDATE documents SET status = ?, ingest_note = ? WHERE id = ?').run(
-    'failed',
-    note,
-    documentId,
-  );
+function markFailed(db: Db, documentId: string, note: string, lease: DocumentIngestLease | undefined): void {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    lease?.validate();
+    db.prepare("UPDATE documents SET status = 'failed', ingest_note = ? WHERE id = ?").run(note, documentId);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }

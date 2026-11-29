@@ -17,6 +17,7 @@
  *   （两条一字不差的知识只有一份文件，见 admit.ts 的查重）；而且它只是几十 KB 的
  *   markdown。为了删索引顺手删文件，风险远大于收益。
  */
+import { AppError } from '@knowpilot/shared';
 import type { Db } from '../db/index.ts';
 import { invalidateVectorCache } from '../documents/vector.ts';
 
@@ -30,7 +31,13 @@ import { invalidateVectorCache } from '../documents/vector.ts';
  *   缺陷最难复现，所以在这里强制失效。
  */
 export function withdrawDocument(db: Db, documentId: string): number {
-  const result = db.prepare('DELETE FROM documents WHERE id = ?').run(documentId);
+  // 排队任务跟随文档级联删除。正在解析的文档保留，调用方可以等任务结束再操作。
+  const result = db.prepare(`DELETE FROM documents WHERE id = ? AND NOT EXISTS (
+    SELECT 1 FROM document_ingest_leases WHERE document_id = documents.id AND expires_at > ?
+  )`).run(documentId, Date.now());
+  if (result.changes === 0 && db.prepare('SELECT 1 FROM documents WHERE id = ?').get(documentId) !== undefined) {
+    throw new AppError('invalid_argument', '这份文档正在解析或建立索引，请等任务结束后再删除。', { httpStatus: 409 });
+  }
   invalidateVectorCache();
   return Number(result.changes);
 }

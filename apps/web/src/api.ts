@@ -103,7 +103,10 @@ async function request<T>(path: string, init?: RequestInit, opts?: RequestOption
 
   // 先读文本再解析：后端正常时总是 JSON，但反向代理/网关出错时会返回 HTML 错误页，
   // 直接 res.json() 会抛出一个和真实原因毫无关系的 "Unexpected token <"。
-  const raw = await res.text();
+  return decodeResponse<T>(await res.text(), res.status, res.headers.get('x-request-id'), opts);
+}
+
+function decodeResponse<T>(raw: string, status: number, requestId: string | null, opts?: RequestOptions): T {
   let parsed: unknown = null;
   try {
     parsed = raw === '' ? null : JSON.parse(raw);
@@ -111,18 +114,18 @@ async function request<T>(path: string, init?: RequestInit, opts?: RequestOption
     parsed = null;
   }
 
-  if (!res.ok) {
+  if (status < 200 || status >= 300) {
     // 401 只有一种含义：这个请求需要一个有效会话而没有。它和 403（身份有效但
     // 没这个权限）必须分开处理 —— 403 要显示成"你没权限"，不能拿登录页糊过去，
     // 否则用户会反复登录同一个账号，而问题根本不在登录上。
-    if (res.status === 401 && opts?.noAuthRedirect !== true) redirectToLogin();
+    if (status === 401 && opts?.noAuthRedirect !== true) redirectToLogin();
     if (isApiErrorBody(parsed)) throw new ApiError(parsed);
     throw synthetic(
       'internal',
       '服务返回了无法识别的响应',
-      `HTTP ${res.status}，响应不是本服务的错误格式。若经过反向代理，请检查代理配置。`,
+      `HTTP ${status}，响应不是本服务的错误格式。若经过反向代理，请检查代理配置。`,
       false,
-      res.headers.get('x-request-id') ?? '-',
+      requestId ?? '-',
     );
   }
 
@@ -142,6 +145,39 @@ export function apiPostForm<T>(path: string, form: FormData, signal?: AbortSigna
     method: 'POST',
     body: form,
     ...(signal !== undefined ? { signal } : {}),
+  });
+}
+
+export function apiUploadForm<T>(
+  path: string, form: FormData, signal: AbortSignal, onProgress: (percent: number) => void,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException('已取消上传', 'AbortError'));
+      return;
+    }
+    // XMLHttpRequest 提供实际的上传字节数。
+    const xhr = new XMLHttpRequest();
+    const abort = () => xhr.abort();
+    xhr.open('POST', path);
+    xhr.withCredentials = true;
+    xhr.timeout = 10 * 60_000;
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) onProgress(Math.floor(event.loaded / event.total * 100));
+    };
+    xhr.onload = () => {
+      try {
+        resolve(decodeResponse<T>(xhr.responseText, xhr.status, xhr.getResponseHeader('x-request-id')));
+      } catch (error) {
+        reject(error);
+      }
+    };
+    xhr.onerror = () => reject(synthetic('upstream_unavailable', '上传连接中断', '请检查连接后重试。', true));
+    xhr.ontimeout = () => reject(synthetic('upstream_unavailable', '上传超时', '这份文件上传超时，请检查连接后重试。', true));
+    xhr.onabort = () => reject(new DOMException('已取消上传', 'AbortError'));
+    xhr.onloadend = () => signal.removeEventListener('abort', abort);
+    signal.addEventListener('abort', abort, { once: true });
+    xhr.send(form);
   });
 }
 

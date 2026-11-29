@@ -99,6 +99,7 @@ export function describeParsingFailure(error: ApiError, operation: 'upload' | 'r
   const { code, message } = error.body.error;
   if (code === 'unauthenticated') return '登录已过期，请重新登录后再试。';
   if (code === 'permission_denied') return '当前账号没有这个操作的权限，请联系管理员。';
+  if (operation === 'upload' && code === 'upstream_unavailable') return message;
   if (/\.doc 是 Word|Word 97-2003/u.test(message)) return '请用 Word 将旧版文档另存为 .docx 后再上传。';
   if (/扩展名|上传格式|只支持|不支持.*格式/u.test(message)) return '请选择 PDF、Word（.docx）、Markdown 或纯文本文件。';
   if (/文件过大|超过.{0,20}(上限|限制)|50\s*MB/u.test(message)) return '文件超过大小上限，请缩小文件或分成几份后再上传。';
@@ -110,6 +111,6 @@ export function describeParsingFailure(error: ApiError, operation: 'upload' | 'r
     return '系统没能打开文件。请确认原件可以正常打开，并上传无需密码的版本。';
   }
   return operation === 'upload'
-    ? '这次没能完成上传和解析，请重试。若仍失败，请联系管理员。'
+    ? '这次没能完成上传，请重试。若仍失败，请联系管理员。'
     : '这次没能完成重建，请重试。若仍失败，请联系管理员。';
 }
