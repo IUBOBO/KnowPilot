@@ -5,6 +5,7 @@ import { apiGet, apiPatch, apiPost, apiPut, toApiError } from '../api.ts';
 import { useAuth } from '../auth.tsx';
 import { MeetingChannelPanel } from './meetings/MeetingChannelPanel.tsx';
 import { GroupAccess } from './meetings/GroupAccess.tsx';
+import { SubmissionLinks } from './meetings/SubmissionLinks.tsx';
 import { RuleForm } from './meetings/RuleForm.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 
@@ -15,7 +16,7 @@ export default function MeetingsPage() {
   return <MeetingView key={id??'overview'} id={id}/>;
 }
 function MeetingView({id}:{id:string|undefined}) {
-  const {can}=useAuth();
+  const {can,user}=useAuth();
   const admin=can('meeting.configure');
   const [group,setGroup]=useState('');
   const [version,setVersion]=useState(0);
@@ -82,11 +83,13 @@ function MeetingView({id}:{id:string|undefined}) {
         {admin && config && <GroupAccess key={selected.id} busy={busy||loading} config={config} submit={c=>void mutate(()=>apiPut(groupUrl+'/access',c),'成员授权已更新。')}/>}
         {selected.canCreateSeries && <><h2>新建系列</h2><RuleForm busy={busy} save={rule=>void mutate(()=>apiPost(groupUrl+'/series',rule),'双周系列已创建。')}/></>}
       </section>}
+      <SubmissionLinks />
       <section className="card"><h2>我的组会场次</h2>{list.length===0?<p>暂无可查看的场次。</p>:<ul>{list.map(o=><li key={o.id}><Link to={'/meetings/'+o.id}>{o.title} · 第 {o.sequence+1} 场</Link>　{dateText(o.startsAt,o.timeZone)}（{o.timeZone}）　{labels[o.status]}</li>)}</ul>}</section>
     </>:m && detail && <>
       <section className="card"><h2>{m.title} · 第 {m.sequence+1} 场</h2><p>{labels[m.status]}　{dateText(m.startsAt,m.timeZone)}（{m.timeZone}）</p>
         {m.heldAt && <p>确认召开时间　{dateText(m.heldAt,m.timeZone)}</p>}
         <p>{m.submissionOpen?'会后提交已开放':'会后提交已关闭'}{m.canSubmit?' · 你可提交个人记录':''}</p>
+        {m.canSubmit && user && <Link to={'/meetings/'+m.id+'/submissions/'+user.id}>我的会后提交</Link>}
         {m.managing && m.status==='held' && <button disabled={busy} onClick={()=>void change({action:'window',enabled:!m.submissionOpen},'提交窗口已更新。')}>{m.submissionOpen?'关闭提交窗口':'开放提交窗口'}</button>}
       </section>
       <section className="card"><h2>{m.managing?'参与者快照':'我的参与记录'}</h2>

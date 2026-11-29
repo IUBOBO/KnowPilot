@@ -93,6 +93,7 @@ export interface ParsedDocument {
  *   "要不要花两秒一页去识别扫描页"是调用方的策略，不是解析的固有属性。
  */
 export interface ExtractOptions {
+  maxPdfPages?: number;
   /** 不传 = 不做 OCR，无文字层的页保持为空。 */
   ocr?: { enabled: boolean; maxPages: number };
 }
@@ -109,7 +110,7 @@ export async function extractDocument(
   options: ExtractOptions = {},
 ): Promise<ParsedDocument> {
   const ext = extname(absPath).toLowerCase();
-  if (ext === '.pdf') return extractPdf(absPath, options.ocr);
+  if (ext === '.pdf') return extractPdf(absPath, options.ocr, options.maxPdfPages);
   if (ext === '.docx') return extractDocx(absPath);
   if (ext === '.md' || ext === '.txt') return extractPlainText(absPath);
   throw new AppError('invalid_argument', `没有针对 "${ext}" 的解析器。`);
@@ -183,6 +184,7 @@ type PdfDocument = Awaited<
 async function extractPdf(
   absPath: string,
   ocr: ExtractOptions['ocr'],
+  maxPages?: number,
 ): Promise<ParsedDocument> {
   const file = basename(absPath);
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -197,6 +199,7 @@ async function extractPdf(
       isEvalSupported: false,
     }).promise;
 
+    if (maxPages !== undefined && doc.numPages > maxPages) throw new AppError('invalid_argument', 'PDF 超出本次解析页数预算。');
     // ── 第一遍：逐页取文字层，记下"一个字都没有"的页 ──
     // 分两遍而不是边读边识别：识别比取文字慢两个数量级（约 2 秒/页），
     // 得先把"哪些页真的缺字"确定下来，才谈得上"超上限的页不识别"。

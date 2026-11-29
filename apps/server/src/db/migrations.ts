@@ -10,6 +10,7 @@
  *      PRAGMA（如 journal_mode），那些由 db/index.ts 在事务外统一处理。
  */
 
+import { meetingSubmissionsSql } from '../meetings/submissions/schema.ts';
 import { meetingChannelsMigration } from '../meeting-channels/schema.ts';
 
 export interface Migration {
@@ -1729,4 +1730,5 @@ export const MIGRATIONS: readonly Migration[] = [
     `,
   },
   meetingChannelsMigration,
+  { version: 45, name: 'private-meeting-submissions', sql: meetingSubmissionsSql },
 ];
