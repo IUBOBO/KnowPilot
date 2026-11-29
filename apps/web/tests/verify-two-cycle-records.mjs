@@ -7,12 +7,13 @@ import { submitCycleProgress } from './submit-cycle-progress.mjs';
 
 import { verifyCycleProgress,progressMaterial } from './cycle-progress.mjs';
 import { startMeetingNotificationWorker } from '../../server/src/meetings/notifications/worker.ts';
+import { prepareNextMeeting } from './cycle-preparation.mjs';
 import { verifyCycleTask } from './cycle-task.mjs';
 import { feedbackQuote,verifyCycleFeedback } from './cycle-feedback.mjs';
 
 const quote='Second observation: three samples were repeated and one met the threshold.';
 const manual='请复核下一轮试验条件。';
-let firstEndpoint;
+let firstEndpoint, nextPreparation;
 let turns=0,adviceCalls=0;
 function configure(models) {
   models.streamSimple=(model,context)=>{
@@ -74,6 +75,14 @@ await runTwoMeetingCycles(async ctx=>{
     return saved;
   }
   if(index===1){config.deepseekApiKey='offline-fixture';config.modelBaseUrl='https://fixture.invalid';}
+  if(index===1){
+    assert(nextPreparation.api.includes('/'+id+'/'));
+    const carried=await nextPreparation.read(student);
+    assert.equal(carried.meeting.status,'held');
+    assert.equal(carried.canEdit,false);
+    assert.equal(carried.versions.length,2);
+    assert.deepEqual(nextPreparation.persisted(),nextPreparation.snapshots);
+  }
   const meetingPage=student.url();
   const base='/api/v1/meeting-notifications';
   const clock=()=>Date.now()+8*86400000;
@@ -83,7 +92,7 @@ await runTwoMeetingCycles(async ctx=>{
     await student.waitForFunction(async({base,id})=>(await (await fetch(base)).json()).items.some(i=>i.kind==='record'&&i.occurrenceId===id),{base,id});
     record=(await (await student.request.get(base)).json()).items.find(i=>i.kind==='record'&&i.occurrenceId===id);
     await student.getByRole('link',{name:/组会通知/}).click();
-    const row=student.locator('.notification-list li').filter({has:student.locator('a[href*="'+id+'"]')});
+    const row=student.locator('.notification-list li').filter({hasText:'确认个人组会记录'}).filter({has:student.locator('a[href*="'+id+'"]')});
     await row.getByRole('button',{name:/标为已读/}).click();
     await row.getByText('已读',{exact:true}).waitFor();
   } finally {stop();}
@@ -107,6 +116,7 @@ await runTwoMeetingCycles(async ctx=>{
     await panel.getByRole('button',{name:'保存记录草稿'}).click();
     await panel.getByText('私人记录草稿已保存。').waitFor();
     assert.equal(turns,0);firstEndpoint=endpoint;assert.equal((await confirm()).items[0].text,manual);
+    nextPreparation=await prepareNextMeeting(ctx);
   }else{
     await panel.getByRole('checkbox').check();
     await panel.getByRole('button',{name:'整理为记录草稿'}).click();
@@ -144,6 +154,9 @@ await runTwoMeetingCycles(async ctx=>{
     assert.equal((await student.request.post(decision,{data:{shared:false}})).status(),200);
     assert.deepEqual(await shared(),[]);
     assert.equal(version.items[0].anchor.page,2);assert.equal(version.items[1].anchor.kind,'history');
+    const beforePreparation=student.url();
+    const preparation=await prepareNextMeeting(ctx);
+    await student.goto(beforePreparation);
     const original=()=>db.prepare('SELECT id,items_json FROM meeting_record_versions ORDER BY id').all();
     const bytes=original();
     const sub='/api/v1/meetings/'+id+'/submissions/student-a';
@@ -156,6 +169,9 @@ await runTwoMeetingCycles(async ctx=>{
     const both=(await versions())[0].items;
     assert(both.every(i=>i.unavailable && i.anchor===null));
     assert(!JSON.stringify(both).includes(manual));assert.deepEqual(original(),bytes);
+    const afterReports=await preparation.read(mentor);
+    assert.equal(afterReports.versions.length,2);assert.deepEqual(preparation.persisted(),preparation.snapshots);
+    assert(!JSON.stringify(afterReports.versions).includes(quote));
     const out=resolve(process.env.KP_UI_ARTIFACTS??'tmp/two-cycle-records');
     await mkdir(out,{recursive:true});
     await student.reload(); await student.getByRole('heading',{name:'已确认的个人记录'}).waitFor();
