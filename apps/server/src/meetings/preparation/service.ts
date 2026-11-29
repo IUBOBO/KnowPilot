@@ -59,7 +59,7 @@ function build(d:KnowledgeDeps,occ:string,owner:string,actor:string,cutoff:strin
   else for(const a of adviceList(d,group,owner,actor)){
     const row=db.prepare('SELECT created_at FROM research_advice WHERE id=?').get(a.id);
     if(!row||String(row.created_at)>cutoff)continue;
-    for(const [i,x] of a.items.entries())items.push({id:'advice:'+a.id+':'+i,kind:'advice',title:x.kind,text:x.proposal+' · '+x.verify,href:'/research-advice?'+new URLSearchParams({group,owner})});
+    for(const [i,x] of a.items.entries())items.push({id:'advice:'+a.id+':'+i,kind:'advice',title:x.kind,text:x.proposal+' · '+x.verify,href:'/research-advice?'+new URLSearchParams({group,owner})+'#advice-'+a.id});
   }
   const meeting={id:occ,title:String(o.title),status:String(o.status),startsAt:String(o.starts_at)};
   const key=digest([meeting,owner,items]);
