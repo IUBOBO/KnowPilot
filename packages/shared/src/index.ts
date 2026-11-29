@@ -7,6 +7,7 @@
  */
 
 export * from './meeting.ts';
+export * from './meeting-instance.ts';
 export * from './meeting-schedule.ts';
 export * from './errors.ts';
 export * from './text.ts';

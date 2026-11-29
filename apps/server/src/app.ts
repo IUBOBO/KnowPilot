@@ -259,6 +259,7 @@ import {
 } from './usage/repo.ts';
 import { getDummyHash, verifyPassword } from './auth/password.ts';
 import { LoginRateLimiter } from './auth/rate-limit.ts';
+import { listInstances, instanceDetail, editInstance } from './meetings/instances.ts';
 import { changeOccurrence, changeRule, createMeetingSeries, managedSchedules, readSchedule } from './meetings/schedule/service.ts';
 import { changeMeetingAccess, createMeetingGroup, listMeetingGroups, listMeetingSubjects } from './meetings/domain.ts';
 import { ruleFor, verifyRouteCoverage } from './auth/routes.ts';
@@ -4177,6 +4178,19 @@ export function createApp(deps: AppDeps): Hono<Env> {
   //   放在最后是因为它要检查**全部**路由，包括上面刚注册的这些；
   //   抛错是因为"某条接口没有权限校验"是那种必须在启动时就拦下的错误 ——
   //   打一行日志会被淹没，而漏掉的多半是后加的写接口。
+  app.get('/api/v1/meeting-groups/:id/configuration', c => {
+    const group=c.req.param('id');
+    if (!deps.db.prepare('SELECT 1 FROM meeting_groups WHERE id=?').get(group)) throw new AppError('not_found','组会小组不存在。');
+    const users=deps.db.prepare(`SELECT u.id,u.display_name name,u.role,coalesce(m.active,0) member,coalesce(m.can_create_series,0) creator
+      FROM users u LEFT JOIN meeting_memberships m ON m.user_id=u.id AND m.group_id=? WHERE u.status='active' ORDER BY name,u.id`).all(group);
+    const series=deps.db.prepare('SELECT s.id,s.title FROM meeting_series s JOIN meeting_series_scopes c ON c.id=s.id WHERE c.group_id=? ORDER BY title').all(group);
+    const mentors=deps.db.prepare('SELECT mentor_id mentor,student_id student FROM meeting_mentor_assignments WHERE group_id=?').all(group);
+    const managers=deps.db.prepare('SELECT series_id series,user_id user FROM meeting_series_managers WHERE group_id=?').all(group);
+    return c.json({users,series,mentors,managers});
+  });
+  app.get('/api/v1/meetings', c => c.json({ items: listInstances(deps.db,c.get('user')!.id) }));
+  app.get('/api/v1/meetings/:id', c => c.json(instanceDetail(deps.db,c.req.param('id'),c.get('user')!.id)));
+  app.patch('/api/v1/meetings/:id', async c => c.json(editInstance(deps.db,c.req.param('id'),c.get('user')!.id,await readJsonObject(c))));
   app.get('/api/v1/meeting-groups/:group/series', c => c.json({items:managedSchedules(deps.db,c.req.param('group'),c.get('user')!.id)}));
   app.post('/api/v1/meeting-groups/:group/series', async c => c.json(createMeetingSeries(deps.db,c.req.param('group'),c.get('user')!.id,await readJsonObject(c)),201));
   app.get('/api/v1/meeting-groups/:group/series/:series', c => c.json(readSchedule(deps.db,c.req.param('group'),c.req.param('series'),c.get('user')!.id)));
