@@ -8,7 +8,7 @@ import { withMeetingBrowser } from './meeting-browser.mjs';
 
 const base='/api/v1/meeting-notifications';
 const hour=3_600_000;
-await withMeetingBrowser(async({db,principal,root})=>{
+await withMeetingBrowser(async({db,principal,root,origin})=>{
   const student='student-a',peer='student-b',mentor='mentor-a',admin='admin';
   const now=Date.now();
   const held=new Date(now-3*hour);
@@ -23,9 +23,18 @@ await withMeetingBrowser(async({db,principal,root})=>{
   changeOccurrence(db,group,series,first.id,mentor,{action:'hold',expectedRevision:1},held);
   const owner=await principal(student);
   const other=await principal(peer);
+  const offsite=[];
+  await owner.route('**/*',route=>{
+    const target=new URL(route.request().url());
+    if(!['http:','https:'].includes(target.protocol)||target.origin===origin)return route.continue();
+    offsite.push(target.origin);
+    return route.abort();
+  });
   await owner.goto('/');
   await owner.getByRole('link',{name:'组会通知',exact:true}).click();
   await owner.getByText('暂无组会提醒。').waitFor();
+  await owner.getByRole('heading',{name:'通知渠道'}).waitFor();
+  await owner.getByText('站外通知未启用。组会提醒会发到站内，可在这里查看。',{exact:true}).waitFor();
   await owner.getByLabel('召开后（小时）').fill('1');
   await owner.getByLabel('周期开始后（天）').fill('3');
   await owner.getByRole('button',{name:'保存提醒偏好'}).click();
@@ -104,12 +113,14 @@ await withMeetingBrowser(async({db,principal,root})=>{
     } finally {resume();}
     const artifacts=process.env.KP_UI_ARTIFACTS??root;
     await mkdir(artifacts,{recursive:true});
+    await owner.locator('.notification-channels').screenshot({path:join(artifacts,'notification-channel-fallback.png')});
     await owner.screenshot({path:join(artifacts,'notification-inbox.png'),fullPage:true});
     await owner.setViewportSize({width:360,height:820});
     await owner.reload();
     await owner.getByRole('heading',{name:'站内提醒 · 2 条未读'}).waitFor();
     assert.equal(await owner.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth),true);
     await owner.screenshot({path:join(artifacts,'notification-mobile.png'),fullPage:true});
+    assert.deepEqual(offsite,[],'降级期间不发送站外请求');
   } finally {stop();}
 });
 console.log('PASS Edge/Hono: persisted notice, personal preferences, exact action links, read count, member/anonymous isolation and 360px.');
