@@ -301,10 +301,11 @@
       "owner_role": "progress-analysis",
       "optional": false,
       "start_dependencies": [
-        "V3-05",
+        "V3-05"
+      ],
+      "merge_dependencies": [
         "V3-09"
       ],
-      "merge_dependencies": [],
       "nodes": [
         "10.N1",
         "10.N2",
@@ -580,11 +581,6 @@
       "type": "hard"
     },
     {
-      "from": "V3-09",
-      "to": "V3-10",
-      "type": "integration"
-    },
-    {
       "from": "V3-07",
       "to": "V3-11",
       "type": "hard"
@@ -703,6 +699,11 @@
       "from": "V3-16",
       "to": "V3-17",
       "type": "optional-platform"
+    },
+    {
+      "from": "V3-09",
+      "to": "V3-10",
+      "type": "integration-merge"
     }
   ],
   "rules": [
