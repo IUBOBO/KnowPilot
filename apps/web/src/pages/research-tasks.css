@@ -1,0 +1,8 @@
+.research-tasks { min-width: 0; overflow-wrap: anywhere; }
+.research-tasks .card { min-width: 0; margin-block: .8rem; }
+.research-tasks form label { display: block; margin-block: .55rem; }
+.research-tasks select, .research-tasks input, .research-tasks textarea { max-width: 100%; box-sizing: border-box; }
+.research-tasks input[type=file] { display: block; }
+@media (max-width: 600px) {
+  .research-tasks label > select, .research-tasks label > input, .research-tasks textarea { display: block; width: 100%; }
+}

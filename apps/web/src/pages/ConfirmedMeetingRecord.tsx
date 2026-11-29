@@ -30,6 +30,7 @@ export function ConfirmedMeetingRecord({occ,owner,draft,locked=false}:{occ:strin
   useEffect(()=>{const ac=new AbortController();
     apiGet<ConfirmedMeetingView>(url,ac.signal).then(setView).catch(e=>{if(!isAbort(e)){setView(undefined);setError(toApiError(e).message);}});
     return ()=>ac.abort();},[url,reload,draft?.sourceVersion,draft?.revision]);
+  useEffect(()=>{const id=window.location.hash.slice(1);if(id.startsWith('record-')&&view)document.getElementById(id)?.scrollIntoView({block:'start'});},[view]);
   const revision=view?.versions[0]?.revision??0;
   const data={revision,draftRevision:draft?.revision,sourceVersion:draft?.sourceVersion,reason};
   async function commit(){
@@ -45,7 +46,7 @@ export function ConfirmedMeetingRecord({occ,owner,draft,locked=false}:{occ:strin
   function begin(a:'confirm'|'withdraw'){setAction(a);setReason('');setMessage('');setError('');}
   return <section className="card"><h2>已确认的个人记录</h2>{error&&<p role="alert">{error} <button onClick={()=>{setError('');setAction(undefined);setReload(n=>n+1);}}>重新读取正式记录</button></p>}{message&&<p role="status">{message}</p>}
     {!view&&!error&&<p>正在读取正式记录…</p>}{view?.versions.length===0&&<p>尚无本人确认的记录。</p>}
-    {view?.versions.map((v,i)=><details key={v.id} open={i===0} onToggle={e=>{
+    {view?.versions.map((v,i)=><details key={v.id} id={'record-'+v.id} open={i===0||window.location.hash==='#record-'+v.id} onToggle={e=>{
       const visible=e.currentTarget.open;
       setOpenHistory(prior=>{if(prior.has(v.id)===visible)return prior;const next=new Set(prior);if(visible)next.add(v.id);else next.delete(v.id);return next;});
     }}><summary>第 {v.revision} 版 · {v.withdrawn?'已撤回':'本人已确认'} · {new Date(v.createdAt).toLocaleString()}</summary>

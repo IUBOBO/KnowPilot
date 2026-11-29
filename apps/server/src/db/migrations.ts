@@ -11,6 +11,7 @@
  */
 
 import { confirmedRecordsSql } from '../meetings/records/confirmed-schema.ts';
+import { researchTasksSql } from '../meetings/tasks/schema.ts';
 import { feedbackSql } from '../meetings/feedback/schema.ts';
 import { meetingRecordsSql } from '../meetings/records/schema.ts';
 import { meetingSubmissionsSql } from '../meetings/submissions/schema.ts';
@@ -1738,4 +1739,5 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 47, name: 'confirmed-personal-record-versions', sql: confirmedRecordsSql },
   { version: 48, name: 'attributed-mentor-feedback', sql: feedbackSql },
   { version: 49, name: 'feedback-quote-offset', sql: 'ALTER TABLE meeting_feedback ADD COLUMN candidate_offset INTEGER;' },
+  { version: 50, name: 'cross-meeting-research-tasks', sql: researchTasksSql },
 ];
