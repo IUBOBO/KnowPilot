@@ -1630,7 +1630,9 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE TABLE meeting_groups(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE CHECK(length(trim(name)) BETWEEN 1 AND 120));
       CREATE TABLE meeting_memberships(
         group_id TEXT NOT NULL REFERENCES meeting_groups(id), user_id TEXT NOT NULL REFERENCES users(id),
-        active INTEGER NOT NULL CHECK(active IN (0,1)), PRIMARY KEY(group_id,user_id)
+        active INTEGER NOT NULL CHECK(active IN (0,1)),
+        can_create_series INTEGER NOT NULL DEFAULT 0 CHECK(can_create_series IN (0,1) AND can_create_series<=active),
+        PRIMARY KEY(group_id,user_id)
       );
       CREATE INDEX meeting_members_by_user ON meeting_memberships(user_id,group_id);
       CREATE TABLE meeting_mentor_assignments(
@@ -1652,7 +1654,7 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE TRIGGER meeting_revoke_user_access AFTER UPDATE OF status,role ON users
       WHEN NEW.status='disabled' OR OLD.role<>NEW.role
       BEGIN
-        UPDATE meeting_memberships SET active=0 WHERE user_id=NEW.id;
+        UPDATE meeting_memberships SET active=0,can_create_series=0 WHERE user_id=NEW.id;
         DELETE FROM meeting_mentor_assignments WHERE mentor_id=NEW.id OR student_id=NEW.id;
         DELETE FROM meeting_series_managers WHERE user_id=NEW.id;
       END;

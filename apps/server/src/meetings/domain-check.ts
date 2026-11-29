@@ -64,7 +64,12 @@ const visible=(id:string)=>db.prepare("SELECT id FROM (SELECT *,state='confirmed
 assert.deepEqual(visible('s'),['confirmed','draft']); assert.deepEqual(visible('m'),['confirmed']); assert.deepEqual(visible('a'),[]);
 const manager={kind:'manager',seriesId:'absent',userId:'s',enabled:true};
 assert.equal((await grant(manager)).status,404);
-withWriteTransaction(db,()=>createSeriesScope(db,g,'series','s'));
+const createSeries = (series: string, actor: string) => withWriteTransaction(db,()=>createSeriesScope(db,g,series,actor));
+assert.throws(()=>createSeries('series','s'));
+assert.equal((await grant({kind:'series-creator',userId:'s',enabled:true},'s')).status,403);
+assert.equal((await grant({kind:'series-creator',userId:'s',enabled:true})).status,200);
+assert.equal((await (await call('s','GET','')).json() as {items:{canCreateSeries:boolean}[]}).items[0]?.canCreateSeries,true);
+createSeries('series','s');
 assertSeriesManager(db,g,'series','s');
 assert.throws(()=>assertSeriesManager(db,g,'series','m'));
 assert.throws(()=>assertSeriesManager(db,'other-group','series','s'));
@@ -81,6 +86,7 @@ try {
 assert.deepEqual(visible('s'),['confirmed','draft']); assert.deepEqual(visible('m'),[]);
 assert.throws(()=>assertActiveMeetingMember(db,g,'s'));
 assert.equal((await member('s')).status,200);
+assert.throws(()=>createSeries('not-revived','s'));
 assert.deepEqual(visible('m'),[]); assert.throws(()=>assertSeriesManager(db,g,'series','s'));
 assert.equal((await grant(supervision)).status,200);
 db.prepare("UPDATE users SET status='disabled' WHERE id='m'").run();
