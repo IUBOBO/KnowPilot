@@ -35,3 +35,7 @@
 ## V3-01 合并前记录
 
 Issue #58，已测独立工作树提交 ebdd36df423d393970ee43f7449465746794fba7。运行 meetings/domain-check.ts、auth/auth-check.ts 和本目录对应的 eval/meeting/scope-check.mjs，均退出 0。权限基线 298/298，迁移及同一学生跨两个组的隔离通过，角色降级再升级不会恢复旧授权。scope-check 需在含 V3-01 源码的组合树中运行。合并后必须按实际 main SHA 复测。
+
+## V3-01 合并后记录
+
+PR #78 合并 main 为 7c49c49afd85d599631fca89ceab185ca1b4c7d6。独立人员在该精确提交的干净工作树复测跨组 SQL 断言，退出 0。质量分支同步同一 main，在真实 Hono 中用管理员会话建立两个独立组和导师关系，供后续两周期验收共用。
