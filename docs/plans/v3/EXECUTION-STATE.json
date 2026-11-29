@@ -37,12 +37,13 @@
     },
     {
       "id": "G2",
-      "status": "in_progress",
-      "gate": "private submission, personal record confirmation, mentor feedback verified"
+      "status": "passed",
+      "gate": "private submission, personal record confirmation, mentor feedback verified",
+      "evidence": "011871ef5625790813fce3c05ccb27a46f62fcc9"
     },
     {
       "id": "G3",
-      "status": "not_started",
+      "status": "in_progress",
       "gate": "cross-meeting tasks and optional progress updates verified"
     },
     {
@@ -137,18 +138,22 @@
     {
       "stable_id": "V3-08",
       "github_issue": 65,
-      "state": "in_progress",
+      "state": "completed",
       "branch": "codex/v3-08",
-      "pr": null,
-      "merge_sha": null,
-      "accepted": false,
-      "plan": "docs/plans/v3/V3-08.md"
+      "pr": 91,
+      "merge_sha": "011871ef5625790813fce3c05ccb27a46f62fcc9",
+      "accepted": true,
+      "plan": "docs/plans/v3/V3-08.md",
+      "initial_merge_sha": "6808091710f72eab45f3c3ae71b9eb6b188a4753",
+      "corrective_prs": [
+        92
+      ]
     },
     {
       "stable_id": "V3-09",
       "github_issue": 66,
-      "state": "planned",
-      "branch": null,
+      "state": "in_progress",
+      "branch": "codex/v3-09",
       "pr": null,
       "merge_sha": null,
       "accepted": false,
@@ -270,10 +275,9 @@
     }
   ],
   "next_actions": [
-    "完成 #65 手工和候选导师反馈并回归正式版本。",
-    "#66 等待 #65 实际合并后回归。",
-    "#67 独立进展模块已完成初步验证，等待 #66 真实任务联调。",
-    "继续累积 #75 的合并前后和双周证据。"
+    "完成 #66 跨组会科研待办，按实际合并 SHA 复测。",
+    "#67 独立进展模块已在 codex/v3-10 验证，收到 #66 的任务契约后完成共享接线与联调。",
+    "持续累积 #75 双周流程及合并前后证据。"
   ],
   "non_goals": [
     "Production deployment",
