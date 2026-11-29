@@ -101,6 +101,10 @@ function Notifications({owner,student}:{owner:string;student:boolean}){
       })}</ul>}
       {inbox?.next&&<button type="button" disabled={busy} onClick={()=>nextPage(inbox.next!)}>加载更早的通知</button>}
     </div>
+    <section className="card notification-channels" aria-labelledby="meeting-notification-channels">
+      <h2 id="meeting-notification-channels">通知渠道</h2>
+      <p>站外通知未启用。组会提醒会发到站内，可在这里查看。</p>
+    </section>
     {student&&prefsError&&<div className="card"><h2>提醒偏好</h2><p role="alert">偏好读取失败。{prefsError}</p>
       <button type="button" onClick={()=>{setPrefsError('');setReloadPrefs(n=>n+1);}}>重新读取偏好</button></div>}
     {preferences&&<form className="card" onSubmit={e=>{e.preventDefault();void perform(async()=>{
