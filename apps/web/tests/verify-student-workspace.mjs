@@ -40,6 +40,10 @@ await withMeetingBrowser(async({db,config,principal})=>{
     await enter();await row.getByText(/草稿待本人核对/).waitFor();await row.getByRole('link',{name:'核对个人草稿'}).click();
     if(i===1){
       await a.waitForFunction(()=>document.querySelector('textarea[maxlength="800"]')?.value==='本人记录第 2 轮。');
+      await a.getByLabel('科研进展内容').fill('未保存的修改不可确认为正式版本');
+      assert(await a.getByRole('button',{name:'确认个人记录'}).isDisabled());
+      await a.reload();
+      await a.waitForFunction(()=>document.querySelector('textarea[maxlength="800"]')?.value==='本人记录第 2 轮。');
       const endpoint='/api/v1/meetings/'+meetings[i].id+'/record-draft';
       const saved=await (await a.request.get(endpoint)).json();
       assert.equal((await a.request.put(endpoint,{data:{revision:saved.draft.revision,sourceVersion:saved.sourceVersion,items:[{field:'progress',text:'另一个窗口核对了第二轮实验。'}]}})).status(),200);
