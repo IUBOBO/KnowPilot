@@ -1,0 +1,280 @@
+{
+  "version": 1,
+  "repo": "IUBOBO/KnowPilot",
+  "plan_version": "0.2",
+  "maintainer": "coordinator",
+  "status": "planning_review",
+  "implementation_authorized": false,
+  "issue_creation_authorized": false,
+  "planning_branch": "docs/v3-initial-plan",
+  "planning_base_sha": "f723ce98a65e2cff805c46fff05cdec29c6af249",
+  "planning_pr": null,
+  "baseline_audit": "docs/plans/v3/BASELINE.md",
+  "master_plan": "docs/plans/v3/MASTER-PLAN.md",
+  "dependency_file": "docs/plans/v3/DEPENDENCIES.json",
+  "v2_release": {
+    "issue": 41,
+    "state": "open",
+    "release_tag": "v2.0.0",
+    "known_migration_doc_mismatch": {
+      "release_plan_version": 38,
+      "current_main_version": 40,
+      "status": "must_reconcile_before_v3_implementation"
+    }
+  },
+  "stages": [
+    {
+      "id": "G0",
+      "status": "not_started",
+      "gate": "V2 release baseline reconciled or user-approved SHA; V3 baseline and security fixtures frozen"
+    },
+    {
+      "id": "G1",
+      "status": "not_started",
+      "gate": "schedule and meeting management independently verified"
+    },
+    {
+      "id": "G2",
+      "status": "not_started",
+      "gate": "private submission, personal record confirmation, mentor feedback verified"
+    },
+    {
+      "id": "G3",
+      "status": "not_started",
+      "gate": "cross-meeting tasks and optional progress updates verified"
+    },
+    {
+      "id": "G4",
+      "status": "not_started",
+      "gate": "deterministic history metrics and both role UIs verified"
+    },
+    {
+      "id": "G5",
+      "status": "not_started",
+      "gate": "evidence-backed advice, preparation, persistent in-app notifications verified"
+    },
+    {
+      "id": "G6",
+      "status": "not_started",
+      "gate": "two-cycle end-to-end, authorization, recovery and user acceptance"
+    }
+  ],
+  "tasks": [
+    {
+      "stable_id": "V3-01",
+      "github_issue": null,
+      "state": "planned",
+      "branch": null,
+      "pr": null,
+      "merge_sha": null,
+      "accepted": false,
+      "plan": "docs/plans/v3/V3-01.md"
+    },
+    {
+      "stable_id": "V3-02",
+      "github_issue": null,
+      "state": "planned",
+      "branch": null,
+      "pr": null,
+      "merge_sha": null,
+      "accepted": false,
+      "plan": "docs/plans/v3/V3-02.md"
+    },
+    {
+      "stable_id": "V3-03",
+      "github_issue": null,
+      "state": "planned",
+      "branch": null,
+      "pr": null,
+      "merge_sha": null,
+      "accepted": false,
+      "plan": "docs/plans/v3/V3-03.md"
+    },
+    {
+      "stable_id": "V3-04",
+      "github_issue": null,
+      "state": "planned",
+      "branch": null,
+      "pr": null,
+      "merge_sha": null,
+      "accepted": false,
+      "plan": "docs/plans/v3/V3-04.md"
+    },
+    {
+      "stable_id": "V3-05",
+      "github_issue": null,
+      "state": "planned",
+      "branch": null,
+      "pr": null,
+      "merge_sha": null,
+      "accepted": false,
+      "plan": "docs/plans/v3/V3-05.md"
+    },
+    {
+      "stable_id": "V3-06",
+      "github_issue": null,
+      "state": "planned",
+      "branch": null,
+      "pr": null,
+      "merge_sha": null,
+      "accepted": false,
+      "plan": "docs/plans/v3/V3-06.md"
+    },
+    {
+      "stable_id": "V3-07",
+      "github_issue": null,
+      "state": "planned",
+      "branch": null,
+      "pr": null,
+      "merge_sha": null,
+      "accepted": false,
+      "plan": "docs/plans/v3/V3-07.md"
+    },
+    {
+      "stable_id": "V3-08",
+      "github_issue": null,
+      "state": "planned",
+      "branch": null,
+      "pr": null,
+      "merge_sha": null,
+      "accepted": false,
+      "plan": "docs/plans/v3/V3-08.md"
+    },
+    {
+      "stable_id": "V3-09",
+      "github_issue": null,
+      "state": "planned",
+      "branch": null,
+      "pr": null,
+      "merge_sha": null,
+      "accepted": false,
+      "plan": "docs/plans/v3/V3-09.md"
+    },
+    {
+      "stable_id": "V3-10",
+      "github_issue": null,
+      "state": "planned",
+      "branch": null,
+      "pr": null,
+      "merge_sha": null,
+      "accepted": false,
+      "plan": "docs/plans/v3/V3-10.md"
+    },
+    {
+      "stable_id": "V3-11",
+      "github_issue": null,
+      "state": "planned",
+      "branch": null,
+      "pr": null,
+      "merge_sha": null,
+      "accepted": false,
+      "plan": "docs/plans/v3/V3-11.md"
+    },
+    {
+      "stable_id": "V3-12",
+      "github_issue": null,
+      "state": "planned",
+      "branch": null,
+      "pr": null,
+      "merge_sha": null,
+      "accepted": false,
+      "plan": "docs/plans/v3/V3-12.md"
+    },
+    {
+      "stable_id": "V3-13",
+      "github_issue": null,
+      "state": "planned",
+      "branch": null,
+      "pr": null,
+      "merge_sha": null,
+      "accepted": false,
+      "plan": "docs/plans/v3/V3-13.md"
+    },
+    {
+      "stable_id": "V3-14",
+      "github_issue": null,
+      "state": "planned",
+      "branch": null,
+      "pr": null,
+      "merge_sha": null,
+      "accepted": false,
+      "plan": "docs/plans/v3/V3-14.md"
+    },
+    {
+      "stable_id": "V3-15",
+      "github_issue": null,
+      "state": "planned",
+      "branch": null,
+      "pr": null,
+      "merge_sha": null,
+      "accepted": false,
+      "plan": "docs/plans/v3/V3-15.md"
+    },
+    {
+      "stable_id": "V3-16",
+      "github_issue": null,
+      "state": "planned",
+      "branch": null,
+      "pr": null,
+      "merge_sha": null,
+      "accepted": false,
+      "plan": "docs/plans/v3/V3-16.md"
+    },
+    {
+      "stable_id": "V3-17",
+      "github_issue": null,
+      "state": "planned",
+      "branch": null,
+      "pr": null,
+      "merge_sha": null,
+      "accepted": false,
+      "plan": "docs/plans/v3/V3-17.md"
+    },
+    {
+      "stable_id": "V3-18",
+      "github_issue": null,
+      "state": "cross_cutting",
+      "branch": null,
+      "pr": null,
+      "merge_sha": null,
+      "accepted": false,
+      "plan": "docs/plans/v3/V3-18.md",
+      "nodes": {
+        "baseline": "not_started",
+        "per_pr": "not_started",
+        "final": "not_started"
+      }
+    }
+  ],
+  "decisions": [
+    {
+      "date": "2026-11-29",
+      "decision": "User approved Issue split, DAG, stage acceptance, development boundaries and execution rules."
+    },
+    {
+      "date": "2026-11-29",
+      "decision": "Product requirements and technical architecture were approved in prior stages."
+    },
+    {
+      "date": "2026-11-29",
+      "decision": "Students freely choose progress update content and optional materials; no mandatory attachment."
+    },
+    {
+      "date": "2026-11-29",
+      "decision": "Mentor feedback supports manual input and AI-extracted candidates requiring mentor confirmation."
+    }
+  ],
+  "next_actions": [
+    "Review and merge this planning-only PR after user approval.",
+    "Reconcile V2 Issue #41 release plan's v38 assumptions against current v40 before V3 implementation.",
+    "After planning PR merge, create the 18 GitHub Issues from the approved Plans and backfill actual issue numbers.",
+    "Freeze V3-18 G0 baseline and wait for explicit user authorization before business implementation."
+  ],
+  "non_goals": [
+    "No application source changes",
+    "No database migrations",
+    "No dependency changes",
+    "No V3 GitHub Issues created in this planning PR",
+    "No automatic PR merge or production action"
+  ]
+}
