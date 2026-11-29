@@ -36,8 +36,9 @@ try {
 const {db,migration}=openDb(target);
 try {
   assert.equal(migration.fromVersion,current.version-1);
-  assert.equal(migration.toVersion,current.version);
-  assert.deepEqual(migration.applied,['v'+current.version+':'+current.name]);
+  const expected = MIGRATIONS.filter(m => m.version >= current.version);
+  assert.equal(migration.toVersion,expected.at(-1)!.version);
+  assert.deepEqual(migration.applied,expected.map(m => 'v'+m.version+':'+m.name));
   assert.equal(db.prepare("SELECT title FROM documents WHERE id='before-notification'").get()?.['title'],'合成旧资料');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM meeting_notification_jobs').get()?.['n'],0);
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);

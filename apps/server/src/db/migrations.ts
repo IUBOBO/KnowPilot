@@ -12,6 +12,7 @@
 
 import { confirmedRecordsSql } from '../meetings/records/confirmed-schema.ts';
 import { meetingNotificationsSql } from '../meetings/notifications/schema.ts';
+import { adviceSql } from '../meetings/advice/schema.ts';
 import { historySql } from '../meetings/history/schema.ts';
 import { progressSql } from '../meetings/progress/schema.ts';
 import { researchTasksSql } from '../meetings/tasks/schema.ts';
@@ -1746,4 +1747,5 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 51, name: 'optional-cycle-progress', sql: progressSql },
   { version: 52, name: 'research-history-source-annotations', sql: historySql },
   { version: 53, name: 'durable-meeting-notifications', sql: meetingNotificationsSql },
+  { version: 54, name: 'private-research-advice', sql: adviceSql },
 ];
