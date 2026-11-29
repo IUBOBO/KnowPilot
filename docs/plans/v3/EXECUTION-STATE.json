@@ -49,12 +49,13 @@
     },
     {
       "id": "G4",
-      "status": "in_progress",
-      "gate": "deterministic history metrics and both role UIs verified"
+      "status": "passed",
+      "gate": "deterministic history metrics and both role UIs verified",
+      "evidence": "931a0ec77ba7531fb5ab796b92e1efd64a8e6dc6"
     },
     {
       "id": "G5",
-      "status": "not_started",
+      "status": "in_progress",
       "gate": "evidence-backed advice, preparation, persistent in-app notifications verified"
     },
     {
@@ -173,39 +174,39 @@
     {
       "stable_id": "V3-11",
       "github_issue": 68,
-      "state": "in_progress",
+      "state": "completed",
       "branch": "codex/v3-11",
-      "pr": null,
-      "merge_sha": null,
-      "accepted": false,
+      "pr": 97,
+      "merge_sha": "8bd4e4a198e67ca0c22ea332aaf5b2c62c88e294",
+      "accepted": true,
       "plan": "docs/plans/v3/V3-11.md"
     },
     {
       "stable_id": "V3-12",
       "github_issue": 69,
-      "state": "in_progress",
+      "state": "completed",
       "branch": "codex/v3-12",
-      "pr": null,
-      "merge_sha": null,
-      "accepted": false,
+      "pr": 98,
+      "merge_sha": "ee6cc065c548033c256976cb9ba9cb5522c5be58",
+      "accepted": true,
       "plan": "docs/plans/v3/V3-12.md"
     },
     {
       "stable_id": "V3-13",
       "github_issue": 70,
-      "state": "planned",
-      "branch": null,
-      "pr": null,
-      "merge_sha": null,
-      "accepted": false,
+      "state": "completed",
+      "branch": "codex/v3-13",
+      "pr": 102,
+      "merge_sha": "931a0ec77ba7531fb5ab796b92e1efd64a8e6dc6",
+      "accepted": true,
       "plan": "docs/plans/v3/V3-13.md"
     },
     {
       "stable_id": "V3-14",
       "github_issue": 71,
-      "state": "planned",
-      "branch": null,
-      "pr": null,
+      "state": "in_progress",
+      "branch": "codex/v3-14",
+      "pr": 100,
       "merge_sha": null,
       "accepted": false,
       "plan": "docs/plans/v3/V3-14.md"
@@ -223,22 +224,24 @@
     {
       "stable_id": "V3-16",
       "github_issue": 73,
-      "state": "in_progress",
+      "state": "completed",
       "branch": "codex/v3-16",
-      "pr": null,
-      "merge_sha": null,
-      "accepted": false,
+      "pr": 99,
+      "merge_sha": "1f108d09093e96883883fb991496fdbb27ad97ff",
+      "accepted": true,
       "plan": "docs/plans/v3/V3-16.md"
     },
     {
       "stable_id": "V3-17",
       "github_issue": 74,
-      "state": "planned",
-      "branch": null,
-      "pr": null,
-      "merge_sha": null,
-      "accepted": false,
-      "plan": "docs/plans/v3/V3-17.md"
+      "state": "completed",
+      "branch": "codex/v3-17",
+      "pr": 101,
+      "merge_sha": "0ca8c3004c1630da1f9d49ea47c375be4dbc0f88",
+      "accepted": true,
+      "plan": "docs/plans/v3/V3-17.md",
+      "acceptance_mode": "verified_in_app_fallback",
+      "live_platform": "not_run"
     },
     {
       "stable_id": "V3-18",
