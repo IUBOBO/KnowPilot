@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
   DocumentIngestJob, DocumentIngestStatus, ListDocumentIngestJobsResponse, Material, UploadDocumentResponse,
 } from '@knowpilot/shared';
@@ -32,6 +32,7 @@ interface Transfer {
 interface UploadContext {
   enqueue(files: readonly File[], material: Material, title: string): void;
   documentListRevision: string;
+  refreshDocuments(): void;
   button: ReactNode;
 }
 
@@ -64,10 +65,10 @@ function UploadQueue({ children, enabled }: { children: ReactNode; enabled: bool
   const [pollRevision, setPollRevision] = useState(0);
   const hasPending = transfers.some((item) => item.status !== 'failed') || jobs.some(isPending);
 
-  function refresh() {
+  const refresh = useCallback(() => {
     version.current += 1;
     setPollRevision((current) => current + 1);
-  }
+  }, []);
 
   useEffect(() => {
     if (!enabled) return;
@@ -177,7 +178,7 @@ function UploadQueue({ children, enabled }: { children: ReactNode; enabled: bool
   }
 
   const pendingCount = transfers.filter((item) => item.status !== 'failed').length + jobs.filter(isPending).length;
-  const documentListRevision = jobs.map((job) => job.documentId + job.status).sort().join('|');
+  const documentListRevision = pollRevision + ':' + jobs.map((job) => job.documentId + job.status).sort().join('|');
   const button = enabled && (
     <button type="button" className="link-btn document-jobs-trigger" aria-label="后台任务"
       aria-haspopup="dialog" onClick={() => setPanel(true)}>
@@ -187,7 +188,7 @@ function UploadQueue({ children, enabled }: { children: ReactNode; enabled: bool
     </button>
   );
   return (
-    <Context.Provider value={{ enqueue, documentListRevision, button }}>
+    <Context.Provider value={{ enqueue, documentListRevision, refreshDocuments: refresh, button }}>
       {children}
       {enabled && (
         <>

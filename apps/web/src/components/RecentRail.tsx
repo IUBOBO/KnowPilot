@@ -34,6 +34,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { MATERIAL_LABELS, type DocumentSummary, type ListDocumentsResponse } from '@knowpilot/shared';
 import { apiGet, isAbort, toApiError } from '../api.ts';
+import { useDocumentUploads } from './DocumentUploads.tsx';
 import { useAuth } from '../auth.tsx';
 import { EmptyState } from './EmptyState.tsx';
 import { LedgerDeletionActivity } from './LedgerDeletionActivity.tsx';
@@ -179,6 +180,7 @@ function Chevron({ open }: { open: boolean }) {
 
 export function RecentRail({ onClose, overlayOpen = false }: { onClose?: () => void; overlayOpen?: boolean }) {
   const { can } = useAuth();
+  const { documentListRevision } = useDocumentUploads();
   const showDeletions = can('ledger.deletions.read');
   const title = showDeletions ? '最近消息' : '最近入库';
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -207,7 +209,7 @@ export function RecentRail({ onClose, overlayOpen = false }: { onClose?: () => v
         setLoaded(true);
       });
     return () => ac.abort();
-  }, [pathname, tick]);
+  }, [pathname, tick, documentListRevision]);
 
   useEffect(() => {
     const onFocus = () => setTick((n) => n + 1);

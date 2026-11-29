@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import {
   INDEX_VERSION,
@@ -49,6 +50,7 @@ export function DocumentTable({
   busy,
   canReindex,
   onReindex,
+  onDelete,
   emptyAction = null,
 }: {
   items: readonly DocumentSummary[];
@@ -67,6 +69,7 @@ export function DocumentTable({
    *   否则每一行右边都挂着一个看起来坏掉的位置。
    */
   canReindex: boolean;
+  onDelete: (doc: DocumentSummary) => void;
   onReindex: (id: string) => void;
   /**
    * 空态里的「下一步」。由调用方给 —— 上传入口在页面弹窗里，
@@ -95,17 +98,18 @@ export function DocumentTable({
               "没有记录"与"没有人传"是两件事，留白会被读成后者。 */}
           <th style={{ width: 96 }}>上传者</th>
           <th style={{ width: 156 }}>上传时间</th>
-          {canReindex && <th style={{ width: 72 }}>操作</th>}
+          {canReindex && <th style={{ width: 112 }}>操作</th>}
         </tr>
       </thead>
       <tbody>
-        {items.map((doc) => <DocumentRow key={doc.id} doc={doc} busy={busy} canReindex={canReindex} onReindex={onReindex} />)}
+        {items.map((doc) => <DocumentRow key={doc.id} doc={doc} busy={busy} canReindex={canReindex} onReindex={onReindex} onDelete={onDelete} />)}
       </tbody>
     </table>
   );
 }
 
-function DocumentRow({ doc, busy, canReindex, onReindex }: {
+function DocumentRow({ doc, busy, canReindex, onReindex, onDelete }: {
+  onDelete: (doc: DocumentSummary) => void;
   doc: DocumentSummary;
   busy: boolean;
   canReindex: boolean;
@@ -170,7 +174,10 @@ function DocumentRow({ doc, busy, canReindex, onReindex }: {
             onClick={() => onReindex(doc.id)}
           >
             重建
-          </button>
+          </button>{' '}
+          {doc.knowledgeEntryId !== null ? <Link to="/knowledge">知识撤回</Link> : (
+            <button type="button" className="link-btn" disabled={busy} onClick={() => onDelete(doc)}>删除</button>
+          )}
         </td>
       )}
     </tr>

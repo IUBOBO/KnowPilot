@@ -9,6 +9,7 @@ import {
   type ReindexDocumentResponse,
 } from '@knowpilot/shared';
 import { apiGet, apiPost, isAbort, toApiError, type ApiError } from '../api.ts';
+import { DocumentDeletion } from '../components/DocumentDeletion.tsx';
 import { DocumentTable, isStale } from '../components/DocumentTable.tsx';
 import { DocumentParsingNotice } from '../components/DocumentParsingNotice.tsx';
 import { useDocumentUploads } from '../components/DocumentUploads.tsx';
@@ -83,6 +84,8 @@ export function DocumentsPage() {
   // 上传表单里选的材料类型。与上面那个筛选是**两件事**：
   // 一个是"这份文件属于哪一类"，一个是"我现在在看哪一类"，不要合并。
   const [material, setMaterial] = useState<Material>('paper');
+  const [deleteTarget, setDeleteTarget] = useState<DocumentSummary | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [showUpload, setShowUpload] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [dragging, setDragging] = useState(false);
@@ -107,7 +110,7 @@ export function DocumentsPage() {
   const { can } = useAuth();
   const canReindex = can('material.manage');
   const canUpload = can('material.upload');
-  const { enqueue, documentListRevision } = useDocumentUploads();
+  const { enqueue, documentListRevision, refreshDocuments } = useDocumentUploads();
 
   const loadList = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -411,6 +414,7 @@ export function DocumentsPage() {
           </span>
         </h2>
 
+        <DocumentDeletion target={deleteTarget} onClose={() => setDeleteTarget(null)} onBusy={setDeleting} refresh={refreshDocuments} />
         {listError !== null && <ErrorNotice error={listError} onRetry={() => void loadList()} />}
 
         {reindexing !== null && (
@@ -430,7 +434,8 @@ export function DocumentsPage() {
           <>
             <div className="docs-table-scroll"><DocumentTable
               items={docs}
-              busy={busy}
+              busy={busy || deleting}
+              onDelete={setDeleteTarget}
               canReindex={canReindex}
               onReindex={(id) => void runReindex([id])}
               emptyAction={canUpload &&

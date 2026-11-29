@@ -188,6 +188,12 @@ export interface ListDocumentIngestJobsResponse {
   items: readonly DocumentIngestJob[];
 }
 
+export interface DocumentDeletionResult {
+  documentId: string;
+  title: string;
+  status: 'deleted' | 'stopping' | 'cleanup';
+}
+
 /** POST /api/v1/documents 的响应体（原件已保存，解析可能仍在后台执行）。 */
 export interface UploadDocumentResponse {
   document: DocumentSummary;

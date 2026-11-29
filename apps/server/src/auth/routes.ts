@@ -82,6 +82,8 @@ export const ROUTE_PERMISSIONS: readonly RoutePermission[] = [
   // ── 文档（阶段 1）──────────────────────────────────────────
   { method: 'POST', path: '/api/v1/documents', rule: 'material.upload' },
   { method: 'GET', path: '/api/v1/documents', rule: 'knowledge.read' },
+  { method: 'DELETE', path: '/api/v1/documents/:id', rule: 'material.manage' },
+  { method: 'GET', path: '/api/v1/documents/:id/deletion', rule: 'material.manage' },
   { method: 'POST', path: '/api/v1/documents/:id/reindex', rule: 'material.manage' },
   { method: 'GET', path: '/api/v1/document-ingest-jobs', rule: 'material.upload' },
   { method: 'GET', path: '/api/v1/document-ingest-jobs/:id', rule: 'material.upload' },

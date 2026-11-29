@@ -8,6 +8,7 @@
  */
 import type { KnowledgeEntry, KnowledgeKind, KnowledgeNote, KnowledgeSourceType, KnowledgeStatus } from '@knowpilot/shared';
 import { knowledgeTitle } from '@knowpilot/shared';
+import { assertDocumentAvailable } from '../documents/delete.ts';
 import type { Db } from '../db/index.ts';
 import type { RowScope } from '../auth/scope.ts';
 import { scopePredicate } from '../auth/scope.ts';
@@ -266,6 +267,7 @@ export function markActive(
     note: KnowledgeNote | null;
   },
 ): void {
+  assertDocumentAvailable(db, args.documentId);
   db.prepare(
     `UPDATE knowledge_entries
         SET status = 'active', confirmed_by = ?, confirmed_at = ?, document_id = ?, note = ?

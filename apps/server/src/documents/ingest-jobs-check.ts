@@ -14,6 +14,7 @@ import { openDb } from '../db/index.ts';
 import { MIGRATIONS } from '../db/migrations.ts';
 import { withdrawDocument } from '../knowledge/withdraw.ts';
 import { claimDocumentIngestJob } from './ingest-jobs.ts';
+import { verifyDocumentDeletion } from './delete-check.ts';
 import { startDocumentIngestWorker } from './ingest-worker.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'knowpilot-ingest-jobs-'));
@@ -42,9 +43,9 @@ const restored = new DatabaseSync(join(root, 'v38.sqlite'), { readOnly: true });
 assert.equal(restored.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v, 38);
 assert.equal(restored.prepare('SELECT title FROM documents WHERE id = ?').get('legacy')?.title, '旧资料');
 restored.close();
-assert.deepEqual(migration.applied, ['v39:document-ingest-jobs']);
+assert.deepEqual(migration.applied, MIGRATIONS.filter(({ version }) => version > 38).map(({ version, name }) => `v${version}:${name}`));
 assert.equal(db.prepare("SELECT title FROM documents WHERE id = 'legacy'").get()?.title, '旧资料');
-console.log('PASS v38 backup, additive v39 migration, and existing records');
+console.log('PASS v38 backup, additive migrations, and existing records');
 
 const addUser = db.prepare(`INSERT INTO users (id, username, display_name, role, password_hash, created_at, updated_at)
   VALUES (?, ?, ?, ?, 'fixture', ?, ?)`);
@@ -190,6 +191,10 @@ assert.match(await search.text(), /queuealphaprobe/u);
 assert.deepEqual(db.prepare('SELECT status FROM observed_ingest WHERE id = ? ORDER BY rowid').all(missing.document.id)
   .map(({ status }) => status), ['PROCESSING', 'FAILED', 'QUEUED', 'PROCESSING', 'INDEXING', 'COMPLETED']);
 assert.equal(db.prepare('SELECT count(*) AS n FROM doc_chunks WHERE doc_id = ?').get(first.document.id)?.n, 1);
+await verifyDocumentDeletion({
+  db, config, first, corrupt, call, owner, admin: other,
+  upload: async (name, content) => (await upload(name, content)).json() as Promise<UploadDocumentResponse>,
+});
 assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
 db.close();
 console.log('PASS missing-source restoration, single-job retry, no duplicate indexing, and existing keyword search');

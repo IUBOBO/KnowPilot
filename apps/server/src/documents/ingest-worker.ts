@@ -3,6 +3,7 @@ import { findUserById, toAuthUser } from '../auth/users.ts';
 import { embeddingModelKey, type AppConfig } from '../config.ts';
 import type { Db } from '../db/index.ts';
 import { recordDocumentDiscovery } from '../knowledge/discovery.ts';
+import { resumeDocumentDeletions } from './delete.ts';
 import { ingestDocument } from './ingest.ts';
 import {
   claimDocumentIngestJob, DOCUMENT_INGEST_CONCURRENCY, updateDocumentIngestJob,
@@ -19,6 +20,7 @@ export function startDocumentIngestWorker(db: Db, cfg: AppConfig): () => Promise
   function poll() {
     if (stopped) return;
     try {
+      resumeDocumentDeletions(db, cfg);
       while (running.size < DOCUMENT_INGEST_CONCURRENCY) {
         const job = claimDocumentIngestJob(db);
         if (job === undefined) break;
