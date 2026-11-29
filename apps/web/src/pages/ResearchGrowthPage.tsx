@@ -20,9 +20,9 @@ export default function ResearchGrowthPage(){
     {choices?.length===0&&<p>暂无可访问的成员档案。</p>}
     {!!choices?.length&&<label>课题组与成员 <select value={selected?choices.indexOf(selected):''} onChange={e=>{const s=choices[Number(e.target.value)];if(s)setParams({group:s.groupId,owner:s.owner});}}>
       {!selected&&<option value="">请选择有权查看的成员</option>}{choices.map((s,i)=><option key={s.groupId+':'+s.owner} value={i}>{s.groupName} · {s.name}</option>)}</select></label>}
-    {selected&&<History key={selected.groupId+':'+selected.owner} subject={selected}/>}</section>;
+    {selected&&<ResearchHistoryPanel key={selected.groupId+':'+selected.owner} subject={selected}/>}</section>;
 }
-function History({subject}:{subject:TaskSubject}){
+export function ResearchHistoryPanel({subject}:{subject:TaskSubject}){
   const url=base+'/'+encodeURIComponent(subject.groupId)+'/'+encodeURIComponent(subject.owner);
   const [view,setView]=useState<ResearchHistory>(),[error,setError]=useState(''),[note,setNote]=useState(''),[reload,setReload]=useState(0);
   const [from,setFrom]=useState(''),[through,setThrough]=useState(''),[range,setRange]=useState(''),[busy,setBusy]=useState(false);

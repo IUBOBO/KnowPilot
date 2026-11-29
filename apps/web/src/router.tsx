@@ -27,6 +27,7 @@ const CodePage = lazy(() => import('./pages/CodePage.tsx').then((m) => ({ defaul
 const MyMeetingRecordPage = lazy(() => import('./pages/MyMeetingRecordPage.tsx'));
 const ResearchGrowthPage=lazy(()=>import('./pages/ResearchGrowthPage.tsx'));
 const StudentWorkspacePage = lazy(() => import('./pages/StudentWorkspacePage.tsx'));
+const MentorWorkspacePage = lazy(() => import('./pages/MentorWorkspacePage.tsx'));
 const MyProgressPage = lazy(() => import('./pages/MyProgressPage.tsx'));
 const ResearchTasksPage = lazy(() => import('./pages/ResearchTasksPage.tsx'));
 const MeetingsPage = lazy(() => import('./pages/MeetingsPage.tsx'));
@@ -74,6 +75,8 @@ export const router = createBrowserRouter([
       { path: 'search', element: <SearchPage /> },
       { path: 'research-history', element: <RequirePermission permission="meeting.access"><ResearchGrowthPage/></RequirePermission> },
       { path: 'student-workspace',element:<StudentWorkspacePage/> },
+      { path: 'mentor-workspace', element: <MentorWorkspacePage /> },
+      { path: 'mentor-workspace/:group/:owner', element: <MentorWorkspacePage /> },
       { path: 'research-progress', element: <MyProgressPage /> },
       { path: 'research-tasks', element: <ResearchTasksPage /> },
       { path: 'meetings', element: <MeetingsPage /> },
