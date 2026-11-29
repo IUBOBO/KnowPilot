@@ -5,6 +5,7 @@ import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
 import { runTwoMeetingCycles } from './two-meeting-cycles.mjs';
 import { submitCycleProgress } from './submit-cycle-progress.mjs';
 
+import { verifyCycleTask } from './cycle-task.mjs';
 import { feedbackQuote,verifyCycleFeedback } from './cycle-feedback.mjs';
 
 const quote='Second observation: three samples were repeated and one met the threshold.';
@@ -50,6 +51,9 @@ await runTwoMeetingCycles(async ctx=>{
     await student.getByText('正式记录已保存。').waitFor();
     const saved=(await versions())[0];
     await verifyCycleFeedback(ctx,saved.id);
+    const recordUrl=student.url();
+    await verifyCycleTask(ctx,saved.id);
+    await student.goto(recordUrl);
     return saved;
   }
   if(index===1){config.deepseekApiKey='offline-fixture';config.modelBaseUrl='https://fixture.invalid';}
@@ -96,4 +100,4 @@ await runTwoMeetingCycles(async ctx=>{
     await student.getByRole('heading',{name:'已确认的个人记录'}).locator('xpath=ancestor::section[1]').screenshot({path:join(out,'two-cycle-formal-records.png'),animations:'disabled'});
   }
 },configure);
-console.log('PASS offline two-cycle records: manual entry then confirmed manual history, scoped Pi reads, independent masking of withdrawn PDF and formal history with byte-identical versions');
+console.log('PASS two cycles: personal submission and confirmation, scoped Pi evidence and withdrawals, mentor feedback, two sources on one stable task, student report and mentor acceptance.');
