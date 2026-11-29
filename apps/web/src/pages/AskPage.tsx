@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { Link } from 'react-router-dom';
 import {
   ASK_HISTORY_LIMIT,
-  evidenceMarker,
+  stripAnswerEvidenceMarkers,
   type AskHistoryTurn,
   type AskResponse,
   type AskStreamEvent,
@@ -553,7 +553,7 @@ export function AskPage({ active, scope, onActivity, slots }: {
           {draftText.trim() !== '' && (
             <section className="ask-live-draft" aria-label="回答草稿">
               <p className="ask-draft-label">回答草稿，内容可能更新</p>
-              <AnswerBody text={draftText.replace(evidenceMarker(), '')} byId={NO_DRAFT_CITATIONS} />
+              <AnswerBody text={stripAnswerEvidenceMarkers(draftText)} byId={NO_DRAFT_CITATIONS} />
             </section>
           )}
           {active && <p className="ask-answer-time">已用时 <LiveElapsedTime startedAt={runStartedAtRef.current} /></p>}

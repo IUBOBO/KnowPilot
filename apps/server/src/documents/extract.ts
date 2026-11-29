@@ -26,6 +26,7 @@ import { basename, extname } from 'node:path';
 import { AppError, isCjk } from '@knowpilot/shared';
 import { renderPageToRgba } from './rasterize.js';
 import { OCR_LOW_CONFIDENCE, ocrModelsPresent, recognizeImage, type OcrLine } from './ocr.js';
+import { readPdfFractions, type PdfFraction } from './pdf-fractions.js';
 
 /** 一张表：表题 + 表头 + 数据行。单元格保留原顺序，空串表示该格无内容。 */
 export interface ParsedTable {
@@ -60,6 +61,8 @@ export interface ParsedBlock {
    * 这个字段留给测试、调试和以后真正需要按单元格取值的功能。
    */
   table?: ParsedTable;
+  /** Provenance for a fraction restored from native PDF glyphs and a verified vector bar. */
+  formula?: Pick<PdfFraction, 'number' | 'source' | 'bounds'>;
 }
 
 export interface ParsedDocument {
@@ -153,6 +156,7 @@ export interface PdfLine {
    * buildBlocks 见到它就直接产出 table 块，不再按段落处理。
    */
   table?: ParsedTable;
+  formula?: ParsedBlock['formula'];
 }
 
 /** 行内一个片段：一段连续文字 + 它在页面上的水平范围。 */
@@ -198,10 +202,21 @@ async function extractPdf(
     // 得先把"哪些页真的缺字"确定下来，才谈得上"超上限的页不识别"。
     const perPage: (PdfLine[] | null)[] = [];
     const emptyPages: number[] = [];
+    let nativeFractions = 0;
     for (let pageNumber = 1; pageNumber <= doc.numPages; pageNumber += 1) {
       const page = await doc.getPage(pageNumber);
       const content = await page.getTextContent();
-      const pageLines = itemsToLines(content.items, pageNumber);
+      const fractions = await readPdfFractions(page, content.items, pdfjs.OPS);
+      nativeFractions += fractions.length;
+      const pageLines: PdfLine[] = [];
+      let cursor = 0;
+      for (const { start, end, text, source, number, bounds } of fractions) {
+        pageLines.push(...itemsToLines(content.items.slice(cursor, start), pageNumber));
+        pageLines.push({ page: pageNumber, text, size: null, y: bounds[1], x: bounds[0], xEnd: bounds[2],
+          cells: [], formula: { source, number, bounds } });
+        cursor = end;
+      }
+      pageLines.push(...itemsToLines(content.items.slice(cursor), pageNumber));
       if (pageLines.length === 0) {
         // null = 这一页还空着，等第二遍用 OCR 填。
         perPage.push(null);
@@ -214,6 +229,7 @@ async function extractPdf(
     }
 
     const warnings: string[] = [];
+    if (nativeFractions > 0) warnings.push('从原生 PDF 文字与分数线保留了 ' + nativeFractions + ' 条编号分式。');
     const ocrPageCount =
       emptyPages.length === 0 ? 0 : await fillPagesWithOcr(doc, emptyPages, perPage, ocr, warnings);
 
@@ -1341,7 +1357,7 @@ function buildBlocks(lines: readonly PdfLine[], bodySize: number): ParsedBlock[]
   // 迭代传递，状态散在三条分支里；而这里要问的问题本质上是「源行流里紧挨着的
   // 前一行是同级标题吗」，直接查上一行的判定结果即可，没有可变状态。
   const levels = lines.map((line) =>
-    line.table === undefined ? detectHeading(line.text, line.size, bodySize) : null,
+    line.table === undefined && line.formula === undefined ? detectHeading(line.text, line.size, bodySize) : null,
   );
 
   const flush = (): void => {
@@ -1360,6 +1376,12 @@ function buildBlocks(lines: readonly PdfLine[], bodySize: number): ParsedBlock[]
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     if (line === undefined) continue;
+    if (line.formula !== undefined) {
+      flush();
+      blocks.push({ page: line.page, text: line.text, kind: 'body', level: null,
+        sectionPath: [...sectionPath], formula: line.formula });
+      continue;
+    }
 
     if (line.table !== undefined) {
       // 表格必须整块独立：和上下段落切进同一个块，检索命中时看不出哪几行是表，

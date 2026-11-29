@@ -14,6 +14,7 @@ export * from './evidence-open.ts';
 export * from './answer.ts';
 export * from './ask-document-scope.ts';
 export * from './answer-table.ts';
+export * from './answer-math.ts';
 export * from './answer-preview.ts';
 export * from './submissions.ts';
 export * from './code-assets.ts';

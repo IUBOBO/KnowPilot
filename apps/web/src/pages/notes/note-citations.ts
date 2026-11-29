@@ -1,5 +1,4 @@
-import { evidenceMarker, type NoteRunMode } from '@knowpilot/shared';
-import { mapAnswerProse } from '../ask/AnswerMarkdown.tsx';
+import { evidenceMarker, mapAnswerProse, type NoteRunMode } from '@knowpilot/shared';
 
 export function noteCitationLabel(round: number, citationId: string) {
   return `第 ${round} 轮 · ${citationId}`;
@@ -30,13 +29,20 @@ export function selectedNoteText(selection: Selection): string {
   const element = ancestor instanceof Element ? ancestor : ancestor.parentElement;
   const citation = element?.closest<HTMLElement>('.cite-mark');
   if (citation?.dataset.citationId !== undefined) return selectionMarker(citation.dataset.citationId);
+  const formula = element?.closest<HTMLElement>('[data-answer-formula]')?.dataset.answerFormula;
+  if (formula !== undefined) return formula;
 
   const fragment = range.cloneContents();
   const markers = fragment.querySelectorAll<HTMLElement>('.cite-mark[data-citation-id]');
   const tooltips = fragment.querySelectorAll('.cite-pop');
-  if (markers.length === 0 && tooltips.length === 0) return selection.toString().trim();
+  const formulas = fragment.querySelectorAll<HTMLElement>('[data-answer-formula]');
+  if (markers.length === 0 && tooltips.length === 0 && formulas.length === 0) return selection.toString().trim();
   for (const tooltip of tooltips) tooltip.remove();
   for (const mark of markers) mark.replaceWith(selectionMarker(mark.dataset.citationId!));
+  for (const item of formulas) {
+    const source = item.dataset.answerFormula!;
+    item.replaceWith(item.tagName === 'DIV' ? '\n\n' + source + '\n\n' : source);
+  }
   for (const cell of fragment.querySelectorAll('td:not(:last-child), th:not(:last-child)')) cell.append('\t');
   for (const block of fragment.querySelectorAll('p, li, tr, h1, h2, h3, h4, blockquote, pre')) block.append('\n');
   return fragment.textContent?.trim() ?? '';

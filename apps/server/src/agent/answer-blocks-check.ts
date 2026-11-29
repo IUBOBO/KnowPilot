@@ -41,6 +41,24 @@ const point = (evidence_id: string, value: string, dataset = '合成数据集') 
 });
 const cites: Citation[] = [doc('E1', '95'), doc('E2', '91'), doc('E3', '87', '其他合成数据集'), record];
 
+const formula = '补充公式 $f([E9])=x$';
+const formulaBlock = { kind: 'markdown', text: formula + ' [E1]', evidence_ids: ['E1'] };
+assert.equal(composeAnswerBlocks([formulaBlock], [{ ...doc('E1', '95'), excerpt: '补充公式 $f()=x$' }])?.items[0]?.kind, 'fallback');
+assert.deepEqual(composeAnswerBlocks([formulaBlock], [{ ...doc('E1', '95'), excerpt: formula }])?.items, [
+  { kind: 'markdown', text: formula + ' [E1]', evidenceIds: ['E1'] },
+]);
+const displayFormula = '$$\nf([E9])=x\n$$';
+assert.deepEqual(composeAnswerBlocks([{ ...formulaBlock, text: displayFormula + ' [E1]' }],
+  [{ ...doc('E1', '95'), excerpt: displayFormula }])?.items, [
+  { kind: 'markdown', text: displayFormula + ' [E1]', evidenceIds: ['E1'] },
+]);
+const taggedFraction = String.raw`F = \frac{TP}{TP+FP}\tag{13}`;
+const taggedBlock = '$$\n' + taggedFraction + '\n$$';
+assert.deepEqual(composeAnswerBlocks([{ ...formulaBlock, text: taggedBlock + ' [E1]' }],
+  [{ ...doc('E1', '95'), excerpt: taggedBlock }])?.items, [
+  { kind: 'markdown', text: taggedBlock + ' [E1]', evidenceIds: ['E1'] },
+]);
+
 assert.equal(composeAnswerBlocks(undefined, cites), undefined);
 assert.equal(composeAnswerBlocks([], cites), undefined);
 const set = composeAnswerBlocks([
@@ -206,7 +224,8 @@ const models = createLabModels();
 const fakeModel = models as unknown as { streamSimple: (model: Model<Api>) => AssistantMessageEventStream };
 const fixtureExcerpt = 'answerblockfixture 合成手册片段可供复验。';
 const backedSummary = fixtureExcerpt + ' [E1]';
-const ownBody = '定位到合成手册记录。[E1]';
+const ownBody = '定位到合成手册记录。[E1]\n\n' +
+  String.raw`\begin{equation} f([E9])=\frac{x^2}{2}\tag{11}\label{eq:fixture}\end{equation}`;
 
 try {
   db.prepare("INSERT INTO users (id,username,display_name,password_hash,role,created_at,updated_at) VALUES ('fixture','fixture','合成人员','unused','member',?,?)").run(now, now);

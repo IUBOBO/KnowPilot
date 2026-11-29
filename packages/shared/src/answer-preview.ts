@@ -1,9 +1,8 @@
-import { evidenceMarker } from './answer.ts';
+import { stripAnswerEvidenceMarkers } from './answer.ts';
 import { readAnswerTable } from './answer-table.ts';
 
 function plainText(text: string): string {
-  return text.replace(evidenceMarker(), '')
-    .replace(/\[([^\]]+)\]\([^)]*\)/gu, '$1')
+  return text.replace(/\[([^\]]+)\]\([^)]*\)/gu, '$1')
     .replace(/\*\*|__|`/gu, '')
     .replace(/\s+/gu, ' ')
     .replace(/ +([，。；、！？])/gu, '$1')
@@ -12,7 +11,7 @@ function plainText(text: string): string {
 
 /** Reuse the answer's opening conclusion as the history preview. */
 export function answerPreview(answer: string): string | null {
-  const lines = answer.split('\n');
+  const lines = stripAnswerEvidenceMarkers(answer).split('\n');
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!.trim();
     if (line.startsWith('|')) {

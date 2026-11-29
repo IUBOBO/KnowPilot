@@ -15,6 +15,7 @@
  *   代价是模型不能自己决定"这段引用摘录哪一句"，只能整块引用。
  *   这个代价是值得的：可核对性比摘录美观重要得多。
  */
+import { mapAnswerProse } from './answer-math.ts';
 import type { Material, MatchSource, SearchMode } from './documents.ts';
 import type { ApiErrorBody } from './errors.ts';
 import type { AskProcessEventV1, AskProcessV1 } from './ask-process.ts';
@@ -633,22 +634,22 @@ export function evidenceMarker(): RegExp {
   return /\[E(\d+)\]/gu;
 }
 
+export function stripAnswerEvidenceMarkers(text: string): string {
+  return text.includes('[E') ? mapAnswerProse(text, (prose) => prose.replace(evidenceMarker(), '')) : text;
+}
+
 /**
  * 该标记在正文里出现的所有证据号，去重且保持首次出现的顺序。
  * 顺序有意义：它决定引用卡片在界面上的排列顺序（按正文提到的先后）。
  */
 export function extractEvidenceIds(text: string): string[] {
+  if (!text.includes('[E')) return [];
   const seen = new Set<string>();
-  const out: string[] = [];
-  for (const match of text.matchAll(evidenceMarker())) {
-    const digits = match[1];
-    if (digits === undefined) continue;
-    const id = `E${digits}`;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    out.push(id);
-  }
-  return out;
+  mapAnswerProse(text, (prose) => {
+    for (const match of prose.matchAll(evidenceMarker())) seen.add('E' + match[1]!);
+    return prose;
+  });
+  return [...seen];
 }
 
 /**
@@ -662,13 +663,13 @@ export function removeEvidenceMarkers(
   text: string,
   drop: ReadonlySet<string>,
 ): { text: string; removed: string[] } {
-  if (drop.size === 0) return { text, removed: [] };
+  if (drop.size === 0 || !text.includes('[E')) return { text, removed: [] };
   const removed: string[] = [];
-  const next = text.replace(evidenceMarker(), (whole, digits: string) => {
+  const next = mapAnswerProse(text, (prose) => prose.replace(evidenceMarker(), (whole, digits: string) => {
     const id = `E${digits}`;
     if (!drop.has(id)) return whole;
     if (!removed.includes(id)) removed.push(id);
     return '';
-  });
+  }));
   return { text: next, removed };
 }

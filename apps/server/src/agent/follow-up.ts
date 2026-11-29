@@ -21,6 +21,7 @@ import {
   ASK_HISTORY_ANSWER_CHARS,
   ASK_HISTORY_LIMIT,
   ASK_HISTORY_QUESTION_CHARS,
+  stripAnswerEvidenceMarkers,
   type AskHistoryTurn,
   type FollowUpRewrite,
 } from '@knowpilot/shared';
@@ -44,13 +45,8 @@ export interface FollowUpRewriteOutcome {
   usage: Usage;
 }
 
-/** 去掉上一轮正文里的 `[E1]` 标记：那些编号只在上一轮证据池里有效。 */
-function stripEvidenceMarkers(text: string): string {
-  return text.replace(/\[E\d+\]/gu, '');
-}
-
 function clampText(text: string, max: number): string {
-  const normalized = stripEvidenceMarkers(text).replace(/\s+/gu, ' ').trim();
+  const normalized = stripAnswerEvidenceMarkers(text).replace(/\s+/gu, ' ').trim();
   return normalized.length <= max ? normalized : `${normalized.slice(0, max)}…`;
 }
 

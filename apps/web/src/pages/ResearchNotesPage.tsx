@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ASK_DOCUMENT_SCOPE_LIMIT, NOTE_BODY_LIMIT, NOTE_RUN_MODES, NOTE_TAG_CHARS, NOTE_TAG_LIMIT, NOTE_TITLE_LIMIT, evidenceMarker,
-  type EvidenceOpenRequest, type NoteRunMode, type ResearchNote, type ResearchNoteSummary, type SearchAskHandoffV1,
+  type Citation, type EvidenceOpenRequest, type NoteRunMode, type ResearchNote, type ResearchNoteSummary, type SearchAskHandoffV1,
 } from '@knowpilot/shared';
 import { apiDelete, apiGet, apiPatch, apiPost, isAbort, toApiError, type ApiError } from '../api.ts';
 import { useAuth } from '../auth.tsx';
@@ -13,6 +13,7 @@ import { PageTitle } from '../components/PageTitle.tsx';
 import { fmtDateTime } from '../format.ts';
 import { DraftSourceAction } from './knowledge/DraftSourceAction.tsx';
 import type { NoteDraft } from './ask/AskNoteActions.tsx';
+import { AnswerBody } from './ask/AnswerMarkdown.tsx';
 import { NoteExportActions } from './notes/NoteExportActions.tsx';
 import { noteCitationLabel, qualifyNoteCitations } from './notes/note-citations.ts';
 import './notes/notes.css';
@@ -21,6 +22,8 @@ interface NotesPage {
   items: readonly ResearchNoteSummary[];
   nextOffset: number | null;
 }
+
+const NO_NOTE_CITATIONS = new Map<string, Citation>();
 
 function noteDraftOf(state: unknown, ownerId: string): NoteDraft | undefined {
   if (typeof state !== 'object' || state === null || !('noteDraft' in state)) return undefined;
@@ -179,6 +182,7 @@ function NoteForm({ note, url, draft, onSaved, onReload, onDeleted }: {
   const { user } = useAuth();
   const [title, setTitle] = useState(note.title);
   const [body, setBody] = useState(note.body);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [tags, setTags] = useState(note.tags.join('，'));
   const [append, setAppend] = useState<NoteDraft>();
   const [busy, setBusy] = useState(false);
@@ -268,6 +272,10 @@ function NoteForm({ note, url, draft, onSaved, onReload, onDeleted }: {
       <label className="field"><span>正文</span>
         <textarea rows={9} readOnly={busy} value={body} maxLength={NOTE_BODY_LIMIT} onChange={(e) => setBody(e.target.value)} />
       </label>
+      {body.trim() !== '' && <details className="notes-preview" onToggle={(event) => setPreviewOpen(event.currentTarget.open)}>
+        <summary>预览正文</summary>
+        {previewOpen && <AnswerBody text={body} byId={NO_NOTE_CITATIONS} />}
+      </details>}
       <label className="field"><span>标签</span>
         <input type="text" readOnly={busy} value={tags} onChange={(e) => setTags(e.target.value)} placeholder="用逗号分隔" />
       </label>
