@@ -260,6 +260,8 @@ import {
 import { getDummyHash, verifyPassword } from './auth/password.ts';
 import { LoginRateLimiter } from './auth/rate-limit.ts';
 import { assertSubmissionOpen, listInstances, instanceDetail, editInstance } from './meetings/instances.ts';
+import { registerProgressRoutes } from './meetings/progress/routes.ts';
+import { availableResearchTasks } from './meetings/tasks/service.ts';
 import { registerTaskRoutes } from './meetings/tasks/routes.ts';
 import { registerChannelRoutes } from './meeting-channels/routes.ts';
 import { changeOccurrence, changeRule, createMeetingSeries, managedSchedules, readSchedule } from './meetings/schedule/service.ts';
@@ -4259,6 +4261,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   app.get('/api/v1/meeting-groups/:group/series', c => c.json({items:managedSchedules(deps.db,c.req.param('group'),c.get('user')!.id)}));
   registerChannelRoutes(app, deps.db, readJsonObject);
   registerTaskRoutes(app, deps.db, readJsonObject);
+  registerProgressRoutes(app,deps,availableResearchTasks,readJsonObject);
   app.post('/api/v1/meeting-groups/:group/series', async c => c.json(createMeetingSeries(deps.db,c.req.param('group'),c.get('user')!.id,await readJsonObject(c)),201));
   app.get('/api/v1/meeting-groups/:group/series/:series', c => c.json(readSchedule(deps.db,c.req.param('group'),c.req.param('series'),c.get('user')!.id)));
   app.patch('/api/v1/meeting-groups/:group/series/:series/rule', async c => c.json(changeRule(deps.db,c.req.param('group'),c.req.param('series'),c.get('user')!.id,await readJsonObject(c))));

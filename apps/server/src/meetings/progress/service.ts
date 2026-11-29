@@ -20,7 +20,7 @@ function readSnapshot<T>(db:Db,read:()=>T):T {
     throw error;
   }
 }
-export type TaskReader=(db:Db,group:string,owner:string,actor:string)=>{id:string;title:string}[];
+export type TaskReader=(db:Db,group:string,owner:string,actor:string)=>import('@knowpilot/shared').ProgressTaskChoice[];
 export type ProgressFile={name:string;ext:string;hash:string;bytes:Buffer};
 export async function readProgressFile(file:File):Promise<ProgressFile>{
   const ext=extname(file.name).toLowerCase();
@@ -56,14 +56,17 @@ function readCycleInSnapshot(db:Db,series:string,seq:number,owner:string,viewer:
   const rows=db.prepare(`SELECT p.id,p.revision,p.state,p.created_at AS createdAt,p.updated_at AS updatedAt,v.body,v.links_json,v.task_ids_json
     FROM research_progress_updates p JOIN research_progress_versions v ON v.update_id=p.id AND v.revision=p.revision
     WHERE p.series_id=? AND p.sequence_no=? AND p.owner_id=? AND (p.state='visible' OR ?=?) ORDER BY p.created_at DESC,p.id`).all(series,seq,owner,viewer,owner);
+  const choices=taskReader(db,String(scope.groupId),owner,viewer);
   const updates=rows.map(r=>({
     id:r.id,revision:r.revision,state:r.state,createdAt:r.createdAt,updatedAt:r.updatedAt,text:r.body,
     links:JSON.parse(String(r.links_json)),taskIds:JSON.parse(String(r.task_ids_json)),
+    linkedTasks:choices.filter(t=>(JSON.parse(String(r.task_ids_json)) as string[]).includes(t.id)),
+    versions:db.prepare('SELECT revision,created_at AS createdAt FROM research_progress_versions WHERE update_id=? ORDER BY revision DESC').all(String(r.id)),
     materials:db.prepare("SELECT id,name,status,error,bytes FROM progress_material_links WHERE update_id=? AND status<>'withdrawn' ORDER BY rowid").all(String(r.id)),
     analysis:db.prepare('SELECT summary,created_at AS createdAt FROM research_progress_analysis WHERE update_id=? AND revision=?').get(String(r.id),Number(r.revision))??null,
   }));
   return {canWrite,canWithdraw:viewer===owner && scope.active===1,
-    cycle:cycle?.sequence===seq?cycle:cycleForSequence(db,series,String(scope.title),seq),updates,taskOptions:canWrite?taskReader(db,String(scope.groupId),owner,viewer):[]};
+    cycle:cycle?.sequence===seq?cycle:cycleForSequence(db,series,String(scope.title),seq),updates,taskOptions:canWrite?choices:[]};
 }
 export function getProgressOriginal(db:Db,series:string,seq:number,owner:string,viewer:string,update:string,id:string){
   return readSnapshot(db,()=>{

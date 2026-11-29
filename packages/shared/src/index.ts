@@ -9,6 +9,7 @@
 export * from './mentor-feedback.ts';
 export * from './meeting-record.ts';
 export * from './research-tasks.ts';
+export * from './research-progress.ts';
 export * from './meeting-submissions.ts';
 export * from './meeting.ts';
 export * from './meeting-instance.ts';

@@ -4,6 +4,7 @@ import { StringEnum,Type } from '@earendil-works/pi-ai';
 import { AppError } from '@knowpilot/shared';
 import type { KnowledgeDeps } from '../../knowledge/generate.ts';
 import { type Db,withWriteTransaction } from '../../db/index.ts';
+import {availableResearchTasks} from '../../meetings/tasks/service.ts';
 import { subject } from '../../meetings/progress/cycles.ts';
 import { createStreamFn } from '../stream.ts';
 import { requireModelSettings,resolveModelSettings } from '../model-config.ts';
@@ -11,12 +12,17 @@ import { DEFAULT_REASONER_MODEL,DEEPSEEK,resolveRuntimeModel } from '../models.t
 import { insertUsageEvent } from '../../usage/repo.ts';
 
 export function analysisSnapshot(db:Db,id:string,owner:string) {
-  const row=db.prepare(`SELECT p.series_id,p.revision,v.body FROM research_progress_updates p
+  const row=db.prepare(`SELECT p.series_id,p.revision,v.body,v.task_ids_json FROM research_progress_updates p
     JOIN research_progress_versions v ON v.update_id=p.id AND v.revision=p.revision
     WHERE p.id=? AND p.owner_id=? AND p.state='visible'`).get(id,owner);
-  if(!row||!subject(db,String(row.series_id),owner,owner).active)throw new AppError('not_found','进展不可用。');
+  if(!row)throw new AppError('not_found','进展不可用。');
+  const scope=subject(db,String(row.series_id),owner,owner);
+  if(!scope.active)throw new AppError('not_found','进展不可用。');
   const sources:{id:string;title:string;text:string}[]=[];
   if(String(row.body).trim())sources.push({id:'description',title:'学生描述',text:String(row.body).slice(0,2500)});
+  const linked=new Set(JSON.parse(String(row.task_ids_json)) as string[]);
+  if(linked.size){const titles=availableResearchTasks(db,String(scope.groupId),owner,owner).filter(t=>linked.has(t.id)).map(t=>t.title);
+    if(titles.length)sources.push({id:'tasks',title:'已关联科研任务名称',text:titles.join('\n').slice(0,2000)});}
   const files=db.prepare("SELECT id,name,status,blocks_json FROM progress_material_links WHERE update_id=? AND status<>'withdrawn' ORDER BY id").all(id);
   const hash=createHash('sha256').update(JSON.stringify([row.revision,row.body]));
   for(const file of files){
