@@ -12,12 +12,29 @@ await withMeetingBrowser(async({db,config,principal})=>{
   const stop=startProgressWorker(db,config);
   try{
     const a=await principal(owner);await a.goto('/research-tasks');await a.getByRole('link',{name:'周期科研进展'}).click();
+    const gate=Promise.withResolvers();
+    const intercept=async route=>{
+      if(route.request().method()==='POST')await gate.promise;
+      await route.continue();
+    };
+    const endpoint='**/api/v1/research-progress/**';
+    await a.route(endpoint,intercept);
+    const sent=a.waitForRequest(req=>req.method()==='POST'&&req.url().includes('/cycles/'),{timeout:5000});
     await a.getByLabel('进展描述').fill('本周期暂无新增结果。');await a.getByRole('button',{name:'提交进展'}).click();
-    await a.getByText('本周期暂无新增结果。',{exact:true}).waitFor();
+    const lockedControls=[];
+    try{
+      await sent;
+      for(const control of [a.getByLabel('进展描述'),a.getByLabel('相关链接'),a.getByLabel('补充材料'),a.getByRole('checkbox',{name:/复核仪器定标条件/})]){
+        lockedControls.push(await control.isDisabled());
+      }
+    }finally{gate.resolve();}
+    await a.locator('article').getByText('本周期暂无新增结果。',{exact:true}).waitFor();
+    await a.unroute(endpoint,intercept);
+    assert(lockedControls.every(Boolean),'提交正等待响应时，不可输入会被重置的下一次内容。');
     await a.getByLabel('进展描述').fill('完成第二批样本校准。');await a.getByRole('checkbox',{name:/复核仪器定标条件/}).check();
     await a.getByLabel('补充材料').setInputFiles({name:'合成测量.txt',mimeType:'text/plain',buffer:Buffer.from('合成批次复核已完成。')});
     await a.getByRole('button',{name:'提交进展'}).click();const record=a.locator('article').filter({hasText:'完成第二批样本校准。'});
-    await record.getByText(/可读取/).waitFor();await record.getByText(/关联任务 · 复核仪器定标条件/).waitFor();
+    await record.getByText(/可读取/).waitFor();assert.equal(db.prepare('SELECT v.body FROM research_progress_versions v JOIN progress_material_links f ON f.update_id=v.update_id WHERE f.name=? AND v.revision=1').get('合成测量.txt').body,'完成第二批样本校准。');await record.getByText(/关联任务 · 复核仪器定标条件/).waitFor();
     await record.getByRole('button',{name:'编辑'}).click();await a.getByLabel('进展描述').fill('完成第二批样本校准与复核。');await a.getByRole('button',{name:'保存修改'}).click();
     const updated=a.locator('article').filter({hasText:'完成第二批样本校准与复核。'});
     await updated.getByText('更新历史（2）').click();await updated.getByText(/第 1 版/).waitFor();

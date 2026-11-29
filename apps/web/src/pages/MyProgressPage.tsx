@@ -35,11 +35,11 @@ function Progress({series,owner,seq}:{series:string;owner:string;seq:number}){
   return <div>{error&&<p role="alert">{error} <button onClick={()=>setReload(n=>n+1)}>重新读取</button></p>}{notice&&<p role="status">{notice}</p>}
     {!data&&!error&&<p>正在加载进展…</p>}
     {data?.canWrite&&<form onSubmit={e=>{e.preventDefault();void perform(async()=>{const f=new FormData();f.set('update',JSON.stringify({id:draft?.id,revision:draft?.revision??0,text,links:links.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),taskIds:tasks}));files.forEach(x=>f.append('file',x));await apiPostForm(url,f);edit();setNotice('进展已保存。');});}}>
-      <h2>{draft?'编辑进展':'新增进展'}</h2><label>进展描述 <textarea value={text} maxLength={30000} onChange={e=>setText(e.target.value)} /></label>
+      <h2>{draft?'编辑进展':'新增进展'}</h2><fieldset className="progress-inputs" disabled={busy} aria-label="进展内容"><label>进展描述 <textarea value={text} maxLength={30000} onChange={e=>setText(e.target.value)} /></label>
       <label>相关链接（每行一个）<textarea value={links} onChange={e=>setLinks(e.target.value)}/></label>
       <label>补充材料（可选）<input ref={input} type="file" multiple accept=".pdf,.docx,.md,.txt" onChange={e=>setFiles(Array.from(e.target.files??[]))}/></label>
       {data.taskOptions.length>0&&<fieldset><legend>关联任务（可选）</legend>{data.taskOptions.map(t=><label key={t.id}><input type="checkbox" checked={tasks.includes(t.id)} onChange={e=>setTasks(e.target.checked?[...tasks,t.id]:tasks.filter(i=>i!==t.id))}/>{t.title} · {taskStates[t.state]}</label>)}</fieldset>}
-      <button disabled={busy} type="submit">{draft?'保存修改':'提交进展'}</button>{draft&&<button type="button" onClick={()=>edit()}>取消编辑</button>}</form>}
+      <button disabled={busy} type="submit">{draft?'保存修改':'提交进展'}</button>{draft&&<button type="button" onClick={()=>edit()}>取消编辑</button>}</fieldset></form>}
     {data&&<><h2>第 {seq+1} 周期更新</h2>{data.cycle&&<p><time dateTime={data.cycle.startsAt}>{new Date(data.cycle.startsAt).toLocaleString()}</time> 至 <time dateTime={data.cycle.endsAt}>{new Date(data.cycle.endsAt).toLocaleString()}</time></p>}{!data.updates.some(x=>x.state==='visible')&&<p>尚未更新。周期内可自愿提交进展。</p>}
       {data.updates.map(x=><article key={x.id}><h3>{x.state==='withdrawn'?'已撤回':'科研进展'}</h3><p>最近更新 <time dateTime={x.updatedAt}>{new Date(x.updatedAt).toLocaleString()}</time> · 版本 {x.revision}</p>
       {x.state==='visible'&&<><p style={{whiteSpace:'pre-wrap'}}>{x.text}</p>{x.links.map(l=><p key={l}><a href={l} rel="noreferrer" target="_blank">{l}</a>（学生提供，访问状态未核验）</p>)}

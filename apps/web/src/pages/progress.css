@@ -1,4 +1,5 @@
 .research-progress { min-width: 0; overflow-wrap: anywhere; }
+.research-progress .progress-inputs { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .research-progress form, .research-progress article { background: var(--surface); border: 1px solid var(--line); border-radius: .65rem; margin-block: .8rem; padding: 1rem; }
 .research-progress label { display: block; margin-block: .55rem; }
 .research-progress select, .research-progress input, .research-progress textarea { max-width: 100%; box-sizing: border-box; }
