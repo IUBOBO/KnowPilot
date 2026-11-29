@@ -5,7 +5,7 @@ import {withWriteTransaction} from '../../db/index.ts';
 import {resolveModelSettings} from '../../agent/model-config.ts';
 import {runAdvisor} from '../../agent/meeting/history-advisor.ts';
 import {taskScope} from '../tasks/sources.ts';
-import {changed,checkSources,digest,preview,parseInput,user} from './sources.ts';
+import {changed,checkSources,historySources,literature,digest,preview,parseInput,user} from './sources.ts';
 
 const running=new WeakMap<object,Set<string>>();
 function own(deps:KnowledgeDeps,group:string,owner:string,actor:string){
@@ -13,20 +13,50 @@ function own(deps:KnowledgeDeps,group:string,owner:string,actor:string){
   const s=taskScope(deps.db,group,owner,actor);
   if(!s.mine||!s.active)throw new AppError('permission_denied','仅在组的本人可以授权或更改建议。');
 }
-function read(deps:KnowledgeDeps,group:string,owner:string,actor:string):AdviceResult[]{
+function citationValidator(d:KnowledgeDeps,group:string,owner:string,actor:string,input:AdviceInput,prior:AdviceEvidence[]){
+  const live=historySources(d,group,owner,actor,input);
+  return (item:AdviceItem)=>item.citations.length>0&&item.citations.every(c=>{
+          const src=prior.find(s=>s.id===c.id);if(!src||!c.excerpt||!src.text.includes(c.excerpt))return false;
+          try{
+            const current=src.kind==='literature'?literature(d,actor,[src.documentId!],[src.originalId])[0]:live.find(e=>e.originalId===src.originalId);
+            return !!current&&current.text.includes(c.excerpt)&&(current.version===src.version||src.kind==='history'&&src.originalId.startsWith('task:'));
+          }catch(e){if(e instanceof AppError)return false;throw e;}
+        });
+}
+function read(deps:KnowledgeDeps,group:string,owner:string,actor:string,showSharingControl=false):AdviceResult[]{
   const s=taskScope(deps.db,group,owner,actor);
   const rows=deps.db.prepare('SELECT * FROM research_advice WHERE group_id=? AND owner_id=? AND (? OR shared=1) ORDER BY created_at DESC,id').all(group,owner,Number(s.mine));
   return rows.flatMap(r=>{
     const input=JSON.parse(String(r.input_json)) as AdviceInput,sources=JSON.parse(String(r.sources_json)) as AdviceEvidence[];
-    try{checkSources(deps,group,owner,actor,input,sources);}catch(e){if(e instanceof AppError)return [];throw e;}
-    const items=JSON.parse(String(r.items_json)) as AdviceItem[];
+    let items=JSON.parse(String(r.items_json)) as AdviceItem[];
+    try{checkSources(deps,group,owner,actor,input,sources);}catch(e){
+      if(!(e instanceof AppError))throw e;
+      if(!showSharingControl)return [];
+      items=items.filter(citationValidator(deps,group,owner,actor,input,sources));
+      if(!items.length&&s.mine&&r.shared===1)return [{id:String(r.id),question:'共享授权 · 来源已变化',cutoff:input.cutoff,shared:true,state:r.state as AdviceResult['state'],items:[],sources:[]}];
+      if(!items.length)return [];
+    }
     const cited=new Set(items.flatMap(i=>i.citations.map(c=>c.id)));
     const visible=sources.filter(e=>cited.has(e.id)).map(e=>({...e,text:items.flatMap(i=>i.citations).filter(c=>c.id===e.id).map(c=>c.excerpt).join('\n')}));
     return [{id:String(r.id),question:input.question,cutoff:input.cutoff,shared:r.shared===1,state:r.state as AdviceResult['state'],items,sources:visible}];
   });
 }
-export function adviceList(deps:KnowledgeDeps,group:string,owner:string,actor:string){
-  return withWriteTransaction(deps.db,()=>read(deps,group,owner,actor));
+export function adviceList(deps:KnowledgeDeps,group:string,owner:string,actor:string,showSharingControl=false){
+  if(deps.db.isTransaction)return read(deps,group,owner,actor,showSharingControl);
+  return withWriteTransaction(deps.db,()=>read(deps,group,owner,actor,showSharingControl));
+}
+// Saved reports verify their cited excerpts under today's access, independent of display names.
+export function archivedAdviceItems(d:KnowledgeDeps,group:string,owner:string,actor:string,cutoff:string){
+  const scope=taskScope(d.db,group,owner,actor);
+  return d.db.prepare('SELECT * FROM research_advice WHERE group_id=? AND owner_id=? AND (? OR shared=1) AND created_at<=? ORDER BY created_at DESC,id')
+    .all(group,owner,Number(scope.mine),cutoff).flatMap(row=>{
+      const input=JSON.parse(String(row.input_json)) as AdviceInput,prior=JSON.parse(String(row.sources_json)) as AdviceEvidence[];
+      const visibleItems=citationValidator(d,group,owner,actor,input,prior);
+      return (JSON.parse(String(row.items_json)) as AdviceItem[]).flatMap((item,index)=>{
+        const visible=visibleItems(item);
+        return visible?[{id:'advice:'+row.id+':'+index,kind:'advice' as const,title:item.kind,text:item.proposal+' · '+item.verify,href:'/research-advice?'+new URLSearchParams({group,owner})+'#advice-'+row.id}]:[];
+      });
+    });
 }
 export async function generateAdvice(deps:KnowledgeDeps,group:string,owner:string,actor:string,body:Record<string,unknown>){
   own(deps,group,owner,actor);
@@ -53,7 +83,13 @@ export async function generateAdvice(deps:KnowledgeDeps,group:string,owner:strin
 }
 export function markAdvice(deps:KnowledgeDeps,group:string,owner:string,actor:string,id:string,body:Record<string,unknown>){
   return withWriteTransaction(deps.db,()=>{
-    own(deps,group,owner,actor);if(!read(deps,group,owner,actor).some(a=>a.id===id))throw changed();
+    own(deps,group,owner,actor);
+    if(body.shared===false){
+      const result=deps.db.prepare('UPDATE research_advice SET shared=0 WHERE id=? AND group_id=? AND owner_id=?').run(id,group,owner);
+      if(!result.changes)throw changed();
+      return read(deps,group,owner,actor,true);
+    }
+    if(!read(deps,group,owner,actor).some(a=>a.id===id))throw changed();
     if(typeof body.shared==='boolean')deps.db.prepare('UPDATE research_advice SET shared=? WHERE id=? AND group_id=? AND owner_id=?').run(Number(body.shared),id,group,owner);
     else if(['待核对','已采纳','已忽略'].includes(String(body.state)))deps.db.prepare('UPDATE research_advice SET state=? WHERE id=? AND group_id=? AND owner_id=?').run(String(body.state),id,group,owner);
     else throw new AppError('invalid_argument','建议标记无效。');return read(deps,group,owner,actor);

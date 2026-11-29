@@ -43,6 +43,8 @@ export const ROUTE_PERMISSIONS: readonly RoutePermission[] = [
   ...historyPermissions,
   ...mentorWorkspacePermissions,
   ...advicePermissions,
+  {method:'GET',path:'/api/v1/meetings/:occ/preparation/:owner',rule:'meeting.access'},
+  {method:'POST',path:'/api/v1/meetings/:occ/preparation/:owner',rule:'meeting.access'},
   ...progressPermissions,
   {method:'GET',path:'/api/v1/student-workspace',rule:'meeting.access'},
   ...meetingNotificationPermissions,

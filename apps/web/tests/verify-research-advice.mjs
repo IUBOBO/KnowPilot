@@ -33,7 +33,9 @@ await withMeetingBrowser(async({principal,db,config})=>{
   assert.equal(await mentor.getByRole('button',{name:'采纳建议'}).count(),0);
   assert(await mentor.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await mentor.screenshot({path:join(out,'advisor-mentor-mobile.png'),animations:'disabled'});
-  await owner.getByRole('button',{name:'停止共享'}).click();await owner.getByText(/已采纳 · 私人建议/).waitFor();
+  db.prepare('UPDATE users SET display_name=? WHERE id=?').run('学生改名',f.owner);
+  await owner.reload();await owner.getByRole('button',{name:'停止共享'}).click();
+  db.prepare('UPDATE users SET display_name=? WHERE id=?').run(f.owner,f.owner);await owner.reload();await owner.getByText(/已采纳 · 私人建议/).waitFor();
   await mentor.reload();await mentor.getByText('暂无可见建议。').waitFor();
   assert.equal(calls,1);console.log('PASS Edge: owner scope, consent, exact cited excerpt, decision, explicit mentor sharing/revocation and narrow screen.');
 },(models,config)=>{

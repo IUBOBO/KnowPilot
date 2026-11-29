@@ -92,7 +92,8 @@ assert.equal((await call(f.mentor,base+'/'+saved.id+'/decision',{shared:true})).
 await call(f.owner,base+'/'+saved.id+'/decision',{state:'已采纳'});await call(f.owner,base+'/'+saved.id+'/decision',{shared:true});
 assert.equal((await (await call(f.mentor)).json() as AdviceResult[])[0]?.state,'已采纳');
 assert.equal(db.prepare('SELECT count(*) n FROM research_tasks').get()?.n,before);
-db.prepare("DELETE FROM doc_chunks WHERE id='reference-chunk'").run();assert.deepEqual(await (await call(f.mentor)).json(),[]);assert.deepEqual(await (await call(f.owner)).json(),[]);
+db.prepare("DELETE FROM doc_chunks WHERE id='reference-chunk'").run();assert.deepEqual(await (await call(f.mentor)).json(),[]);const [control]=await (await call(f.owner)).json() as AdviceResult[];assert.equal(control?.id,saved.id);assert.deepEqual(control.items,[]);assert.deepEqual(control.sources,[]);
+assert.equal((await call(f.owner,base+'/'+saved.id+'/decision',{shared:false})).status,200);assert.deepEqual(await (await call(f.owner)).json(),[]);
 assert.equal((await call(f.owner,base+'/generate',generation)).status,409);
 deps.models.streamSimple=(model,_context,options)=>{
   const stream=createAssistantMessageEventStream();
