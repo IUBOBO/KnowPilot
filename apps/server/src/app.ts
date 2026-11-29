@@ -262,6 +262,7 @@ import { LoginRateLimiter } from './auth/rate-limit.ts';
 import { assertSubmissionOpen, listInstances, instanceDetail, editInstance } from './meetings/instances.ts';
 import { registerHistoryRoutes } from './meetings/history/routes.ts';
 import { studentWorkspace } from './meetings/student-workspace.ts';
+import { registerMentorWorkspaceRoutes } from './meetings/mentor-workspace/routes.ts';
 import { registerProgressRoutes } from './meetings/progress/routes.ts';
 import { registerMeetingNotificationRoutes } from './meetings/notifications/routes.ts';
 import { availableResearchTasks } from './meetings/tasks/service.ts';
@@ -4264,6 +4265,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   app.get('/api/v1/meeting-groups/:group/series', c => c.json({items:managedSchedules(deps.db,c.req.param('group'),c.get('user')!.id)}));
   registerChannelRoutes(app, deps.db, readJsonObject);
   registerHistoryRoutes(app,deps.db,readJsonObject);
+  registerMentorWorkspaceRoutes(app, deps.db);
   registerTaskRoutes(app, deps.db, readJsonObject);
   registerProgressRoutes(app,deps,availableResearchTasks,readJsonObject);
   app.get('/api/v1/student-workspace',c=>{c.header('Cache-Control','private, no-store');return c.json(studentWorkspace(deps.db,c.get('user')!.id));});
