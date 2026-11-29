@@ -16,6 +16,7 @@ import { openDb, type Db } from './db/index.ts';
 import { isModelReady, warmUp } from './documents/embed.ts';
 import { startDocumentIngestWorker } from './documents/ingest-worker.ts';
 import { countEmbeddings } from './documents/vector.ts';
+import { tickMeetingSchedule } from './meetings/schedule/service.ts';
 import { startPatrolScheduler } from './patrol/scheduler.ts';
 import { sweepStaleSessions } from './uploads/store.ts';
 
@@ -99,6 +100,11 @@ async function main(): Promise<void> {
 
   // 巡检调度。放在 serve 之后：让 HTTP 先能接请求，巡检慢一点不影响可用性。
   // 它的定时器是 unref 的（见 scheduler.ts），不会妨碍下面的优雅退出。
+  const tickMeetings = () => {
+    try { tickMeetingSchedule(db); } catch (error) { console.error('组会日程生成失败，将在下一轮重试', error); }
+  };
+  tickMeetings();
+  const meetingTimer = setInterval(tickMeetings, 60 * 60 * 1000).unref();
   const stopPatrol = startPatrolScheduler(db, cfg.patrolIntervalHours);
   const stopDocumentIngest = startDocumentIngestWorker(db, cfg);
 
@@ -106,6 +112,7 @@ async function main(): Promise<void> {
   // 不关库在 WAL 模式下可能丢失尚未 checkpoint 的写入。
   const shutdown = (signal: string): void => {
     console.log(`收到 ${signal}，正在关闭...`);
+    clearInterval(meetingTimer);
     stopPatrol();
     const ingestStopped = stopDocumentIngest();
     server.close(async () => {
