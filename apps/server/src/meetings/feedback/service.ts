@@ -55,9 +55,17 @@ function view(deps:KnowledgeDeps,s:FeedbackScope):FeedbackView{
   for(const r of rows){
     const source=r.source_json?JSON.parse(String(r.source_json)) as FeedbackSource:null;
     if(!sourceAvailable(db,s,source))continue;
+    const candidate=r.candidate as string|null;
+    let offset=r.candidate_offset===null?null:Number(r.candidate_offset);
+    // v48 recorded the line but not the selected occurrence within a repeated quote.
+    if(offset===null&&source&&candidate){
+      const first=source.text.indexOf(candidate);
+      if(first>=0&&source.text.indexOf(candidate,first+1)===-1)offset=source.offset+first;
+    }
     entries.push({id:String(r.id),authorId:String(r.author_id),authorName:String(r.authorName),sourceType:r.source_type as MentorFeedback['sourceType'],
       status:r.status as MentorFeedback['status'],source:r.author_id===s.actor?source:source?{...source,text:'',key:''}:null,
-      candidate:r.author_id===s.actor?r.candidate as string|null:null,rejection:r.author_id===s.actor?r.rejection as string|null:null,versions:versions(db,String(r.id))});
+      candidate:r.author_id===s.actor?r.candidate as string|null:null,
+      candidateOffset:r.author_id===s.actor?offset:null,rejection:r.author_id===s.actor?r.rejection as string|null:null,versions:versions(db,String(r.id))});
   }
   const {model,destination}=endpoint(deps);
   return {entries,canWrite,speaker:labels[0]!,sources:canWrite?materialLines(db,s.occ,s.owner,s.actor,labels):[],model:canWrite?model:null,destination:canWrite?destination:null};
@@ -138,7 +146,7 @@ export async function extractFeedback(deps:KnowledgeDeps,s:FeedbackScope,input:I
     const quote=await selectFeedback(deps,reserve.settings,s.actor,run,reserve.source.text,()=>withWriteTransaction(db,checkLease));
     return withWriteTransaction(db,()=>{
       checkLease();
-      db.prepare("UPDATE meeting_feedback SET status='pending',candidate=?,lease=NULL WHERE id=?").run(quote,reserve.id!);
+      db.prepare("UPDATE meeting_feedback SET status='pending',candidate=?,candidate_offset=?,lease=NULL WHERE id=?").run(quote.text,reserve.source.offset+quote.offset,reserve.id!);
       return view(deps,s);
     });
   }catch(err){

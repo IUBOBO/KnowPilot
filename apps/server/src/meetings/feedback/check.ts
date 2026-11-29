@@ -23,12 +23,12 @@ import {backup,DatabaseSync} from 'node:sqlite';
 const root=mkdtempSync(join(tmpdir(),'kp-feedback-')),file=join(root,'fixture.sqlite');
 const old=new DatabaseSync(file);
 old.exec('CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,checksum TEXT NOT NULL,applied_at TEXT NOT NULL)');
-for(const m of MIGRATIONS.filter(m=>m.version<=47)){
+for(const m of MIGRATIONS.filter(m=>m.version<=48)){
   old.exec(m.sql);old.prepare('INSERT INTO schema_migrations VALUES(?,?,?,?)').run(m.version,m.name,createHash('sha256').update(m.sql.replace(/\s+/g,' ').trim()).digest('hex'),'fixture');
 }
 old.prepare("INSERT INTO documents(id,material,title,content_hash,created_at) VALUES('legacy','paper','合成记录','hash','2026')").run();
 const copy=join(root,'prior.sqlite');await backup(old,copy);old.close();
-const {db,migration}=openDb(file);assert.equal(migration.fromVersion,47);assert(migration.toVersion>=48);
+const {db,migration}=openDb(file);assert.equal(migration.fromVersion,48);assert(migration.toVersion>=49);
 const restored=new DatabaseSync(copy,{readOnly:true});
 assert.deepEqual(restored.prepare('SELECT * FROM documents').all(),db.prepare('SELECT * FROM documents').all());assert.equal(restored.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok');restored.close();
 const config={...loadConfig(),repoRoot:root,dbPath:file,deepseekApiKey:undefined as string|undefined,modelBaseUrl:'https://fixture.invalid'};
@@ -48,7 +48,7 @@ const series=createMeetingSeries(db,group,'m1',{title:'科研组会',anchorDate:
 const occ=readSchedule(db,group,series.id,'m1').occurrences[0]!.id;
 changeOccurrence(db,group,series.id,occ,'m1',{action:'hold',expectedRevision:1},now);
 saveSubmission(db,occ,'s',{action:'submit',revision:0,text:'导师说应当公布数据。'});
-const original='无标签的私密文字 OTHER_PRIVATE。\r\nm1：：核对样本差异。\nm2：保留现有分组。\n学生：导师说不要修改。';
+const original='无标签的私密文字 OTHER_PRIVATE。\r\nm1：：核对样本差异。核对样本差异。\nm2：保留现有分组。\n学生：导师说不要修改。';
 db.prepare("INSERT INTO meeting_materials(id,occurrence_id,owner_id,name,ext,bytes,sha256,status,blocks_json) VALUES('mat',?,'s','转写.txt','txt',200,'hash','ready',?)").run(occ,JSON.stringify([{index:0,text:original,page:4,sectionPath:['纪要']}]));
 db.prepare("INSERT INTO meeting_material_originals VALUES('mat',?)").run(Buffer.from(original));
 const token=collectSources(db,occ,'s').version;
@@ -75,7 +75,7 @@ models.streamSimple=(model,context)=>{
   calls++;
   const outbound=JSON.stringify(context.messages);assert(!outbound.includes('OTHER_PRIVATE'));assert(!outbound.includes('学生转述'));
   const quote=bad?'编造原文':outbound.includes('核对样本差异')?'核对样本差异。':'补充测量。';
-  const offset=outbound.includes('：核对样本差异')?1:0;
+  const offset=outbound.includes('：核对样本差异')?1+'核对样本差异。'.length:0;
   const stream=createAssistantMessageEventStream();
   const msg={role:'assistant' as const,api:model.api,provider:model.provider,model:model.id,
     content:[{type:'toolCall' as const,name:'select_feedback_quote',id:'call'+calls,arguments:{excerpt:quote,offset}}],stopReason:'toolUse' as const,timestamp:Date.now(),
@@ -98,12 +98,17 @@ const both=await Promise.all([extract(input),extract(input)]);assert.deepEqual(b
 const before=calls;
 assert.equal((await extract(input)).status,200);assert.equal(calls,before);
 const pending=(await read('m1')).entries.find(e=>e.status==='pending')!;
-assert(pending);assert(!(await read('m2')).entries.some(e=>e.id===pending.id));assert(!(await read('s')).entries.some(e=>e.id===pending.id));
+assert(pending);
+// A v48 candidate with two matching occurrences cannot be backfilled safely.
+db.prepare('UPDATE meeting_feedback SET candidate_offset=NULL WHERE id=?').run(pending.id);
+assert.equal((await read('m1')).entries.find(e=>e.id===pending.id)?.candidateOffset,null);
+db.prepare('UPDATE meeting_feedback SET candidate_offset=? WHERE id=?').run(pending.candidateOffset,pending.id);
+assert.equal(pending.candidateOffset,original.lastIndexOf('核对样本差异'));assert(!(await read('m2')).entries.some(e=>e.id===pending.id));assert(!(await read('s')).entries.some(e=>e.id===pending.id));
 const confirm={action:'confirm',feedbackId:pending.id,revision:0,text:'重算后回报结果。'};
 assert.equal((await call('m2','POST',confirm)).status,404);assert.equal((await call('s','POST',confirm)).status,403);
 assert.equal((await call('m1','POST',confirm)).status,200);
 const formal=(await read('s')).entries.find(e=>e.id===pending.id)!;
-assert.equal(formal.candidate,null);assert.equal(formal.source?.text,'');assert(!JSON.stringify(await read('m2')).includes('核对样本差异'));
+assert.equal(formal.candidate,null);assert.equal(formal.candidateOffset,null);assert.equal(formal.source?.text,'');assert(!JSON.stringify(await read('m2')).includes('核对样本差异'));
 const v1=formal.versions[0]!.id;
 assert.equal(formalFeedbackForActor(db,scope,formal.id,v1,true).text,confirm.text);
 const amend={action:'amend',feedbackId:formal.id,revision:1,text:'下次汇报前复核。',reason:'明确时间。'};
@@ -125,4 +130,4 @@ assert.equal((await read('s')).entries.length,1);
 revokeRecord(db,occ,'s','s',{revision:1,reason:'学生撤回原记录'});
 assert.equal((await call('s')).status,404);assert.equal((await call('m2')).status,404);
 assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
-db.close();console.log('PASS v47 restore, two mentors, owner isolation, exact attribution and quotes, consent, Pi candidate/rejection/amendment, idempotency, source/role/record revocation and formal version provenance.');
+db.close();console.log('PASS v48 restore and ambiguous legacy quote, two mentors, owner isolation, exact attribution and quotes, consent, Pi candidate/rejection/amendment, idempotency, source/role/record revocation and formal version provenance.');

@@ -33,10 +33,12 @@ await withMeetingBrowser(async({principal,db,config})=>{
   await panel.getByRole('button',{name:'确认发布手写反馈'}).click();
   await panel.getByText('正式反馈已保存，学生可见。').waitFor();
   await panel.getByText('从带说话人的转写提取候选').click();
-  await panel.getByLabel('本人转写原文').fill('mentor-a：'+excerpt);
+  await panel.getByLabel('本人转写原文').fill('mentor-a：'+excerpt+excerpt);
   assert(await panel.getByRole('button',{name:'提取待确认反馈'}).isDisabled());
   await panel.getByLabel(/我已核对原文/).check();await panel.getByLabel(/同意本次将该条发言/).check();
   await panel.getByRole('button',{name:'提取待确认反馈'}).click();await panel.getByRole('button',{name:'核对候选'}).waitFor();
+  await panel.getByText('发言来源 · 导师核对的转写').click();
+  await panel.getByText('最初提取 · 位置 '+('mentor-a：'+excerpt).length+' · '+excerpt,{exact:true}).waitFor();
   await panel.getByRole('button',{name:'核对候选'}).click();
   await panel.getByLabel('拟发布内容').fill('请按批次复核样本分组。');
   await panel.getByRole('heading',{name:'导师反馈',exact:true}).scrollIntoViewIfNeeded();
@@ -59,7 +61,7 @@ await withMeetingBrowser(async({principal,db,config})=>{
   models.streamSimple=model=>{
     turns++;const stream=createAssistantMessageEventStream();
     const msg={role:'assistant',api:model.api,provider:model.provider,model:model.id,timestamp:Date.now(),stopReason:'toolUse',
-      content:[{type:'toolCall',name:'select_feedback_quote',id:'e'+turns,arguments:{excerpt,offset:0}}],
+      content:[{type:'toolCall',name:'select_feedback_quote',id:'e'+turns,arguments:{excerpt,offset:excerpt.length}}],
       usage:{input:20,output:10,cacheRead:0,cacheWrite:0,totalTokens:30,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}};
     queueMicrotask(()=>stream.push({type:'done',reason:'toolUse',message:msg}));return stream;
   };

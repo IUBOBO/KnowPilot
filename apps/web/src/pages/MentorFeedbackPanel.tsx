@@ -56,7 +56,7 @@ function FeedbackEntry({entry,edit,busy,write}:{entry:MentorFeedback;edit:boolea
     {entry.rejection&&<p>驳回原因 · {entry.rejection}</p>}
     {entry.source&&<details><summary>发言来源 · {entry.source.title}{entry.source.page!==null?' · 第 '+entry.source.page+' 页':''}</summary>
       <p>片段 {entry.source.block+1} · 位置 {entry.source.offset}{entry.source.section.length?' · '+entry.source.section.join(' / '):''}</p>
-      <p>说话人 · {entry.source.speaker}</p>{entry.source.text&&<blockquote>{entry.source.text}</blockquote>}{entry.candidate&&<p>最初提取 · {entry.candidate}</p>}</details>}
+      <p>说话人 · {entry.source.speaker}</p>{entry.source.text&&<blockquote>{entry.source.text}</blockquote>}{entry.candidate&&<p>最初提取 · {entry.candidateOffset===null?'原始位置未记录':'位置 '+entry.candidateOffset} · {entry.candidate}</p>}</details>}
     {!!entry.versions.length&&<details><summary>反馈版本（{entry.versions.length}）</summary>{entry.versions.map(v=><div key={v.id}><strong>第 {v.revision} 版 · {new Date(v.createdAt).toLocaleString()}</strong><p>{v.text}</p><p>{v.reason}</p></div>)}</details>}
     {edit&&!action&&entry.status==='pending'&&<><button disabled={busy} onClick={()=>start('confirm')}>核对候选</button> <button disabled={busy} onClick={()=>start('reject')}>驳回候选</button></>}
     {edit&&!action&&entry.status==='confirmed'&&<button disabled={busy} onClick={()=>start('amend')}>修订本人反馈</button>}
