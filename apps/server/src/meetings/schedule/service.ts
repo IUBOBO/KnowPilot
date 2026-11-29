@@ -9,7 +9,7 @@ const SERIES = `SELECT s.id,c.group_id AS groupId,s.title,s.revision,r.from_sequ
   FROM meeting_series s JOIN meeting_series_scopes c ON c.id=s.id
   JOIN meeting_schedule_rules r ON r.series_id=s.id AND r.revision=s.revision`;
 const OCCURRENCE = `SELECT id, series_id AS seriesId,sequence_no AS sequence, revision,status,
-  original_at AS originalAt,starts_at AS startsAt FROM meeting_occurrences`;
+  original_at AS originalAt,starts_at AS startsAt,held_at AS heldAt FROM meeting_occurrences`;
 function missing(): never { throw new AppError('not_found','找不到可管理的组会。'); }
 function conflict(message: string): never { throw new AppError('invalid_argument',message,{httpStatus:409}); }
 function checkVersion(current: number, expected: unknown) {
@@ -79,14 +79,10 @@ export function changeRule(db:Db,group:string,id:string,actor:string,body:Record
     const current=activeOffset(old,now);
     const offset=occurrenceAt(old,current)>now.toISOString()?current:current+1;
     const from=old.fromSequence+offset;
-    const fixed=db.prepare("SELECT 1 FROM meeting_occurrences WHERE series_id=? AND sequence_no>=? AND (status<>'planned' OR starts_at<=?) LIMIT 1").get(id,from,now.toISOString());
-    if(fixed) conflict('受影响的未来场次已有人工调整；请先核对场次。');
-    const previous=db.prepare('SELECT starts_at FROM meeting_occurrences WHERE series_id=? AND sequence_no<? ORDER BY sequence_no DESC LIMIT 1').get(id,from);
-    if(previous && occurrenceAt(rule,0)<=String(previous.starts_at)) conflict('新规则不能早于上一场会议。');
     const revision=old.revision+1;
     saveRule(db,id,revision,from,rule);
     db.prepare('UPDATE meeting_series SET revision=? WHERE id=?').run(revision,id);
-    for(const row of db.prepare('SELECT id,sequence_no FROM meeting_occurrences WHERE series_id=? AND sequence_no>=?').all(id,from)) {
+    for(const row of db.prepare("SELECT id,sequence_no FROM meeting_occurrences WHERE series_id=? AND sequence_no>=? AND status='planned' AND starts_at>?").all(id,from,now.toISOString())) {
       db.prepare('UPDATE meeting_occurrences SET starts_at=?,revision=revision+1,rule_revision=? WHERE id=?')
         .run(occurrenceAt(rule,Number(row.sequence_no)-from),revision,String(row.id));
     }
@@ -115,8 +111,9 @@ export function changeOccurrence(db:Db,group:string,series:string,id:string,acto
         status='rescheduled'; break;
       default: return invalid('未知的组会操作。');
     }
-    db.prepare('UPDATE meeting_occurrences SET status=?,starts_at=?,revision=revision+1 WHERE id=?').run(status,starts,id);
+    const heldAt=status==='held' ? now.toISOString() : null;
+    db.prepare('UPDATE meeting_occurrences SET status=?,starts_at=?,held_at=?,revision=revision+1 WHERE id=?').run(status,starts,heldAt,id);
     event(db,series,id,actor,status,{before:row.startsAt,after:starts,revision:row.revision+1},now);
-    return {...row,status,startsAt:starts,revision:row.revision+1};
+    return {...row,status,startsAt:starts,heldAt,revision:row.revision+1};
   });
 }

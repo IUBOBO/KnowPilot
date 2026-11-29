@@ -1688,7 +1688,8 @@ export const MIGRATIONS: readonly Migration[] = [
         id TEXT PRIMARY KEY, series_id TEXT NOT NULL REFERENCES meeting_series(id),
         sequence_no INTEGER NOT NULL CHECK(sequence_no>=0), revision INTEGER NOT NULL DEFAULT 1,
         status TEXT NOT NULL CHECK(status IN ('planned','rescheduled','cancelled','held')),
-        original_at TEXT NOT NULL, starts_at TEXT NOT NULL, rule_revision INTEGER NOT NULL,
+        original_at TEXT NOT NULL, starts_at TEXT NOT NULL, held_at TEXT, rule_revision INTEGER NOT NULL,
+        CHECK((status='held' AND held_at IS NOT NULL) OR (status<>'held' AND held_at IS NULL)),
         UNIQUE(series_id,sequence_no), FOREIGN KEY(series_id,rule_revision) REFERENCES meeting_schedule_rules(series_id,revision)
       );
       CREATE TABLE meeting_schedule_events(

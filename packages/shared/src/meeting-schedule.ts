@@ -16,6 +16,7 @@ export interface MeetingOccurrence {
   sequence: number;
   revision: number;
   status: 'planned' | 'rescheduled' | 'cancelled' | 'held';
+  heldAt: string | null;
   originalAt: string;
   startsAt: string;
 }

@@ -72,6 +72,12 @@ async function check() {
   assert.equal((await read()).occurrences[1]!.startsAt,after.occurrences[1]!.startsAt);
   assert.equal((await call('PATCH',first,{action:'cancel',expectedRevision:3})).status,200);
   assert.equal((await call('PATCH',first,{...reschedule,expectedRevision:4})).status,409);
+  const amended={...revise,anchorDate:'2039-01-07',expectedRevision:2};
+  assert.equal((await call('PATCH',url+'/rule',amended)).status,200);
+  const changed=await read();
+  assert.equal(changed.occurrences[0]!.status,'cancelled');
+  assert.equal(changed.occurrences[0]!.startsAt,'2039-01-05T10:00:00.000Z');
+  assert.equal(changed.occurrences[1]!.startsAt,occurrenceAt(amended,1));
   const old=await (await call('POST','',{title:'历史锚点',...rule('1970-01-01')})).json() as MeetingSeries;
   const history=await (await call('GET','/'+old.id)).json() as MeetingSchedule;
   assert.equal(history.occurrences.length,2);
@@ -82,6 +88,10 @@ async function check() {
   } else {
     const held=await call('PATCH','/'+old.id+'/occurrences/'+current.id,{action:'hold',expectedRevision:1});
     assert.equal(held.status,200);
+    const actual=(await held.json() as {heldAt:string}).heldAt;
+    assert(Number.isFinite(Date.parse(actual)));
+    const reread=await (await call('GET','/'+old.id)).json() as MeetingSchedule;
+    assert.equal(reread.occurrences[0]?.heldAt,actual);
   }
   // Independent processes reopen the same file and race to create future instances.
   const command=[ '--import','tsx',fileURLToPath(import.meta.url),'--tick',path,'2040-04-01T12:00Z'];
