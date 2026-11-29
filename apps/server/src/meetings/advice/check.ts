@@ -50,6 +50,15 @@ assert(!noMatch.sources.some(s=>s.kind==='literature'));
 const accepted=await (await call(f.owner,base+'/preview',{...input,cutoff:'2026-01-04T00:00:00.000Z'})).json() as AdvicePreview;
 assert(accepted.sources.some(s=>s.text.includes('导师已验收')));assert(!accepted.sources.some(s=>s.text.includes('跨周期复查时间差')));
 const generation={...input,model:p.model,digest:p.digest,destination:p.destination,consent:true};
+const longDocs=Array.from({length:5},(_,i)=>'long-'+i);
+for(const id of longDocs){
+ db.prepare("INSERT INTO documents(id,material,title,content_hash,created_at,status,consent_confirmed_by,consent_confirmed_at) VALUES(?,'paper',?,?,'2025','ready','student-a','2025')").run(id,id,id);
+ db.prepare("INSERT INTO doc_chunks(id,doc_id,ordinal,text,text_seg,page,section_path,token_count) VALUES(?,?,0,?,'calibration',2,'[]',900)").run(id+'-chunk',id,'calibration '+'文'.repeat(890));
+}
+const bigInput={...input,documents:longDocs};
+const big=await (await call(f.owner,base+'/preview',bigInput)).json() as AdvicePreview;
+assert(big.overBudget);assert.equal((await call(f.owner,base+'/generate',{...bigInput,digest:big.digest,destination:big.destination,model:big.model,consent:true})).status,400);
+assert.equal(p.overBudget,false);
 const oldInput={...input,cutoff:'2025-01-01T00:00:00.000Z',documents:[]};
 const oldPreview=await (await call(f.owner,base+'/preview',oldInput)).json() as AdvicePreview;
 assert.deepEqual(oldPreview.sources,[]);assert.equal((await call(f.owner,base+'/generate',{...oldInput,...oldPreview,consent:true})).status,400);
@@ -60,13 +69,13 @@ deps.models.streamSimple=(model,context)=>{
  const stream=createAssistantMessageEventStream();
  const history=p.sources.find(s=>s.kind==='history')!;
  const citations=mode==='empty'?[]:[{id:mode==='wrong-id'?'Hfake':history.id,excerpt:mode==='bad-quote'?'不存在的摘录':history.text.slice(0,15)},{id:'E1',excerpt:mode==='false-directive'?'Sample A showed no change.':'calibration'}];
- const msg={role:'assistant' as const,api:model.api,provider:model.provider,model:model.id,timestamp:Date.now(),stopReason:'toolUse' as const,content:[{type:'toolCall' as const,name:mode==='near-limit'?'invalid_retry':'propose_research_advice',id:'call'+calls,arguments:{items:[{kind:mode==='impersonate'?'正式导师指令':'待验证假设',basis:'历史与文献',proposal:mode==='false-directive'?'导师已正式要求取消实验。':'建议向导师核对校准误差。',verify:'使用第二批观测重复计算。',citations}]}}],
+ const msg={role:'assistant' as const,api:model.api,provider:model.provider,model:model.id,timestamp:Date.now(),stopReason:'toolUse' as const,content:[{type:'toolCall' as const,name:mode==='near-limit'?'invalid_retry':'propose_research_advice',id:'call'+calls,arguments:{items:[{kind:mode==='impersonate'?'正式导师指令':'待验证假设',basis:'历史与文献',action:mode==='false-directive'?'实验必须取消，已获导师批准。':mode==='english'?'My advisor has approved cancellation.':'mentor',method:'discussion',citations}]}}],
  usage:{input:mode==='budget'?20000:mode==='near-limit'?13900:20,output:10,cacheRead:0,cacheWrite:0,totalTokens:30,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}};
  queueMicrotask(()=>stream.push({type:'done',reason:'toolUse',message:msg}));return stream;
 };
 assert.equal((await call(f.owner,base+'/generate',{...generation,consent:false})).status,403);
 assert.equal((await call(f.owner,base+'/generate',{...generation,digest:'stale'})).status,409);assert.equal(calls,0);
-for(mode of ['wrong-id','empty','bad-quote','budget','impersonate','false-directive'])assert.equal((await call(f.owner,base+'/generate',generation)).status,502);
+for(mode of ['wrong-id','empty','bad-quote','budget','impersonate','false-directive','english'])assert.equal((await call(f.owner,base+'/generate',generation)).status,502);
 mode='near-limit';const initialCalls=calls;assert.equal((await call(f.owner,base+'/generate',generation)).status,502);assert.equal(calls-initialCalls,1);
 mode='valid';onSend=()=>changeMeetingAccess(db,'admin',f.group,{kind:'membership',userId:f.owner,enabled:false});
 assert.equal((await call(f.owner,base+'/generate',generation)).status,502);
@@ -76,6 +85,7 @@ changeMeetingAccess(db,'admin',f.group,{kind:'mentorship',mentorId:f.mentor,stud
 const before=db.prepare('SELECT count(*) n FROM research_tasks').get()?.n;
 let r=await call(f.owner,base+'/generate',generation);assert.equal(r.status,200);
 const saved=(await r.json() as AdviceResult[])[0]!;
+assert(saved.items[0]?.proposal.includes('向导师核对'));
 const count=calls;await call(f.owner,base+'/generate',generation);assert.equal(calls,count);
 assert.deepEqual(await (await call(f.mentor)).json(),[]);
 assert.equal((await call(f.mentor,base+'/'+saved.id+'/decision',{shared:true})).status,403);

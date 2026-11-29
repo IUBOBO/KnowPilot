@@ -8,11 +8,20 @@ import {DEEPSEEK,DEFAULT_REASONER_MODEL,resolveRuntimeModel} from '../models.ts'
 import {requireModelSettings} from '../model-config.ts';
 import {insertUsageEvent} from '../../usage/repo.ts';
 
+const actions={compare:'对照所引记录，检查不同周期的观察是否一致。',repeat:'针对所引材料，复查相同条件下能否重复观察。',mentor:'向导师核对所引材料中的问题与下一步安排。',evidence:'核对所引依据能否支持当前解释。'} as const;
+const methods={records:'逐项对照原始记录、条件与时间。',replicate:'保留条件与测量方法，进行独立复核。',discussion:'在下次组会带上原文和待确认问题。',literature:'比较文献与个人记录的适用条件。'} as const;
+export function advisorPayload(question:string,sources:AdvicePreview['sources']){
+  return JSON.stringify({question,sources:sources.map(({id,title,text})=>({id,title,text}))});
+}
+export function previewFits(question:string,sources:AdvicePreview['sources']){
+  // Reserve space for system instructions, tool schema, turn metadata and output.
+  return Buffer.byteLength(JSON.stringify(advisorPayload(question,sources)),'utf8')+6000<=14000;
+}
 export async function runAdvisor(deps:KnowledgeDeps,owner:string,p:AdvicePreview,verify:()=>void,wallMs=30000){
   const settings=requireModelSettings(deps.db,deps.config);
   const {model}=resolveRuntimeModel(deps.models,DEEPSEEK,settings.reasonerModel,DEFAULT_REASONER_MODEL);
   const schema=Type.Object({items:Type.Array(Type.Object({kind:StringEnum(['建议','待验证假设'] as const),
-    basis:StringEnum(['个人历史','历史与文献'] as const),proposal:Type.String({minLength:1,maxLength:400}),verify:Type.String({minLength:1,maxLength:300}),
+    basis:StringEnum(['个人历史','历史与文献'] as const),action:StringEnum(['compare','repeat','mentor','evidence'] as const),method:StringEnum(['records','replicate','discussion','literature'] as const),
     citations:Type.Array(Type.Object({id:Type.String(),excerpt:Type.String({minLength:1,maxLength:300})},{additionalProperties:false}),{minItems:1,maxItems:6})},{additionalProperties:false}),{minItems:1,maxItems:5})},{additionalProperties:false});
   let items:AdviceItem[]|undefined,bad=false,turns=0,tokens=0;
   const ctrl=new AbortController(),runId=randomUUID();
@@ -20,11 +29,10 @@ export async function runAdvisor(deps:KnowledgeDeps,owner:string,p:AdvicePreview
     execute:async(_id,args)=>{
       verify();
       for(const a of args.items){
-        const attributesDirective=/(?:导师|老师|指导教师|supervisor|advisor)(?:已|已经|正式|明确|曾|现|\s)*(?:要求|下令|指示|命令|决定|通知|必须|ordered|requires?|instructed)/iu.test(a.proposal+' '+a.verify);
-        if(attributesDirective||(a.basis==='历史与文献')!==a.citations.some(c=>c.id.startsWith('E'))||!a.proposal.trim()||!a.verify.trim()||!a.citations.some(c=>c.id.startsWith('H'))||a.citations.some(c=>!c.excerpt.trim()||!p.sources.find(s=>s.id===c.id)?.text.includes(c.excerpt))){bad=true;throw Error('unverified citation');}
+        if(!Object.hasOwn(actions,a.action)||!Object.hasOwn(methods,a.method)||(a.basis==='历史与文献')!==a.citations.some(c=>c.id.startsWith('E'))||!a.citations.some(c=>c.id.startsWith('H'))||a.citations.some(c=>!c.excerpt.trim()||!p.sources.find(s=>s.id===c.id)?.text.includes(c.excerpt))){bad=true;throw Error('unverified citation');}
       }
       if(items){bad=true;throw Error('duplicate proposal');}
-      items=args.items;return {content:[{type:'text',text:'已核对摘录。'}],details:{count:items.length},terminate:true};
+      items=args.items.map(a=>({kind:a.kind,basis:a.basis,proposal:actions[a.action],verify:methods[a.method],citations:a.citations}));return {content:[{type:'text',text:'已核对摘录。'}],details:{count:items.length},terminate:true};
     }};
   const stream=createStreamFn(deps.models,ctrl.signal,settings,()=>{verify();if(++turns>3||tokens>=14000)throw Error('budget');});
   const authorizedFetch:typeof fetch=async(input,init)=>{
@@ -46,7 +54,7 @@ export async function runAdvisor(deps:KnowledgeDeps,owner:string,p:AdvicePreview
     const u=e.message.usage;tokens+=u.input+u.output+u.cacheRead+u.cacheWrite;
     insertUsageEvent(deps.db,{eventId:runId+':'+turns,runId,userId:owner,model:DEEPSEEK+'/'+model.id,purpose:'generate',inputTokens:u.input,outputTokens:u.output,cacheRead:u.cacheRead,cacheCreation:u.cacheWrite,costUsd:u.cost.total,durationMs:null,createdAt:new Date().toISOString()});});
   const timer=setTimeout(()=>{ctrl.abort();agent.abort();},wallMs);
-  try{await agent.prompt(JSON.stringify({question:p.input.question,sources:p.sources.map(({id,title,text})=>({id,title,text}))}));
+  try{await agent.prompt(advisorPayload(p.input.question,p.sources));
     if(!items||bad||ctrl.signal.aborted||tokens>14000)throw Error('incomplete');return items;
   }catch{throw new AppError('upstream_unavailable','本次未得到可核验的建议，可查看原始材料或重新预览。');}
   finally{clearTimeout(timer);unsubscribe();}

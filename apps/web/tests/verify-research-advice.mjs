@@ -20,7 +20,7 @@ await withMeetingBrowser(async({principal,db,config})=>{
   id=source.id;excerpt=source.text.slice(0,24);
   const generate=owner.getByRole('button',{name:'生成建议'});assert(await generate.isDisabled());assert.equal(calls,0);
   await owner.getByLabel(/我有权将/).check();await generate.click();
-  await owner.getByRole('heading',{name:/待验证假设 · 复查两批观测的时间差/}).waitFor();
+  await owner.getByRole('heading',{name:/待验证假设 · 对照所引记录/}).waitFor();
   await owner.getByText(/历史依据 ·/).first().click();
   await owner.getByText(excerpt,{exact:true}).waitFor();
   await owner.screenshot({path:join(out,'advisor-owner.png'),animations:'disabled'});
@@ -28,7 +28,7 @@ await withMeetingBrowser(async({principal,db,config})=>{
   await mentor.goto(url);await mentor.getByText('暂无可见建议。').waitFor();
   await owner.getByRole('button',{name:'共享给授权导师'}).click();await owner.getByText(/已采纳 · 已共享/).waitFor();
   await mentor.setViewportSize({width:360,height:800});await mentor.reload();
-  await mentor.getByRole('heading',{name:/待验证假设 · 复查/}).waitFor();
+  await mentor.getByRole('heading',{name:/待验证假设 · 对照/}).waitFor();
   assert.equal(await mentor.getByRole('button',{name:'生成建议'}).count(),0);
   assert.equal(await mentor.getByRole('button',{name:'采纳建议'}).count(),0);
   assert(await mentor.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -41,7 +41,7 @@ await withMeetingBrowser(async({principal,db,config})=>{
   models.streamSimple=model=>{
     calls++;const stream=createAssistantMessageEventStream();
     const msg={role:'assistant',api:model.api,provider:model.provider,model:model.id,timestamp:Date.now(),stopReason:'toolUse',
-      content:[{type:'toolCall',name:'propose_research_advice',id:'synthetic',arguments:{items:[{kind:'待验证假设',basis:'个人历史',proposal:'复查两批观测的时间差',verify:'分别计算两批观测的时间戳偏移，再对照原始记录。',citations:[{id,excerpt}]}]}}],
+      content:[{type:'toolCall',name:'propose_research_advice',id:'synthetic',arguments:{items:[{kind:'待验证假设',basis:'个人历史',action:'compare',method:'records',citations:[{id,excerpt}]}]}}],
       usage:{input:50,output:20,cacheRead:0,cacheWrite:0,totalTokens:70,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}};
     queueMicrotask(()=>stream.push({type:'done',reason:'toolUse',message:msg}));return stream;
   };

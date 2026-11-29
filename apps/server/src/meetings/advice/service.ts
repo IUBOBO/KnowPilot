@@ -32,6 +32,7 @@ export async function generateAdvice(deps:KnowledgeDeps,group:string,owner:strin
   own(deps,group,owner,actor);
   if(body.consent!==true)throw new AppError('permission_denied','请先预览并明确同意本次发送。');
   const input=parseInput(body),p=await preview(deps,group,owner,actor,input);
+  if(p.overBudget)throw new AppError('invalid_argument','本次材料超过发送预算，请缩小范围。');
   if(!p.available||body.digest!==p.digest||body.destination!==p.destination||body.model!==p.model)throw changed();
   if(!p.sources.some(s=>s.kind==='history'))throw new AppError('invalid_argument','暂无可核验的个人历史。');
   const active=running.get(deps.db)??new Set();running.set(deps.db,active);

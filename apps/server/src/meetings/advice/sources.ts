@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {AppError,type AdviceEvidence,type AdviceInput,type AdvicePreview} from '@knowpilot/shared';
 import type {KnowledgeDeps} from '../../knowledge/generate.ts';
 import {resolveModelSettings} from '../../agent/model-config.ts';
+import {previewFits} from '../../agent/meeting/history-advisor.ts';
 import {researchHistory} from '../history/service.ts';
 import {taskScope} from '../tasks/sources.ts';
 import {findUserById,toAuthUser} from '../../auth/users.ts';
@@ -57,5 +58,5 @@ export async function preview(deps:KnowledgeDeps,group:string,owner:string,actor
   }
   const s=resolveModelSettings(deps.db,deps.config);
   let destination='';try{destination=new URL(s.baseUrl).origin;}catch{/* manual browsing remains available */}
-  return {input,sources,digest:digest([group,owner,input,sources,s.reasonerModel,s.baseUrl]),model:s.reasonerModel,destination,available:s.available&&!!destination};
+  return {input,sources,overBudget:!previewFits(input.question,sources),digest:digest([group,owner,input,sources,s.reasonerModel,s.baseUrl]),model:s.reasonerModel,destination,available:s.available&&!!destination};
 }

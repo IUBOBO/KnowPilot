@@ -39,8 +39,8 @@ function Advice({s}:{s:TaskSubject}){
       {p&&<><h3>本次将发送的摘录</h3><p>问题 · {p.input.question} ｜ 截止 {p.input.cutoff}</p>
         {p.sources.map(s=><details key={s.id}><summary>{s.id} · {s.title}</summary><blockquote>{s.text}</blockquote></details>)}
         {!p.sources.some(s=>s.kind==='history')&&<p>没有可用的个人历史。</p>}{!p.sources.some(s=>s.kind==='literature')&&<p>本次没有可引用的文献摘录。</p>}
-        {!p.available?<p>模型未配置，可以查看本地材料。</p>:<label><input type="checkbox" checked={consent} disabled={busy} onChange={e=>setConsent(e.target.checked)}/>我有权将上述科研材料发送到 {p.destination} 的 {p.model}，同意仅本次分析。</label>}
-        <button disabled={!consent||busy||!p.sources.some(s=>s.kind==='history')} onClick={()=>void work(async()=>{setData(await apiPost(url+'/generate',{...p.input,digest:p.digest,model:p.model,destination:p.destination,consent}));invalidate();})}>生成建议</button></>}
+        {p.overBudget?<p role="alert">本次材料超过发送预算，请减少所选资料或选用较早的历史截止时间后重新预览。</p>:!p.available?<p>模型未配置，可以查看本地材料。</p>:<label><input type="checkbox" checked={consent} disabled={busy} onChange={e=>setConsent(e.target.checked)}/>我有权将上述科研材料发送到 {p.destination} 的 {p.model}，同意仅本次分析。</label>}
+        <button disabled={p.overBudget||!consent||busy||!p.sources.some(s=>s.kind==='history')} onClick={()=>void work(async()=>{setData(await apiPost(url+'/generate',{...p.input,digest:p.digest,model:p.model,destination:p.destination,consent}));invalidate();})}>生成建议</button></>}
     </section>}
     {busy&&<p role="status">正在处理…</p>}{!data&&!err&&<p>正在读取建议…</p>}{data?.length===0&&<p>暂无可见建议。</p>}
     {data?.map(a=><section className="card" key={a.id}><h2>{a.question}</h2><p>{a.state} · {a.shared?'已共享给授权导师':'私人建议'} · 截止 {a.cutoff}</p>
