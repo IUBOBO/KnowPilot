@@ -305,6 +305,7 @@ import {
 import { embeddingModelKey, type AppConfig } from './config.ts';
 import type { Db } from './db/index.ts';
 import { isInside } from './paths.ts';
+import { deleteDocument, getDocumentDeletion } from './documents/delete.ts';
 import { ingestDocument } from './documents/ingest.ts';
 import { enqueueDocumentUpload, getDocumentIngestJob, listDocumentIngestJobs, retryDocumentIngestJob } from './documents/ingest-jobs.ts';
 import { admitEntry } from './knowledge/admit.ts';
@@ -1066,6 +1067,16 @@ export function createApp(deps: AppDeps): Hono<Env> {
       items: listDocuments(deps.db, limit, model, parseMaterial(c.req.query('material'))),
     };
     return c.json(body);
+  });
+
+  app.delete('/api/v1/documents/:id', (c) => {
+    const result = deleteDocument(deps.db, deps.config, c.req.param('id'));
+    return c.json(result, result.status === 'deleted' ? 200 : 202);
+  });
+
+  app.get('/api/v1/documents/:id/deletion', (c) => {
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({ pending: getDocumentDeletion(deps.db, c.req.param('id')) });
   });
 
   // ── 重新索引（阶段 1 欠账，2026-09-30 补）───────────────────

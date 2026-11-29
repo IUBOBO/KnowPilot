@@ -1606,4 +1606,21 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 40,
+    name: 'document-deletion-requests',
+    sql: `
+      -- The cleanup record survives deletion of the document until its original is handled.
+      CREATE TABLE document_deletion_requests (
+        document_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        source_path TEXT,
+        retry_after INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TRIGGER prevent_pending_document_publication
+      BEFORE UPDATE OF document_id ON knowledge_entries
+      WHEN NEW.document_id IN (SELECT document_id FROM document_deletion_requests)
+      BEGIN SELECT RAISE(ABORT, 'document deletion in progress'); END;
+    `,
+  },
 ];

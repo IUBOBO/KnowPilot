@@ -16,6 +16,18 @@ import { MIGRATIONS, type Migration } from './migrations.ts';
 
 export type Db = DatabaseSync;
 
+export function withWriteTransaction<T>(db: Db, operation: () => T): T {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = operation();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
 export interface MigrateResult {
   fromVersion: number;
   toVersion: number;

@@ -13,6 +13,7 @@ import { createApp } from '../../server/src/app.ts';
 import { createSession, SESSION_COOKIE } from '../../server/src/auth/session.ts';
 import { loadConfig } from '../../server/src/config.ts';
 import { openDb } from '../../server/src/db/index.ts';
+import { acquireDirectIngestLease } from '../../server/src/documents/ingest-jobs.ts';
 import { startDocumentIngestWorker } from '../../server/src/documents/ingest-worker.ts';
 
 const runner = process.env.KP_UI_PLAYWRIGHT;
@@ -164,6 +165,46 @@ try {
     return bounds.left >= 0 && bounds.right <= innerWidth + 1 && element.scrollWidth <= element.clientWidth + 1;
   }));
   await page.screenshot({ path: join(output, 'narrow-dark-results.png') });
+  await tasks.getByRole('button', { name: '关闭', exact: true }).click();
+  const sample = db.prepare('SELECT id FROM documents WHERE file_name = ?').get(files[0].name);
+  assert(sample);
+  assert.equal(await page.getByRole('button', { name: '删除', exact: true }).count(), 0);
+  const apiPath = '/api/v1/documents/' + sample.id;
+  assert.equal((await page.request.delete(origin + apiPath)).status(), 403);
+  db.prepare("UPDATE users SET role='admin' WHERE id='uploader'").run();
+  await page.setViewportSize({ width: 1440, height: 940 });
+  await page.reload();
+  await page.getByRole('button', { name: '切换到亮色主题' }).click();
+  const sampleRow = page.getByRole('row').filter({ hasText: files[0].name });
+  const remove = sampleRow.getByRole('button', { name: '删除', exact: true });
+  const confirmation = page.getByRole('dialog', { name: '删除知识库文档' });
+  let deleteRequests = 0;
+  page.on('request', request => { if (request.method() === 'DELETE') deleteRequests++; });
+  await remove.click();
+  await confirmation.getByText(files[0].name, { exact: true }).waitFor();
+  await page.screenshot({ path: join(output, 'delete-confirm.png') });
+  await confirmation.getByRole('button', { name: '取消' }).click();
+  await remove.click();
+  await page.keyboard.press('Escape');
+  await confirmation.waitFor({ state: 'hidden' });
+  assert.equal(deleteRequests, 0);
+  await remove.click();
+  await page.route('**' + apiPath, route => route.abort('connectionreset'), { times: 1 });
+  await confirmation.getByRole('button', { name: '确认删除' }).click();
+  await confirmation.getByRole('alert').waitFor();
+  const lease = acquireDirectIngestLease(db, sample.id);
+  try {
+    const accepted = page.waitForResponse(response => response.url().endsWith(apiPath) && response.request().method() === 'DELETE');
+    await confirmation.getByRole('button', { name: '确认删除' }).click();
+    assert.equal((await accepted).status(), 202);
+    await page.getByText('正在等待《' + files[0].name + '》的解析安全停止。').waitFor();
+  } finally { lease.release(); }
+  await sampleRow.waitFor({ state: 'detached' });
+  await page.getByText('已删除《' + files[0].name + '》。').waitFor();
+  await page.locator('#recent-rail').getByText(files[0].name, { exact: true }).waitFor({ state: 'detached' });
+  await page.screenshot({ path: join(output, 'delete-result.png') });
+  assert.equal(deleteRequests, 2);
+  console.log('PASS real browser: member denied, admin confirmation, cancel and Escape send zero requests, network retry, accepted pending deletion and list refresh');
   assert.deepEqual(pageErrors, []);
   console.log('PASS real browser: five files via picker and multi-file drop, four supported types, consent, upload concurrency 2, route navigation, per-file upload and ingest retry, reload recovery, 360px dark status panel');
 } catch (error) {

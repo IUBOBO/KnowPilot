@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { AppError, type DocumentIngestJob, type DocumentIngestStatus, type IngestReport, type UploadDocumentResponse } from '@knowpilot/shared';
 import { embeddingModelKey, type AppConfig } from '../config.ts';
-import type { Db } from '../db/index.ts';
+import { withWriteTransaction, type Db } from '../db/index.ts';
+import { assertDocumentAvailable } from './delete.ts';
 import { findByContentHash, getDocumentSummary } from './repo.ts';
 import { prepareDocumentUpload, type UploadInput } from './upload.ts';
 
@@ -19,18 +20,6 @@ const SELECT_RECEIPTS = `
 
 function jobFromRow({ report, ...job }: JobRow): DocumentIngestJob {
   return { ...job, ingest: report === null ? null : JSON.parse(report) as IngestReport };
-}
-
-function write<T>(db: Db, operation: () => T): T {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const result = operation();
-    db.exec('COMMIT');
-    return result;
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
 }
 
 export function getDocumentIngestJob(db: Db, ownerId: string, jobId: string): DocumentIngestJob {
@@ -51,9 +40,10 @@ export async function enqueueDocumentUpload(
 ): Promise<UploadDocumentResponse> {
   const prepared = await prepareDocumentUpload(cfg, input);
   const model = embeddingModelKey(cfg);
-  return write(db, () => {
+  return withWriteTransaction(db, () => {
     const existing = findByContentHash(db, prepared.contentHash, model);
     const documentId = existing?.id ?? prepared.id;
+    assertDocumentAvailable(db, documentId);
     const now = new Date().toISOString();
     if (existing === undefined) {
       prepared.storeOriginal();
@@ -86,8 +76,9 @@ export async function enqueueDocumentUpload(
 }
 
 export function retryDocumentIngestJob(db: Db, ownerId: string, jobId: string): DocumentIngestJob {
-  return write(db, () => {
+  return withWriteTransaction(db, () => {
     const job = getDocumentIngestJob(db, ownerId, jobId);
+    assertDocumentAvailable(db, job.documentId);
     if (job.status === 'QUEUED' || job.status === 'PROCESSING' || job.status === 'INDEXING') return job;
     if (job.status !== 'FAILED') {
       throw new AppError('invalid_argument', '只有失败的解析任务可以重试。', { httpStatus: 409 });
@@ -115,7 +106,8 @@ function acquireDocumentLease(db: Db, documentId: string, now: number): Document
   ).run(documentId, token, now + LEASE_MS, now);
   if (acquired.changes === 0) return undefined;
   const owned = () => db.prepare(`SELECT 1 FROM document_ingest_leases
-    WHERE document_id = ? AND token = ? AND expires_at > ?`).get(documentId, token, Date.now()) !== undefined;
+    WHERE document_id = ? AND token = ? AND expires_at > ?
+      AND document_id NOT IN (SELECT document_id FROM document_deletion_requests)`).get(documentId, token, Date.now()) !== undefined;
   return {
     owned,
     validate() {
@@ -151,10 +143,11 @@ export async function withDocumentIngestLease<T>(lease: DocumentIngestLease, run
 }
 
 export function acquireDirectIngestLease(db: Db, documentId: string): DocumentIngestLease {
-  return write(db, () => {
+  return withWriteTransaction(db, () => {
     if (db.prepare('SELECT 1 FROM documents WHERE id = ?').get(documentId) === undefined) {
       throw new AppError('not_found', '没有这份文档。');
     }
+    assertDocumentAvailable(db, documentId);
     const queued = db.prepare(`SELECT 1 FROM document_ingest_jobs
       WHERE document_id = ? AND status IN ('QUEUED','PROCESSING','INDEXING')`).get(documentId);
     const lease = queued === undefined ? acquireDocumentLease(db, documentId, Date.now()) : undefined;
@@ -166,7 +159,7 @@ export function acquireDirectIngestLease(db: Db, documentId: string): DocumentIn
 }
 
 export function claimDocumentIngestJob(db: Db): { documentId: string; lease: DocumentIngestLease } | undefined {
-  return write(db, () => {
+  return withWriteTransaction(db, () => {
     const now = Date.now();
     const active = db.prepare(`SELECT count(*) AS n FROM document_ingest_jobs j
       JOIN document_ingest_leases l USING (document_id)
@@ -175,6 +168,7 @@ export function claimDocumentIngestJob(db: Db): { documentId: string; lease: Doc
     const job = db.prepare(`SELECT j.document_id FROM document_ingest_jobs j
       LEFT JOIN document_ingest_leases l USING (document_id)
       WHERE j.status IN ('QUEUED','PROCESSING','INDEXING') AND coalesce(l.expires_at, 0) <= ?
+        AND j.document_id NOT IN (SELECT document_id FROM document_deletion_requests)
       ORDER BY j.queued_at, j.rowid LIMIT 1`).get(now) as { document_id: string } | undefined;
     if (job === undefined) return undefined;
     const documentId = job.document_id;
@@ -197,7 +191,7 @@ export function updateLeasedIngestJob(
   db: Db, documentId: string, lease: DocumentIngestLease, status: 'INDEXING' | 'FAILED',
   error: string | null = null, ingest: IngestReport | null = null,
 ): void {
-  write(db, () => {
+  withWriteTransaction(db, () => {
     if (lease.owned()) updateDocumentIngestJob(db, documentId, status, error, ingest);
   });
 }

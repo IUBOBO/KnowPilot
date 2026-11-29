@@ -15,7 +15,7 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, renameSync, rm
 import { extname, join, relative } from 'node:path';
 import { AppError, MATERIALS, type Material } from '@knowpilot/shared';
 import { embeddingModelKey, type AppConfig } from '../config.ts';
-import type { Db } from '../db/index.ts';
+import { withWriteTransaction, type Db } from '../db/index.ts';
 import { findByContentHash } from './repo.ts';
 
 /** 允许的扩展名。`.doc` 单独处理，见下。 */
@@ -180,9 +180,13 @@ export async function prepareDocumentUpload(cfg: AppConfig, input: UploadInput):
 
 export async function uploadDocument(db: Db, cfg: AppConfig, input: UploadInput): Promise<UploadResult> {
   const prepared = await prepareDocumentUpload(cfg, input);
-  const existing = findByContentHash(db, prepared.contentHash, embeddingModelKey(cfg));
-  if (existing !== undefined) return { documentId: existing.id, duplicated: true };
-  prepared.storeOriginal();
-  prepared.insert(db);
-  return { documentId: prepared.id, duplicated: false };
+  // Serialize publication of a content-addressed original with removal of its last reference.
+  return withWriteTransaction(db, () => {
+    const existing = findByContentHash(db, prepared.contentHash, embeddingModelKey(cfg));
+    if (existing === undefined) {
+      prepared.storeOriginal();
+      prepared.insert(db);
+    }
+    return { documentId: existing?.id ?? prepared.id, duplicated: existing !== undefined };
+  });
 }
