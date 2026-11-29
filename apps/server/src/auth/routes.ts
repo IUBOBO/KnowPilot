@@ -15,6 +15,7 @@
  *   `'public' | 'authenticated' | Permission` —— 权限点本身是带点的字符串，
  *   永远不会等于前两个字面量，所以这个联合类型不会有歧义，读起来也最省事。
  */
+import { advicePermissions } from '../meetings/advice/routes.ts';
 import { historyPermissions } from '../meetings/history/routes.ts';
 import { mentorWorkspacePermissions } from '../meetings/mentor-workspace/routes.ts';
 import { progressPermissions } from '../meetings/progress/routes.ts';
@@ -41,6 +42,7 @@ export const ROUTE_PERMISSIONS: readonly RoutePermission[] = [
   ...taskPermissions,
   ...historyPermissions,
   ...mentorWorkspacePermissions,
+  ...advicePermissions,
   ...progressPermissions,
   {method:'GET',path:'/api/v1/student-workspace',rule:'meeting.access'},
   ...meetingNotificationPermissions,

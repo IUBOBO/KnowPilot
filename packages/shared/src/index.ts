@@ -8,6 +8,7 @@
 
 export * from './mentor-feedback.ts';
 export * from './meeting-record.ts';
+export * from './research-advice.ts';
 export * from './research-history.ts';
 export * from './mentor-workspace.ts';
 export * from './research-tasks.ts';

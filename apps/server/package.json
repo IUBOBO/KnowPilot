@@ -20,6 +20,7 @@
     "verify-student-workspace": "node --import tsx src/meetings/student-workspace-check.ts",
     "verify-meeting-schedule": "node --import tsx src/meetings/schedule/check.ts",
     "verify-meeting-notifications": "node --import tsx src/meetings/notifications/check.ts",
+    "verify-research-advice": "node --import tsx src/meetings/advice/check.ts",
     "verify-research-history": "node --import tsx src/meetings/history/check.ts",
     "verify-mentor-feedback": "node --import tsx src/meetings/feedback/check.ts",
     "verify-record-drafts": "node --import tsx src/meetings/records/check.ts",

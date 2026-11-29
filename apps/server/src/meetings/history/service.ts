@@ -197,6 +197,7 @@ function snapshot(db:Db,group:string,owner:string,actor:string,from:string,to:st
 }
 export function researchHistory(db:Db,group:string,owner:string,actor:string,start?:string,end?:string,now=new Date()){
   const at=now.toISOString(),from=instant(start,first),to=instant(end,new Date(now.getTime()+1).toISOString());
+  if(db.isTransaction)return snapshot(db,group,owner,actor,from,to,at);
   db.exec('BEGIN');
   try{const result=snapshot(db,group,owner,actor,from,to,at);db.exec('COMMIT');return result;}
   catch(e){db.exec('ROLLBACK');throw e;}
