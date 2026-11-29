@@ -123,6 +123,7 @@ h1 { color: var(--ink); font-size: clamp(1.65rem, 1.2rem + 0.8vw, 1.95rem); font
 .ask-answer-copy code { padding: .08em .3em; border-radius: 4px; background: var(--surface-2); overflow-wrap: anywhere; }
 .ask-page-slot:not([hidden]) { display: contents; }
 .nav-ask-status { margin-inline-start: auto; color: var(--accent-ink); font-size: .6875rem; white-space: nowrap; }
+.nav-notification-count { margin-inline-start: auto; color: var(--accent-ink); font-size: .75rem; font-weight: 650; }
 .topbar-ask-status { color: var(--accent-ink); white-space: nowrap; font-size: .75rem; }
 .ask-current-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin: 18px 0 10px; }
 .ask-current-head h2 { flex: 1 1 18rem; min-width: 0; margin: 0; color: var(--ink); font-size: 1.125rem; overflow-wrap: anywhere; }
