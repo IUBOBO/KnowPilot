@@ -1,14 +1,25 @@
 import assert from 'node:assert/strict';
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
+import { DatabaseSync, backup } from 'node:sqlite';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { MIGRATIONS } from '../db/migrations.ts';
 import { openDb } from '../db/index.ts';
 import { changeMeetingAccess, createMeetingGroup } from '../meetings/domain.ts';
 import { createMeetingSeries, readSchedule } from '../meetings/schedule/service.ts';
 import { decideCandidate, forwardScheduleMessage, listCandidates } from './service.ts';
 import { receiveFeishu, type FeishuSettings } from './feishu.ts';
 
-
-const { db } = openDb(':memory:');
-assert(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='meeting_channel_candidates'").get());
+const dir = mkdtempSync(join(tmpdir(), 'knowpilot-channel-'));
+const path = join(dir, 'fixture.sqlite');
+let db = new DatabaseSync(path);
+db.exec('PRAGMA foreign_keys=ON; CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,checksum TEXT NOT NULL,applied_at TEXT NOT NULL)');
+for (const migration of MIGRATIONS.filter(m => m.version <= 43)) {
+  db.exec(migration.sql);
+  const checksum = createHash('sha256').update(migration.sql.replace(/\s+/g, ' ').trim()).digest('hex');
+  db.prepare('INSERT INTO schema_migrations VALUES(?,?,?,?)').run(migration.version, migration.name, checksum, 'fixture');
+}
 for (const [id, role] of [['manager', 'member'], ['admin', 'admin'], ['stranger', 'member']] as const)
   db.prepare("INSERT INTO users(id,username,display_name,role,password_hash,created_at,updated_at) VALUES(?,?,?,?,'fixture','2026','2026')").run(id, id, id, role);
 const group = createMeetingGroup(db, 'admin', '合成课题组').id;
@@ -16,6 +27,18 @@ changeMeetingAccess(db, 'admin', group, { kind: 'membership', userId: 'manager',
 changeMeetingAccess(db, 'admin', group, { kind: 'series-creator', userId: 'manager', enabled: true });
 const series = createMeetingSeries(db, group, 'manager', { title: '模拟组会', anchorDate: '2039-01-01', localTime: '09:00', timeZone: 'Asia/Shanghai' }).id;
 const read = () => readSchedule(db, group, series, 'manager');
+const legacy = read();
+await backup(db, join(dir, 'before-v44.sqlite'));
+db.close();
+({ db } = openDb(path));
+assert.deepEqual(read(), legacy);
+assert(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='meeting_channel_candidates'").get());
+const restored = new DatabaseSync(join(dir, 'before-v44.sqlite'), {readOnly:true});
+assert.equal(restored.prepare('SELECT max(version) AS version FROM schema_migrations').get()?.version, 43);
+assert.deepEqual(restored.prepare('SELECT count(*) AS n FROM meeting_occurrences WHERE series_id=?').get(series)?.n, legacy.occurrences.length);
+assert.equal(restored.prepare('PRAGMA integrity_check').get()?.integrity_check, 'ok');
+restored.close();
+console.log('PASS existing v43 schedules and users survive migration; restored v43 backup integrity');
 const first = read().occurrences[0]!;
 const forward = (text: string, sourceRef: string) => forwardScheduleMessage(db, group, series, 'manager', { text, sourceRef, occurrenceId: first.id });
 const decide = (id: string, body: object) => decideCandidate(db, group, series, 'manager', id, { expectedRevision: 1, ...body });
@@ -49,22 +72,23 @@ function request(payload: object, invalid = false) {
   const encrypt = Buffer.concat([iv, cipher.update(JSON.stringify(payload)), cipher.final()]).toString('base64');
   const body = JSON.stringify({ encrypt }), timestamp = String(Math.floor(Date.now() / 1000)), nonce = randomBytes(10).toString('hex');
   const sig = createHash('sha256').update(timestamp + nonce + settings.key + body).digest('hex');
-  return new Request('http://local.test/events', {    
-method: 'POST', body, headers: {      
-'x-lark-request-timestamp': timestamp,
-      'x-lark-request-nonce': nonce, 'x-lark-signature': invalid ? '0'.repeat(64) : sig    
-}  
-});
+  return new Request('http://local.test/events', {
+    method: 'POST', body, headers: {
+      'x-lark-request-timestamp': timestamp,
+      'x-lark-request-nonce': nonce,
+      'x-lark-signature': invalid ? '0'.repeat(64) : sig
+    }
+  });
 }
-const message = {  
-message_id: 'om_1', message_type: 'text', chat_type: 'group', chat_id: binding.chat, mentions: [{ id: { open_id: settings.botOpenId } }],
+const message = {
+  message_id: 'om_1', message_type: 'text', chat_type: 'group', chat_id: binding.chat, mentions: [{ id: { open_id: settings.botOpenId } }],
   content: JSON.stringify({ text: '组会推迟到下周。场次：' + second.id })
 };
-function envelope(chat = message.chat_id, senderId = binding.senderOpenId) {  
-return {    
-header: { token: settings.token, app_id: settings.appId, tenant_key: binding.tenant, event_type: 'im.message.receive_v1' },
-    event: { sender: { sender_type: 'user', sender_id: { open_id: senderId } }, message: { ...message, chat_id: chat } }  
-};
+function envelope(chat = message.chat_id, senderId = binding.senderOpenId) {
+  return {
+    header: { token: settings.token, app_id: settings.appId, tenant_key: binding.tenant, event_type: 'im.message.receive_v1' },
+    event: { sender: { sender_type: 'user', sender_id: { open_id: senderId } }, message: { ...message, chat_id: chat } }
+  };
 }
 await assert.rejects(receiveFeishu(db, undefined, request(envelope())), /未配置/);
 await assert.rejects(receiveFeishu(db, settings, request(envelope(), true)), /绑定无效/);
