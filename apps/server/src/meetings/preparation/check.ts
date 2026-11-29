@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import {mkdtempSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {createAssistantMessageEventStream} from '@earendil-works/pi-ai';
+import {openDb} from '../../db/index.ts';
+import {loadConfig} from '../../config.ts';
+import {createLabModels} from '../../agent/models.ts';
+import {seedHistory} from '../history/fixture.ts';
+import {researchHistory,annotateHistory} from '../history/service.ts';
+import {revokeRecord} from '../records/confirmation.ts';
+import {preparationView,updatePreparation} from './service.ts';
+import {tickMeetingSchedule} from '../schedule/service.ts';
+
+const path=join(mkdtempSync(join(tmpdir(),'prep-')),'fixture.sqlite'),{db}=openDb(path);
+for(const [id,role] of [['admin','admin'],['mentor-a','mentor'],['student-a','member'],['peer-a','member']] as const)
+ db.prepare("INSERT INTO users(id,username,display_name,role,password_hash,created_at,updated_at) VALUES(?,?,?,?,'fixture','2025','2025')").run(id,id,id,role);
+const d={db,config:{...loadConfig(),dbPath:path,modelBaseUrl:'https://fixture.invalid',deepseekApiKey:'synthetic-no-network'},models:createLabModels()};
+const f=seedHistory(d);tickMeetingSchedule(db,new Date('2026-01-22T12:00Z'));
+const occ=String(db.prepare('SELECT id FROM meeting_occurrences WHERE series_id=? AND sequence_no=2').get(f.series)?.id);
+db.prepare('UPDATE meeting_occurrences SET starts_at=? WHERE id=?').run(new Date(Date.now()+86400000).toISOString(),occ);
+const view=(actor=f.owner)=>preparationView(d,occ,f.owner,actor);
+const post=(b:Record<string,unknown>,actor=f.owner)=>updatePreparation(d,occ,f.owner,actor,b);
+assert.throws(()=>view('peer-a'));assert.equal(view(f.mentor).canEdit,false);
+const hist=researchHistory(db,f.group,f.owner,f.owner),q=hist.questions[0]!;
+annotateHistory(db,f.group,f.owner,f.owner,{kind:'question',key:q.key,revision:q.revision,track:q.key,status:'持续'});
+assert(view().items.some(i=>i.kind==='question'&&i.text.includes(q.text)));
+annotateHistory(db,f.group,f.owner,f.owner,{kind:'question',key:q.key,revision:q.revision+1,track:q.key,status:'已解决'});
+assert(!view().items.some(i=>i.id==='question:'+q.key+':1'));
+const p=view();assert(p.items.some(i=>i.kind==='progress'));assert(p.items.some(i=>i.kind==='task'));
+const body={action:'save',revision:0,digest:p.digest,discussion:'核对可复现条件。'};await assert.rejects(()=>post(body,f.mentor));await post(body);await post(body);assert.equal(view().versions.length,1);
+await post({...body,revision:1,discussion:'第二版提纲。'});assert.equal(view().versions[1]?.discussion,body.discussion);
+let calls=0;d.models.streamSimple=(model)=>{
+ calls++;const s=createAssistantMessageEventStream(),source=p.ai.sources[0]!;
+ const msg={role:'assistant' as const,api:model.api,provider:model.provider,model:model.id,timestamp:Date.now(),stopReason:'toolUse' as const,content:[{type:'toolCall' as const,id:'prep',name:'propose_research_advice',arguments:{items:[{kind:'建议',basis:'个人历史',action:'mentor',method:'discussion',citations:[{id:source.id,excerpt:source.text.slice(0,10)}]}]}}],usage:{input:20,output:10,totalTokens:30,cacheRead:0,cacheWrite:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}};
+ queueMicrotask(()=>s.push({type:'done',reason:'toolUse',message:msg}));return s;
+};
+const ai={action:'generate',digest:p.digest,aiDigest:p.ai.digest,model:p.ai.model,destination:p.ai.destination,consent:true};
+await assert.rejects(()=>post({...ai,consent:false}));assert.equal(calls,0);const generated=await post(ai);assert('suggestions' in generated&&generated.suggestions.length);assert.equal(calls,1);assert.equal(view().versions.length,2);
+revokeRecord(db,f.occurrences[1]!.id,f.owner,f.owner,{revision:1,reason:'撤回来源'});assert(view().versions.every(v=>v.hidden>0&&!v.discussion.includes('提纲。')));
+db.prepare("UPDATE meeting_occurrences SET status='cancelled' WHERE id=?").run(occ);assert.equal(view().canEdit,false);await assert.rejects(()=>post(body));
+db.close();console.log('PASS private report versions, untracked and resolved questions, consent-gated real Pi tools via local transport, idempotency, revocation, cancellation and mentor scope.');

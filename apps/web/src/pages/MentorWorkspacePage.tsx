@@ -156,7 +156,7 @@ function Meetings({ member }: { member: MentorMemberSummary }) {
       {recent.title} <DateTime value={recent.startsAt} />
       <p><Submission meeting={recent} owner={subject.owner} /></p>
     </> : '暂无已召开场次'}</dd></div>
-    <div><dt>下次组会</dt><dd>{upcoming ? <>{upcoming.title} <DateTime value={upcoming.startsAt} /></> : '暂无已排期场次'}</dd></div>
+    <div><dt>下次组会</dt><dd>{upcoming ? <>{upcoming.title} <DateTime value={upcoming.startsAt} /> <p>{upcoming.preparation?'已保存第 '+upcoming.preparation.revision+' 版 · '+new Date(upcoming.preparation.createdAt).toLocaleString():'准备报告尚未保存'}</p><Link to={'/meeting-preparation/'+upcoming.id+'/'+subject.owner}>查看组会准备报告</Link></> : '暂无已排期场次'}</dd></div>
   </dl>;
 }
 

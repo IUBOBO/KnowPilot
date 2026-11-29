@@ -26,6 +26,7 @@ function read(deps:KnowledgeDeps,group:string,owner:string,actor:string):AdviceR
   });
 }
 export function adviceList(deps:KnowledgeDeps,group:string,owner:string,actor:string){
+  if(deps.db.isTransaction)return read(deps,group,owner,actor);
   return withWriteTransaction(deps.db,()=>read(deps,group,owner,actor));
 }
 export async function generateAdvice(deps:KnowledgeDeps,group:string,owner:string,actor:string,body:Record<string,unknown>){

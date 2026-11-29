@@ -260,6 +260,7 @@ import {
 import { getDummyHash, verifyPassword } from './auth/password.ts';
 import { LoginRateLimiter } from './auth/rate-limit.ts';
 import { assertSubmissionOpen, listInstances, instanceDetail, editInstance } from './meetings/instances.ts';
+import { preparationView,updatePreparation } from './meetings/preparation/service.ts';
 import { registerAdviceRoutes } from './meetings/advice/routes.ts';
 import { registerHistoryRoutes } from './meetings/history/routes.ts';
 import { studentWorkspace } from './meetings/student-workspace.ts';
@@ -4265,6 +4266,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
   app.patch('/api/v1/meetings/:id', async c => c.json(editInstance(deps.db,c.req.param('id'),c.get('user')!.id,await readJsonObject(c))));
   app.get('/api/v1/meeting-groups/:group/series', c => c.json({items:managedSchedules(deps.db,c.req.param('group'),c.get('user')!.id)}));
   registerChannelRoutes(app, deps.db, readJsonObject);
+  app.get('/api/v1/meetings/:occ/preparation/:owner',c=>{c.header('Cache-Control','private, no-store');return c.json(preparationView(deps,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id));});
+  app.post('/api/v1/meetings/:occ/preparation/:owner',async c=>c.json(await updatePreparation(deps,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id,await readJsonObject(c))));
   registerAdviceRoutes(app,deps,readJsonObject);
   registerHistoryRoutes(app,deps.db,readJsonObject);
   registerMentorWorkspaceRoutes(app, deps.db);

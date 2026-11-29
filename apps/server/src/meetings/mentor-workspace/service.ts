@@ -49,7 +49,7 @@ function summary(db: Db, subject: TaskSubject, now: Date): MentorMemberSummary {
     .map(row => ({ id: String(row.id), title: String(row.title), revision: Number(row.revision) }));
   return {
     subject, cycles, awaitingReview,
-    upcoming: upcoming ? { id: String(upcoming.id), title: String(upcoming.title), startsAt: String(upcoming.startsAt) } : null,
+    upcoming: upcoming ? { id: String(upcoming.id), title: String(upcoming.title), startsAt: String(upcoming.startsAt), preparation:(db.prepare('SELECT revision,created_at AS createdAt FROM meeting_preparation_versions WHERE occurrence_id=? AND owner_id=? ORDER BY revision DESC LIMIT 1').get(String(upcoming.id),subject.owner) as unknown as {revision:number;createdAt:string}|undefined)??null } : null,
     recent: recent ? { id: String(recent.id), title: String(recent.title), startsAt: String(recent.startsAt),
       submittedAt: typeof recent.submittedAt === 'string' ? recent.submittedAt : null,
       record: recent.recordId ? { id: String(recent.recordId), revision: Number(recent.revision) } : null } : null,
