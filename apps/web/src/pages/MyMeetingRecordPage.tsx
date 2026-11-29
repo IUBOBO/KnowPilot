@@ -84,7 +84,7 @@ function Submission({occurrence,viewer,owner}:{occurrence:string;viewer:string;o
     {!entry&&!error&&<p role="status">正在读取提交…</p>}
     {entry&&<><section className="card"><h2>{entry.title}</h2><p>{entry.state==='submitted'?'已正式提交':'私人草稿'}</p>
       {mine&&<p>可只写文字，也可只附材料。草稿仅自己可见，提交后授权导师可查看。附件在本地解析，不进入公共知识库。</p>}
-      {edit?<label>本次科研进展与问题<textarea value={body} onChange={e=>setBody(e.target.value)} rows={7} maxLength={30000}/></label>:<p style={{whiteSpace:'pre-wrap'}}>{entry.text||'未填写文字。'}</p>}
+      {edit?<label>本次科研进展与问题<textarea disabled={busy} value={body} onChange={e=>setBody(e.target.value)} rows={7} maxLength={30000}/></label>:<p style={{whiteSpace:'pre-wrap'}}>{entry.text||'未填写文字。'}</p>}
       {edit&&<><button disabled={busy} onClick={()=>save('save')}>保存草稿</button> <button disabled={busy} onClick={()=>setConfirm({action:'submit'})}>提交给导师</button></>}
       {entry.canWithdraw&&entry.state==='submitted'&&<button disabled={busy} onClick={()=>setConfirm({action:'withdraw'})}>撤回提交</button>}
       {mine&&entry.state==='draft'&&!entry.canEdit&&<p>当前提交窗口或参与资格不允许编辑。</p>}
@@ -103,7 +103,7 @@ function Submission({occurrence,viewer,owner}:{occurrence:string;viewer:string;o
         </>}
         {entry.canWithdraw&&m.status!=='withdrawn'&&<button disabled={busy} onClick={()=>setConfirm({action:'remove',material:m})}>移除</button>}
       </li>)}</ul>}
-    </section>{mine&&entry.state==='submitted'&&<MeetingRecordDraftPanel owner={owner} materialState={entry.materials.map(m=>m.id+m.status).join(',')} occ={occurrence} materialsUrl={url}/>} {(!mine||entry.state!=='submitted')&&<ConfirmedMeetingRecord occ={occurrence} owner={owner}/>}</>}
+    </section>{mine&&entry.state==='submitted'&&<MeetingRecordDraftPanel owner={owner} materialState={entry.materials.map(m=>m.id+m.status).join(',')} occ={occurrence} materialsUrl={url}/>} {(!mine||(entry.revision>0&&entry.state!=='submitted'))&&<ConfirmedMeetingRecord occ={occurrence} owner={owner}/>}</>}
     {confirm&&entry&&<section className="notice warn" role="alert"><p>{confirm.action==='remove'?'确认移除《'+confirm.material?.name+'》的原件和解析内容？':confirm.action==='submit'?'确认将当前文字和材料提交给授权导师？':'确认撤回提交并停止向导师展示？'}</p>
       <button disabled={busy} onClick={()=>setConfirm(undefined)}>取消</button> <button disabled={busy} onClick={()=>{
         if(confirm.action==='remove')void perform(()=>apiPost(url+'/materials/'+confirm.material!.id,{action:'remove',revision:entry.revision}),'材料已移除。');

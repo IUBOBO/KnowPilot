@@ -11,6 +11,7 @@ export * from './meeting-record.ts';
 export * from './research-history.ts';
 export * from './research-tasks.ts';
 export * from './research-progress.ts';
+export * from './student-workspace.ts';
 export * from './meeting-submissions.ts';
 export * from './meeting.ts';
 export * from './meeting-instance.ts';

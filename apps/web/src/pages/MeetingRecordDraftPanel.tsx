@@ -11,6 +11,7 @@ export function MeetingRecordDraftPanel({occ,owner,materialsUrl,materialState}:{
   const [reload,setReload]=useState(0),[busy,setBusy]=useState(false),[dirty,setDirty]=useState(false);
   const lock=useRef(false);
   const editing=useRef(false);
+  useEffect(()=>{if(view&&window.location.hash==='#personal-record-draft')document.getElementById('personal-record-draft')?.scrollIntoView({block:'start'});},[view?.sourceVersion]);
   function present(data:RecordDraftView){
     setView(data);setLines(data.draft?.items.map((p,i)=>({field:p.field,text:p.text,originalIndex:i}))??[]);
     setConsent(false);editing.current=false;setDirty(false);
@@ -33,7 +34,7 @@ export function MeetingRecordDraftPanel({occ,owner,materialsUrl,materialState}:{
     }finally{lock.current=false;setBusy(false);}
   }
   function edit(next:Line[]){editing.current=true;setDirty(true);setLines(next);setConsent(false);setNote('');}
-  return <section className="card"><h2>个人组会记录草稿</h2>
+  return <section id="personal-record-draft" className="card"><h2>个人组会记录草稿</h2>
     {error&&<p className="notice err" role="alert">{error} <button disabled={busy} onClick={()=>{editing.current=false;setView(undefined);setReload(n=>n+1);}}>重新读取已保存草稿</button></p>}
     {note&&<p role="status">{note}</p>}
     {!view&&!error&&<p role="status">正在读取记录草稿…</p>}
@@ -58,7 +59,7 @@ export function MeetingRecordDraftPanel({occ,owner,materialsUrl,materialState}:{
         })}<button disabled={lines.length>=40} onClick={()=>edit([...lines,{field,text:''}])}>添加{RECORD_LABELS[field]}</button></div>)}
       <button disabled={lines.some(l=>!l.text.trim())} onClick={()=>void submit(false)}>保存记录草稿</button></fieldset>
       {busy&&<p role="status">正在处理…</p>}</>}
-    <ConfirmedMeetingRecord occ={occ} owner={owner} draft={view?.draft} locked={busy||dirty||!view}/>
+    <ConfirmedMeetingRecord occ={occ} owner={owner} draft={view?.draft} locked={busy||dirty||!view} onReloadDraft={()=>{editing.current=false;setView(undefined);setReload(n=>n+1);}}/>
   </section>;
 }
 function Source({item,url}:{item:RecordItem;url:string}){
