@@ -29,3 +29,5 @@
 | 真实模型与人工验收 | 另行授权和记录；离线桩不得计入真实模型质量分母 | NOT_RUN |
 
 [V2 G5 记录](../../v2/gates/G5.md)保留原始分母：33/34 项命令通过；47 例中 3 PASS、39 INCOMPLETE、5 NOT_IMPLEMENTED；124 条断言 NOT_RUN。历史台账导出 19/21 与 G5 的两条 next-actions 历史失败均保留原口径。本次未重跑 G0–G5 或验证 V2 发布完成。
+
+浏览器入口为 `node --import tsx apps/web/tests/verify-meeting-browser.mjs`。先构建 apps/web，在 KP_UI_PLAYWRIGHT 指定 Playwright 的 index.mjs，可选 KP_UI_BROWSER 指定 Chromium 系浏览器。实际 Edge 验证通过：无会话访问身份接口返回 401，7 个独立浏览器会话各自读取真实身份并打开知识库；6 个非管理员读取系统配置均返回 403，管理员返回 200。两轮组会真实业务动作仍待功能合并后执行。
