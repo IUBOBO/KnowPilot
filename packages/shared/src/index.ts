@@ -6,6 +6,7 @@
  * 不要在前端手抄一遍"看起来一样"的 interface —— 那就等于没有契约。
  */
 
+export * from './meeting.ts';
 export * from './errors.ts';
 export * from './text.ts';
 export * from './documents.ts';

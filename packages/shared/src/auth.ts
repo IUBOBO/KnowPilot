@@ -25,6 +25,8 @@ export const ROLES: readonly Role[] = ['admin', 'mentor', 'member'] as const;
  * （见下方各自的注释）。
  */
 export const PERMISSIONS = [
+  'meeting.access',
+  'meeting.configure',
   'chat.use',
   'knowledge.read',
   'knowledge.submit',
@@ -140,6 +142,7 @@ export type Permission = (typeof PERMISSIONS)[number];
 const ADMIN_FULL: readonly Permission[] = PERMISSIONS;
 
 const MENTOR_GROUP: readonly Permission[] = [
+  'meeting.access',
   'chat.use',
   'knowledge.read',
   'knowledge.submit',
@@ -172,6 +175,7 @@ const MENTOR_GROUP: readonly Permission[] = [
 ];
 
 const MEMBER_BASIC: readonly Permission[] = [
+  'meeting.access',
   'chat.use',
   'knowledge.read',
   'knowledge.submit',
