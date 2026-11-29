@@ -31,9 +31,9 @@ function read(deps:KnowledgeDeps,group:string,owner:string,actor:string,showShar
     let items=JSON.parse(String(r.items_json)) as AdviceItem[];
     try{checkSources(deps,group,owner,actor,input,sources);}catch(e){
       if(!(e instanceof AppError))throw e;
-      if(!showSharingControl||r.shared!==1)return [];
+      if(!showSharingControl)return [];
       items=items.filter(citationValidator(deps,group,owner,actor,input,sources));
-      if(!items.length&&s.mine)return [{id:String(r.id),question:'共享授权 · 来源已变化',cutoff:input.cutoff,shared:true,state:r.state as AdviceResult['state'],items:[],sources:[]}];
+      if(!items.length&&s.mine&&r.shared===1)return [{id:String(r.id),question:'共享授权 · 来源已变化',cutoff:input.cutoff,shared:true,state:r.state as AdviceResult['state'],items:[],sources:[]}];
       if(!items.length)return [];
     }
     const cited=new Set(items.flatMap(i=>i.citations.map(c=>c.id)));

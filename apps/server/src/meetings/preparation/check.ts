@@ -98,6 +98,9 @@ const listed=await (await app.request(adviceUrl,{headers})).json() as {id:string
 assert(listed.some(r=>r.id===shared!.id&&r.shared));
 assert.equal((await app.request(adviceUrl+'/'+shared!.id+'/decision',{method:'POST',headers,body:JSON.stringify({shared:false})})).status,200);
 assert(!view(f.mentor).versions[0]!.items.some(i=>i.id===sharedItem));
+const personal=await (await app.request(adviceUrl,{headers})).json() as {id:string;shared:boolean;items:unknown[]}[];
+assert(personal.some(r=>r.id===shared!.id&&!r.shared&&r.items.length>0));
+assert(view().versions[0]!.items.find(i=>i.id===sharedItem)?.href?.endsWith('#advice-'+shared!.id));
 db.prepare('UPDATE users SET display_name=? WHERE id=?').run(f.owner,f.owner);
 assert(!view(f.mentor).versions[0]!.items.some(i=>i.id===sharedItem));
 revokeRecord(db,f.occurrences[1]!.id,f.owner,f.owner,{revision:1,reason:'撤回来源'});assert(view().versions.every(v=>v.hidden>0&&!v.discussion.includes('提纲。')));
