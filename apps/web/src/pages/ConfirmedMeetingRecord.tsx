@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {RECORD_LABELS,type ConfirmedMeetingView,type ConfirmedMeetingVersion,type MeetingRecordDraft} from '@knowpilot/shared';
+import {MentorFeedbackPanel} from './MentorFeedbackPanel.tsx';
 import {apiGet,apiPost,isAbort,toApiError} from '../api.ts';
 
 function Changes({previous,current}:{previous:ConfirmedMeetingVersion;current:ConfirmedMeetingVersion}){
@@ -22,6 +23,7 @@ function Changes({previous,current}:{previous:ConfirmedMeetingVersion;current:Co
 }
 export function ConfirmedMeetingRecord({occ,owner,draft,locked=false}:{occ:string;owner:string;draft?:MeetingRecordDraft|null|undefined;locked?:boolean}){
   const url='/api/v1/meetings/'+encodeURIComponent(occ)+'/confirmed-record/'+encodeURIComponent(owner);
+  const [openHistory,setOpenHistory]=useState<Set<string>>(new Set());
   const [view,setView]=useState<ConfirmedMeetingView>(),[error,setError]=useState(''),[message,setMessage]=useState('');
   const [action,setAction]=useState<'confirm'|'withdraw'>(),[reason,setReason]=useState(''),[reload,setReload]=useState(0),[busy,setBusy]=useState(false);
   const lock=useRef(false),attempt=useRef<{signature:string;id:string}|null>(null);
@@ -43,9 +45,12 @@ export function ConfirmedMeetingRecord({occ,owner,draft,locked=false}:{occ:strin
   function begin(a:'confirm'|'withdraw'){setAction(a);setReason('');setMessage('');setError('');}
   return <section className="card"><h2>已确认的个人记录</h2>{error&&<p role="alert">{error} <button onClick={()=>{setError('');setAction(undefined);setReload(n=>n+1);}}>重新读取正式记录</button></p>}{message&&<p role="status">{message}</p>}
     {!view&&!error&&<p>正在读取正式记录…</p>}{view?.versions.length===0&&<p>尚无本人确认的记录。</p>}
-    {view?.versions.map((v,i)=><details key={v.id} open={i===0}><summary>第 {v.revision} 版 · {v.withdrawn?'已撤回':'本人已确认'} · {new Date(v.createdAt).toLocaleString()}</summary>
+    {view?.versions.map((v,i)=><details key={v.id} open={i===0} onToggle={e=>{
+      const visible=e.currentTarget.open;
+      setOpenHistory(prior=>{if(prior.has(v.id)===visible)return prior;const next=new Set(prior);if(visible)next.add(v.id);else next.delete(v.id);return next;});
+    }}><summary>第 {v.revision} 版 · {v.withdrawn?'已撤回':'本人已确认'} · {new Date(v.createdAt).toLocaleString()}</summary>
       <p>确认人 {v.actorName} {v.reason&&' · 原因：'+v.reason}</p>{v.withdrawn?<p>{v.withdrawn}</p>:v.items.map((item,j)=><div key={j}><strong>{RECORD_LABELS[item.field]}</strong><p>{item.text}</p>
-      {item.anchor&&<details><summary>来源 · {item.anchor.title}{item.anchor.page!==null?' · 第 '+item.anchor.page+' 页':''} · 片段 {item.anchor.block+1}</summary>{item.anchor.section.length>0&&<p>{item.anchor.section.join(' / ')}</p>}<blockquote>{item.anchor.excerpt}</blockquote></details>}</div>)}{view.versions[i+1]&&<Changes previous={view.versions[i+1]!} current={v}/>}</details>)}
+      {item.anchor&&<details><summary>来源 · {item.anchor.title}{item.anchor.page!==null?' · 第 '+item.anchor.page+' 页':''} · 片段 {item.anchor.block+1}</summary>{item.anchor.section.length>0&&<p>{item.anchor.section.join(' / ')}</p>}<blockquote>{item.anchor.excerpt}</blockquote></details>}</div>)}{view.versions[i+1]&&<Changes previous={view.versions[i+1]!} current={v}/>} {!v.withdrawn&&(i===0||openHistory.has(v.id))&&<MentorFeedbackPanel occ={occ} owner={owner} version={v.id}/>}</details>)}
     {view?.canEdit&&<><button disabled={busy||locked||!draft?.items.length} onClick={()=>begin('confirm')}>{revision?'修订正式记录':'确认个人记录'}</button>{view.versions.some(v=>!v.withdrawn)&&<button disabled={busy||locked} onClick={()=>begin('withdraw')}>撤回正式记录</button>}</>}
     {action&&view?.canEdit&&<fieldset disabled={busy||locked}><legend>{action==='withdraw'?'撤回后导师将无法查看':'将已保存草稿确认为正式版本，授权导师可见'}</legend>
       <label>{action==='withdraw'?'撤回原因':revision?'修订原因':'确认备注（可选）'}<textarea maxLength={500} value={reason} onChange={e=>setReason(e.target.value)}/></label>
