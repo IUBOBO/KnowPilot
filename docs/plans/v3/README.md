@@ -1,6 +1,6 @@
 # KnowPilot V3 规划索引
 
-状态：初始总体计划与独立 Plan 待最终审核；尚未创建 V3 GitHub Issues；未授权业务代码开发。
+状态：规划 PR #57 已合并，本轮已授权 Coordinator 在通过验收后自主提交、合并并关闭对应 Issue。
 
 规划日期：2026-11-29  
 规划基线：f723ce98a65e2cff805c46fff05cdec29c6af249（创建本规划分支时与 main 完全一致）
@@ -17,26 +17,26 @@
 
 | 稳定编号 | 主题 | 优先级 |
 |---|---|---|
-| V3-01 | 组会领域模型与权限契约 | P0 |
-| V3-02 | 固定双周周期与组会调度 | P0 |
-| V3-03 | 外部群聊组会安排适配器 | P1，平台验证门禁 |
-| V3-04 | 组会实例与参与成员管理 | P0 |
-| V3-05 | 会后个人内容与私有材料 | P0 |
-| V3-06 | 个人组会记录提取 Agent | P0 |
-| V3-07 | 个人记录编辑、确认与版本 | P0 |
-| V3-08 | 导师反馈录入、提取与确认 | P0 |
-| V3-09 | 跨组会科研待办 | P0 |
-| V3-10 | 周期内科研进展更新与材料分析 | P0 |
-| V3-11 | 科研历史与成长指标 | P0 |
-| V3-12 | 学生端组会与进展界面 | P0 |
-| V3-13 | 导师端工作台与成员档案 | P0 |
-| V3-14 | 历史科研分析与优化建议 Agent | P0 |
-| V3-15 | 下次组会准备报告 | P1 |
-| V3-16 | 持久化巡检与站内通知 | P1 |
-| V3-17 | 外部通知渠道适配器 | P2，可选增强 |
-| V3-18 | 全链路质量、安全与验收 | P0，贯穿全程 |
+| [V3-01](https://github.com/IUBOBO/KnowPilot/issues/58) | 组会领域模型与权限契约 | P0 |
+| [V3-02](https://github.com/IUBOBO/KnowPilot/issues/59) | 固定双周周期与组会调度 | P0 |
+| [V3-03](https://github.com/IUBOBO/KnowPilot/issues/60) | 外部群聊组会安排适配器 | P1，平台验证门禁 |
+| [V3-04](https://github.com/IUBOBO/KnowPilot/issues/61) | 组会实例与参与成员管理 | P0 |
+| [V3-05](https://github.com/IUBOBO/KnowPilot/issues/62) | 会后个人内容与私有材料 | P0 |
+| [V3-06](https://github.com/IUBOBO/KnowPilot/issues/63) | 个人组会记录提取 Agent | P0 |
+| [V3-07](https://github.com/IUBOBO/KnowPilot/issues/64) | 个人记录编辑、确认与版本 | P0 |
+| [V3-08](https://github.com/IUBOBO/KnowPilot/issues/65) | 导师反馈录入、提取与确认 | P0 |
+| [V3-09](https://github.com/IUBOBO/KnowPilot/issues/66) | 跨组会科研待办 | P0 |
+| [V3-10](https://github.com/IUBOBO/KnowPilot/issues/67) | 周期内科研进展更新与材料分析 | P0 |
+| [V3-11](https://github.com/IUBOBO/KnowPilot/issues/68) | 科研历史与成长指标 | P0 |
+| [V3-12](https://github.com/IUBOBO/KnowPilot/issues/69) | 学生端组会与进展界面 | P0 |
+| [V3-13](https://github.com/IUBOBO/KnowPilot/issues/70) | 导师端工作台与成员档案 | P0 |
+| [V3-14](https://github.com/IUBOBO/KnowPilot/issues/71) | 历史科研分析与优化建议 Agent | P0 |
+| [V3-15](https://github.com/IUBOBO/KnowPilot/issues/72) | 下次组会准备报告 | P1 |
+| [V3-16](https://github.com/IUBOBO/KnowPilot/issues/73) | 持久化巡检与站内通知 | P1 |
+| [V3-17](https://github.com/IUBOBO/KnowPilot/issues/74) | 外部通知渠道适配器 | P2，可选增强 |
+| [V3-18](https://github.com/IUBOBO/KnowPilot/issues/75) | 全链路质量、安全与验收 | P0，贯穿全程 |
 
-稳定编号不是 GitHub Issue 编号。实际 Issue 编号在计划审核、PR 合并后创建并回填。
+稳定编号不是 GitHub Issue 编号。点击稳定编号可查看对应的正式 GitHub Issue。
 
 ## 关键规则
 
@@ -48,4 +48,4 @@
 - 成长曲线由确定性业务数据计算，不做 AI 能力评分或学生排名。
 - 组会私有材料不自动进入 V2 公共知识索引。
 - 外部群聊和外部通知均可替换；平台不可用不得阻塞核心组会流程。
-- V3 仅规划，不在本 PR 中修改业务源码、数据库迁移、依赖或生产数据。
+- 功能实施使用独立工作树与隔离数据；正式发布与生产部署另行授权。
