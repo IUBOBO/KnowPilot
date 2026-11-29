@@ -3,12 +3,12 @@
   "repo": "IUBOBO/KnowPilot",
   "plan_version": "0.2",
   "maintainer": "coordinator",
-  "status": "planning_review",
+  "status": "planning_pr_open_for_review",
   "implementation_authorized": false,
   "issue_creation_authorized": false,
   "planning_branch": "docs/v3-initial-plan",
   "planning_base_sha": "f723ce98a65e2cff805c46fff05cdec29c6af249",
-  "planning_pr": null,
+  "planning_pr": 57,
   "baseline_audit": "docs/plans/v3/BASELINE.md",
   "master_plan": "docs/plans/v3/MASTER-PLAN.md",
   "dependency_file": "docs/plans/v3/DEPENDENCIES.json",
@@ -265,10 +265,11 @@
     }
   ],
   "next_actions": [
-    "Review and merge this planning-only PR after user approval.",
-    "Reconcile V2 Issue #41 release plan's v38 assumptions against current v40 before V3 implementation.",
-    "After planning PR merge, create the 18 GitHub Issues from the approved Plans and backfill actual issue numbers.",
-    "Freeze V3-18 G0 baseline and wait for explicit user authorization before business implementation."
+    "用户审阅 PR #57 中的 Master Plan、基线审计、DAG 和 18 份独立 Plan。",
+    "收到修改意见后在原 PR 分支修订文档并重新校验。",
+    "PR #57 经用户批准并合并后，按稳定编号创建 18 个实际 GitHub Issues 并回填编号。",
+    "处理 V2 Issue #41 的 v38/v40 发布文档差异，或取得用户对指定基线的明确豁免。",
+    "完成 V3-18 G0 基线并获得明确授权后，才开始业务代码开发。"
   ],
   "non_goals": [
     "No application source changes",
