@@ -117,4 +117,3 @@ try{
   assert.equal(leaked,0);assert.equal(requests,2);
 }finally{origin.closeAllConnections();other.closeAllConnections();await Promise.all([new Promise<void>(done=>origin.close(()=>done())),new Promise<void>(done=>other.close(()=>done()))]);}
 db.close();console.log('PASS advisor Hono, Pi loop, scoped V2 retrieval, external consent, quote verification, owner decisions, sharing, withdrawal and v53 backup restore.');
-
