@@ -56,7 +56,7 @@ export async function withMeetingBrowser(scenario, { sessionDays = 1 } = {}) {
       sessions.set(id, page);
       return page;
     }
-    await scenario({ principal, db, root, origin, cycles });
+    await scenario({ principal, db, root, origin, cycles, config });
   } finally {
     await browser?.close();
     if (web) await new Promise(done => web.httpServer.close(done));

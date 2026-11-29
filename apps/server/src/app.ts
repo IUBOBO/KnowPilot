@@ -259,9 +259,12 @@ import {
 } from './usage/repo.ts';
 import { getDummyHash, verifyPassword } from './auth/password.ts';
 import { LoginRateLimiter } from './auth/rate-limit.ts';
-import { listInstances, instanceDetail, editInstance } from './meetings/instances.ts';
+import { assertSubmissionOpen, listInstances, instanceDetail, editInstance } from './meetings/instances.ts';
 import { registerChannelRoutes } from './meeting-channels/routes.ts';
 import { changeOccurrence, changeRule, createMeetingSeries, managedSchedules, readSchedule } from './meetings/schedule/service.ts';
+import { bodyLimit } from 'hono/body-limit';
+import { PRIVATE_MATERIAL_MAX_BYTES } from '@knowpilot/shared';
+import { readSubmission, visibleSubmissionLinks, saveSubmission, addMaterial, changeMaterial, downloadMaterial } from './meetings/submissions/service.ts';
 import { changeMeetingAccess, createMeetingGroup, listMeetingGroups, listMeetingSubjects } from './meetings/domain.ts';
 import { ruleFor, verifyRouteCoverage } from './auth/routes.ts';
 import { askRecordScope, knowledgeScope, submissionScope, uploadScope } from './auth/scope.ts';
@@ -4179,6 +4182,38 @@ export function createApp(deps: AppDeps): Hono<Env> {
   //   放在最后是因为它要检查**全部**路由，包括上面刚注册的这些；
   //   抛错是因为"某条接口没有权限校验"是那种必须在启动时就拦下的错误 ——
   //   打一行日志会被淹没，而漏掉的多半是后加的写接口。
+  const ownSubmission = (c: Context<Env>, owner: string) => {
+    if (c.get('user')?.id !== owner) throw new AppError('not_found','没有可访问的组会提交。');
+    return owner;
+  };
+  app.get('/api/v1/meeting-submissions', c => {
+    c.header('Cache-Control','private, no-store');
+    return c.json({items:visibleSubmissionLinks(deps.db,c.get('user')!.id)});
+  });
+  app.get('/api/v1/meetings/:occ/submissions/:owner', c => {
+    c.header('Cache-Control','private, no-store');
+    return c.json(readSubmission(deps.db,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id));
+  });
+  app.put('/api/v1/meetings/:occ/submissions/:owner',async c=>c.json(saveSubmission(deps.db,c.req.param('occ'),ownSubmission(c,c.req.param('owner')),await readJsonObject(c))));
+  app.post('/api/v1/meetings/:occ/submissions/:owner/materials',bodyLimit({maxSize:PRIVATE_MATERIAL_MAX_BYTES+65536,onError:()=>{throw new AppError('invalid_argument','单个上传限 10 MiB。',{httpStatus:413});}}),async c=>{
+    const owner=ownSubmission(c,c.req.param('owner'));
+    const occ=c.req.param('occ');
+    assertSubmissionOpen(deps.db,occ,owner);
+    const form=await c.req.formData();
+    const file=form.get('file'), revision=form.get('revision'), replace=form.get('replace');
+    if(!(file instanceof File)||typeof revision!=='string'||!/^\d+$/.test(revision)|| (replace!==null&&typeof replace!=='string'))throw new AppError('invalid_argument','请选择文件并提供当前修订。');
+    return c.json(await addMaterial(deps.db,occ,owner,Number(revision),file,replace??undefined));
+  });
+  app.post('/api/v1/meetings/:occ/submissions/:owner/materials/:mid',async c=>{
+    const owner=ownSubmission(c,c.req.param('owner'));
+    const data=await readJsonObject(c);
+    return c.json(changeMaterial(deps.db,c.req.param('occ'),owner,c.req.param('mid'),data.revision,data.action));
+  });
+  app.get('/api/v1/meetings/:occ/submissions/:owner/materials/:mid/file', c=>{
+    const file=downloadMaterial(deps.db,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id,c.req.param('mid'));
+    return new Response(new Uint8Array(file.bytes),{headers:{'Content-Type':'application/octet-stream','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(file.name).replaceAll("'","%27")}});
+  });
+
   app.get('/api/v1/meeting-groups/:id/configuration', c => {
     const group=c.req.param('id');
     if (!deps.db.prepare('SELECT 1 FROM meeting_groups WHERE id=?').get(group)) throw new AppError('not_found','组会小组不存在。');

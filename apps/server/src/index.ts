@@ -17,6 +17,7 @@ import { isModelReady, warmUp } from './documents/embed.ts';
 import { startDocumentIngestWorker } from './documents/ingest-worker.ts';
 import { countEmbeddings } from './documents/vector.ts';
 import { tickMeetingSchedule } from './meetings/schedule/service.ts';
+import { startPrivateMaterialWorker } from './meetings/submissions/worker.ts';
 import { startPatrolScheduler } from './patrol/scheduler.ts';
 import { sweepStaleSessions } from './uploads/store.ts';
 
@@ -105,6 +106,7 @@ async function main(): Promise<void> {
   };
   tickMeetings();
   const meetingTimer = setInterval(tickMeetings, 60 * 60 * 1000).unref();
+  const stopPrivateMaterials=startPrivateMaterialWorker(db,cfg);
   const stopPatrol = startPatrolScheduler(db, cfg.patrolIntervalHours);
   const stopDocumentIngest = startDocumentIngestWorker(db, cfg);
 
@@ -114,7 +116,7 @@ async function main(): Promise<void> {
     console.log(`收到 ${signal}，正在关闭...`);
     clearInterval(meetingTimer);
     stopPatrol();
-    const ingestStopped = stopDocumentIngest();
+    const ingestStopped = Promise.all([stopDocumentIngest(),stopPrivateMaterials()]);
     server.close(async () => {
       await ingestStopped;
       try {

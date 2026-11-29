@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import { join,resolve } from 'node:path';
+import { withMeetingBrowser } from './meeting-browser.mjs';
+import { changeMeetingAccess,createMeetingGroup } from '../../server/src/meetings/domain.ts';
+import { createMeetingSeries,changeOccurrence,readSchedule } from '../../server/src/meetings/schedule/service.ts';
+import { startPrivateMaterialWorker } from '../../server/src/meetings/submissions/worker.ts';
+
+await withMeetingBrowser(async({principal,db,config})=>{
+  const out=resolve(process.env.KP_UI_ARTIFACTS??'tmp/private-submissions');
+  await mkdir(out,{recursive:true});
+  const group=createMeetingGroup(db,'admin','合成验证小组').id;
+  for(const userId of ['mentor-a','student-a']) changeMeetingAccess(db,'admin',group,{kind:'membership',enabled:true,userId});
+  changeMeetingAccess(db,'admin',group,{kind:'series-creator',enabled:true,userId:'mentor-a'});
+  changeMeetingAccess(db,'admin',group,{kind:'mentorship',enabled:true,mentorId:'mentor-a',studentId:'student-a'});
+  const when=new Date('2026-10-01T08:00:00Z');
+  const series=createMeetingSeries(db,group,'mentor-a',{title:'示例研究双周组会',anchorDate:'2026-10-01',localTime:'09:00',timeZone:'Asia/Shanghai'},when);
+  const id=readSchedule(db,group,series.id,'mentor-a').occurrences[0].id;
+  changeOccurrence(db,group,series.id,id,'mentor-a',{action:'hold',expectedRevision:1},when);
+  const stop=startPrivateMaterialWorker(db,config);
+  try{
+    const student=await principal('student-a');
+    await student.goto('/meetings/'+id);
+    await student.getByRole('link',{name:'我的会后提交'}).click();
+    await student.getByLabel('本次科研进展与问题').fill('梳理了两批合成结果，下一步复核样本。');
+    await student.getByRole('button',{name:'保存草稿'}).click();
+    await student.getByText('草稿已保存。').waitFor();
+    const picker=student.locator('input[type=file]');
+    await picker.setInputFiles({name:'实验观察.txt',mimeType:'text/plain',buffer:Buffer.from('合成观测数据，两次重复实验的结果接近。')});
+    await student.route('**/submissions/student-a/materials',route=>route.abort('connectionreset'),{times:1});
+    await student.getByRole('button',{name:'上传材料'}).click();
+    await student.getByRole('alert').waitFor();
+    await student.getByRole('button',{name:'上传材料'}).click();
+    await student.getByText('解析完成',{exact:false}).waitFor();
+    await student.screenshot({path:join(out,'private-draft.png'),animations:'disabled'});
+    await student.getByRole('button',{name:'提交给导师'}).click();
+    await student.getByRole('button',{name:'确认',exact:true}).click();
+    await student.getByText('已提交给有指导权限的导师。').waitFor();
+    const mentor=await principal('mentor-a');
+    await mentor.setViewportSize({width:360,height:800});
+    await mentor.goto('/meetings');
+    await mentor.getByRole('link',{name:'student-a · 示例研究双周组会'}).click();
+    await mentor.getByText('梳理了两批合成结果，下一步复核样本。').waitFor();
+    const link=mentor.getByRole('link',{name:'下载原件'});
+    assert.equal((await mentor.request.get(await link.getAttribute('href'))).status(),200);
+    await mentor.screenshot({path:join(out,'mentor-readonly.png'),animations:'disabled'});
+    assert.equal(await mentor.getByRole('button',{name:'保存草稿'}).count(),0);
+    await student.getByRole('button',{name:'撤回提交'}).click();
+    await student.getByRole('button',{name:'确认',exact:true}).click();
+    await student.getByText('已撤回，内容仅自己可见。').waitFor();
+    await mentor.reload();await mentor.getByRole('alert').waitFor();
+    assert.equal(await mentor.getByRole('link',{name:'下载原件'}).count(),0);
+    console.log('PASS browser student draft, upload network retry, actual parsing, formal submission, mentor read/download at 360px, withdrawal and access revocation');
+  }finally{await stop();}
+});

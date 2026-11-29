@@ -31,12 +31,13 @@
     },
     {
       "id": "G1",
-      "status": "in_progress",
-      "gate": "schedule and meeting management independently verified"
+      "status": "passed",
+      "gate": "schedule and meeting management independently verified",
+      "evidence": "e55d6c014bd6b11b0411890fe3401fb930110386"
     },
     {
       "id": "G2",
-      "status": "not_started",
+      "status": "in_progress",
       "gate": "private submission, personal record confirmation, mentor feedback verified"
     },
     {
@@ -84,28 +85,30 @@
     {
       "stable_id": "V3-03",
       "github_issue": 60,
-      "state": "in_progress",
+      "state": "completed",
       "branch": "codex/v3-03",
-      "pr": null,
-      "merge_sha": null,
-      "accepted": false,
-      "plan": "docs/plans/v3/V3-03.md"
+      "pr": 83,
+      "merge_sha": "e55d6c014bd6b11b0411890fe3401fb930110386",
+      "accepted": true,
+      "plan": "docs/plans/v3/V3-03.md",
+      "acceptance_mode": "verified_manual_forward_fallback",
+      "live_platform": "not_run"
     },
     {
       "stable_id": "V3-04",
       "github_issue": 61,
-      "state": "in_progress",
+      "state": "completed",
       "branch": "codex/v3-04",
-      "pr": null,
-      "merge_sha": null,
-      "accepted": false,
+      "pr": 82,
+      "merge_sha": "053bd7c4a956820b90d83e8b14aa650f7ba231a4",
+      "accepted": true,
       "plan": "docs/plans/v3/V3-04.md"
     },
     {
       "stable_id": "V3-05",
       "github_issue": 62,
-      "state": "planned",
-      "branch": null,
+      "state": "in_progress",
+      "branch": "codex/v3-05",
       "pr": null,
       "merge_sha": null,
       "accepted": false,
@@ -266,9 +269,9 @@
     }
   ],
   "next_actions": [
-    "完成 #61 组会界面和参与者快照的多角色浏览器及合并后回归。",
-    "#60 并行实现手动转发候选，在 #61 接口完成后串行合入共享注册与 UI。",
-    "继续累积 #75 的离线验收证据。"
+    "完成 #62 私有会后提交、解析和实际浏览器验收。",
+    "#63 仅在 #62 实际合并后回归通过后释放。",
+    "持续登记 #75 的合并前后证据。"
   ],
   "non_goals": [
     "Production deployment",
