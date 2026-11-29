@@ -74,18 +74,18 @@
     {
       "stable_id": "V3-02",
       "github_issue": 59,
-      "state": "in_progress",
+      "state": "completed",
       "branch": "codex/v3-02",
-      "pr": null,
-      "merge_sha": null,
-      "accepted": false,
+      "pr": 80,
+      "merge_sha": "08294601ac3d0746627f2cb4e37bb2d057e6b074",
+      "accepted": true,
       "plan": "docs/plans/v3/V3-02.md"
     },
     {
       "stable_id": "V3-03",
       "github_issue": 60,
-      "state": "planned",
-      "branch": null,
+      "state": "in_progress",
+      "branch": "codex/v3-03",
       "pr": null,
       "merge_sha": null,
       "accepted": false,
@@ -94,8 +94,8 @@
     {
       "stable_id": "V3-04",
       "github_issue": 61,
-      "state": "planned",
-      "branch": null,
+      "state": "in_progress",
+      "branch": "codex/v3-04",
       "pr": null,
       "merge_sha": null,
       "accepted": false,
@@ -266,9 +266,9 @@
     }
   ],
   "next_actions": [
-    "在独立工作树完成 #59 双周调度及合并后回归。",
-    "待 #59 验收后并行实施 #60 外部群聊安排降级和 #61 组会实例与参与成员管理。",
-    "持续执行 #75 的合并前后回归。"
+    "完成 #61 组会界面和参与者快照的多角色浏览器及合并后回归。",
+    "#60 并行实现手动转发候选，在 #61 接口完成后串行合入共享注册与 UI。",
+    "继续累积 #75 的离线验收证据。"
   ],
   "non_goals": [
     "Production deployment",
