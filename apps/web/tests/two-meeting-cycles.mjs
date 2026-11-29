@@ -5,7 +5,7 @@ import { provisionMeetingGroups } from './meeting-groups.mjs';
 import { cycles } from '../../server/src/eval/meeting/fixtures.ts';
 
 // The server clock advances; only Date is virtual. HTTP, SQLite, browser and timers are real.
-export async function runTwoMeetingCycles(afterHeld) {
+export async function runTwoMeetingCycles(afterHeld, configureSyntheticTransport) {
   const afterStart = cycle => Date.parse(cycle.scheduled) + 3600000;
   mock.timers.enable({ apis: ['Date'], now: afterStart(cycles[0]) });
   try {
@@ -46,6 +46,6 @@ export async function runTwoMeetingCycles(afterHeld) {
         ids.push(id);
         await afterHeld({ ...context, student, mentor, id, cycle, index:i });
       }
-    }, { sessionDays: 21 });
+    }, configureSyntheticTransport, { sessionDays: 21 });
   } finally { mock.timers.reset(); }
 }

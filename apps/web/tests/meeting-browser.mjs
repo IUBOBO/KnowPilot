@@ -14,7 +14,7 @@ import { openDb } from '../../server/src/db/index.ts';
 import { cycles, participants } from '../../server/src/eval/meeting/fixtures.ts';
 
 // Isolated sessions and the same DB persist for the entire two-cycle scenario.
-export async function withMeetingBrowser(scenario, { sessionDays = 1 } = {}) {
+export async function withMeetingBrowser(scenario, configureSyntheticTransport, { sessionDays = 1 } = {}) {
   const runner = process.env.KP_UI_PLAYWRIGHT;
   assert(runner, 'Set KP_UI_PLAYWRIGHT to playwright/index.mjs');
   const { chromium } = await import(pathToFileURL(resolve(runner)).href);
@@ -29,6 +29,7 @@ export async function withMeetingBrowser(scenario, { sessionDays = 1 } = {}) {
   const models = createLabModels();
   models.streamSimple = () => { throw Error('External models disabled in quality fixture'); };
   models.completeSimple = async () => { throw Error('External models disabled in quality fixture'); };
+  configureSyntheticTransport?.(models,config);
   let api, web, browser;
   try {
     const now = new Date();

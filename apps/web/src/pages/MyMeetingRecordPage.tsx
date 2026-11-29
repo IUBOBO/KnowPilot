@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { MeetingRecordDraftPanel } from './MeetingRecordDraftPanel.tsx';
 import { Link, useParams } from 'react-router-dom';
 import { apiGet,apiPost,apiPut,apiUploadForm,isAbort,toApiError } from '../api.ts';
 import { useAuth } from '../auth.tsx';
@@ -101,7 +102,7 @@ function Submission({occurrence,viewer,owner}:{occurrence:string;viewer:string;o
         </>}
         {entry.canWithdraw&&m.status!=='withdrawn'&&<button disabled={busy} onClick={()=>setConfirm({action:'remove',material:m})}>移除</button>}
       </li>)}</ul>}
-    </section></>}
+    </section>{mine&&entry.state==='submitted'&&<MeetingRecordDraftPanel materialState={entry.materials.map(m=>m.id+m.status).join(',')} occ={occurrence} materialsUrl={url}/>}</>}
     {confirm&&entry&&<section className="notice warn" role="alert"><p>{confirm.action==='remove'?'确认移除《'+confirm.material?.name+'》的原件和解析内容？':confirm.action==='submit'?'确认将当前文字和材料提交给授权导师？':'确认撤回提交并停止向导师展示？'}</p>
       <button disabled={busy} onClick={()=>setConfirm(undefined)}>取消</button> <button disabled={busy} onClick={()=>{
         if(confirm.action==='remove')void perform(()=>apiPost(url+'/materials/'+confirm.material!.id,{action:'remove',revision:entry.revision}),'材料已移除。');

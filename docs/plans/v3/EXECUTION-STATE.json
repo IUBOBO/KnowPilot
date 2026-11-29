@@ -107,18 +107,18 @@
     {
       "stable_id": "V3-05",
       "github_issue": 62,
-      "state": "in_progress",
+      "state": "completed",
       "branch": "codex/v3-05",
-      "pr": null,
-      "merge_sha": null,
-      "accepted": false,
+      "pr": 85,
+      "merge_sha": "564489777a5c170f980b586afdf077752cdab999",
+      "accepted": true,
       "plan": "docs/plans/v3/V3-05.md"
     },
     {
       "stable_id": "V3-06",
       "github_issue": 63,
-      "state": "planned",
-      "branch": null,
+      "state": "in_progress",
+      "branch": "codex/v3-06",
       "pr": null,
       "merge_sha": null,
       "accepted": false,
@@ -269,9 +269,9 @@
     }
   ],
   "next_actions": [
-    "完成 #62 私有会后提交、解析和实际浏览器验收。",
-    "#63 仅在 #62 实际合并后回归通过后释放。",
-    "持续登记 #75 的合并前后证据。"
+    "完成 #63 私有来源定位、Agent 草稿和无模型人工草稿。",
+    "#64 等待 #63 实际合并回归。",
+    "持续登记 #75 的合并前后证据和双周场景。"
   ],
   "non_goals": [
     "Production deployment",
