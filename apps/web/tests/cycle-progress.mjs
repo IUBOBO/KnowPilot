@@ -81,4 +81,3 @@ export async function verifyCycleProgress({student,mentor,principal,index,db,con
     assert.equal((await mentor.request.get(file)).status(),404);
   } finally { if(stop)await stop(); }
 }
-

@@ -79,4 +79,3 @@ export async function verifyCycleTask({student,mentor,principal,index},versionId
   assert.equal(final.events[0].actor,'mentor-a');
   assert.deepEqual(final.events.map(e=>e.action),['accept','report','link','create']);
 }
-

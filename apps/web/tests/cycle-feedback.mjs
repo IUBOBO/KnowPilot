@@ -47,4 +47,3 @@ export async function verifyCycleFeedback({student,mentor,principal,id,index},ve
     assert.equal((await (await principal(user)).request.get(api)).status(),404);
   }
 }
-
