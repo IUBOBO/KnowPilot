@@ -73,7 +73,10 @@ assert.notEqual(fresh.ai.digest,ai.aiDigest);{
  const ok=d.models.streamSimple;let failures=0;
  d.models.streamSimple=()=>{failures++;throw Error('synthetic transport failure');};
  await assert.rejects(()=>post(fail));const attempts=failures;assert(attempts>0);
- await assert.rejects(()=>post(fail));assert.equal(failures,attempts);d.models.streamSimple=ok;
+ await assert.rejects(()=>post(fail));assert.equal(failures,attempts);
+ const retry=(attempt:string)=>app.request('/api/v1/meetings/'+occ+'/preparation/'+f.owner,{method:'POST',headers:{Cookie:SESSION_COOKIE+'='+token,'Content-Type':'application/json'},body:JSON.stringify({...fail,retry:true,attempt})});
+ for(const next of ['B','C']){const before=failures;assert((await retry(next)).status>=400);assert(failures>before);}
+ const after=failures;assert.equal((await retry('B')).status,409);assert.equal(failures,after);d.models.streamSimple=ok;
  await assert.rejects(()=>post({...fail,attempt:'new-nonce-without-authorization'}));
 }
 

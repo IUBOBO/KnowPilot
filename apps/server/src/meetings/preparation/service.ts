@@ -90,10 +90,13 @@ export async function updatePreparation(d:KnowledgeDeps,occ:string,owner:string,
       const ai=check(),row=d.db.prepare('SELECT * FROM meeting_preparation_runs WHERE occ=? AND owner=? AND digest=?').get(occ,owner,ai.digest);
       if(row?.status==='done')return {ai,cached:String(row.payload)};
       if(row&&(row.attempt===attempt||row.status==='running'&&Number(row.started)>Date.now()-120000||b.retry!==true))throw stale();
+      if(!d.db.prepare("INSERT INTO meeting_preparation_attempts VALUES(?,?,?,?) ON CONFLICT DO NOTHING").run(occ,owner,ai.digest,attempt).changes)throw stale();
       d.db.prepare("INSERT INTO meeting_preparation_runs VALUES(?,?,?,?,'running',NULL,?) ON CONFLICT(occ,owner,digest) DO UPDATE SET attempt=excluded.attempt,status='running',started=excluded.started,payload=NULL").run(occ,owner,ai.digest,attempt,Date.now());
       return {ai,cached:null};});
     if(claim.cached)return {suggestions:(JSON.parse(claim.cached) as {suggestions:AdviceItem[]}).suggestions};
-    try{const suggestions=await runAdvisor(d,owner,claim.ai,()=>withWriteTransaction(d.db,check));
+    try{const suggestions=await runAdvisor(d,owner,claim.ai,()=>withWriteTransaction(d.db,()=>{
+      if(!d.db.prepare("SELECT 1 FROM meeting_preparation_runs WHERE occ=? AND owner=? AND digest=? AND attempt=? AND status='running'").get(occ,owner,claim.ai.digest,attempt))throw stale();
+      return check();}));
       const adopted:AdoptedAction[]=suggestions.map(s=>({proposal:s.proposal,verify:s.verify,citations:s.citations.map(c=>({id:claim.ai.sources.find(e=>e.id===c.id)!.originalId,excerpt:c.excerpt}))}));
       withWriteTransaction(d.db,()=>{check();if(!d.db.prepare("UPDATE meeting_preparation_runs SET status='done',payload=? WHERE occ=? AND owner=? AND digest=? AND attempt=? AND status='running'").run(JSON.stringify({suggestions,adopted}),occ,owner,claim.ai.digest,attempt).changes)throw stale();});return {suggestions};
     }catch(e){d.db.prepare("UPDATE meeting_preparation_runs SET status='failed' WHERE occ=? AND owner=? AND digest=? AND attempt=?").run(occ,owner,claim.ai.digest,attempt);throw e;}

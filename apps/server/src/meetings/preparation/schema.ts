@@ -4,4 +4,8 @@ export const preparationSql=`CREATE TABLE meeting_preparation_versions(
  PRIMARY KEY(occurrence_id,owner_id,revision)
 );
 CREATE TABLE meeting_preparation_runs(occ TEXT NOT NULL REFERENCES meeting_occurrences(id),owner TEXT NOT NULL REFERENCES users(id),digest TEXT NOT NULL,attempt TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('running','done','failed')),payload TEXT,started INTEGER NOT NULL, PRIMARY KEY(occ,owner,digest));
+CREATE TABLE meeting_preparation_attempts(
+ occ TEXT NOT NULL REFERENCES meeting_occurrences(id),owner TEXT NOT NULL REFERENCES users(id),
+ digest TEXT NOT NULL,attempt TEXT NOT NULL,PRIMARY KEY(occ,owner,digest,attempt)
+);
 `;
