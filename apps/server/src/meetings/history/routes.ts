@@ -1,5 +1,5 @@
 import type {Context,Hono} from 'hono';
-import type {AuthUser} from '@knowpilot/shared';
+import {AppError,parseHistoryAnnotation,type AuthUser} from '@knowpilot/shared';
 import type {Db} from '../../db/index.ts';
 import {listTaskSubjects} from '../tasks/service.ts';
 import {researchHistory,annotateHistory} from './service.ts';
@@ -11,5 +11,5 @@ export function registerHistoryRoutes(app:Hono<Env>,db:Db,readObject:(c:Context<
   const args=(c:Context<Env>)=>[c.req.param('group')!,c.req.param('owner')!,c.get('user')!.id] as const;
   app.get(base,c=>{c.header('Cache-Control','private, no-store');return c.json(listTaskSubjects(db,c.get('user')!.id));});
   app.get(path,c=>{c.header('Cache-Control','private, no-store');return c.json(researchHistory(db,...args(c),c.req.query('from'),c.req.query('to')));});
-  app.post(path,async c=>{annotateHistory(db,...args(c),await readObject(c));return c.json({ok:true});});
+  app.post(path,async c=>{const body=parseHistoryAnnotation(await readObject(c));if(!body)throw new AppError('invalid_argument','标注参数无效。');annotateHistory(db,...args(c),body);return c.json({ok:true});});
 }

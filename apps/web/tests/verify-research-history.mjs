@@ -19,6 +19,15 @@ await withMeetingBrowser(async({principal,db,config})=>{
   const link=coverage.getByRole('link',{name:'打开原始记录'}).first();assert((await link.getAttribute('href')).includes('#record-'));
   await link.click();await owner.getByRole('heading',{name:'已确认的个人记录'}).waitFor();
   await owner.goto(page);await owner.getByRole('heading',{name:'客观指标'}).waitFor();
+  const profile=await (await owner.request.get('/api/v1/research-history/'+f.group+'/'+f.owner)).json();
+  for(const kind of ['task','progress']){
+    const ref=profile.sources.find(x=>x.kind===kind&&x.href&&x.id.startsWith(kind+':'));assert(ref);
+    await owner.goto(ref.href);await owner.locator('[id="'+new URL(ref.href,'http://fixture').hash.slice(1)+'"]').waitFor({state:'visible'});
+  }
+  await owner.goto(page);await owner.getByRole('heading',{name:'客观指标'}).waitFor();
+  const mentorMetric=owner.locator('.growth-metrics>details').filter({hasText:'按首次正式发布时间'});await mentorMetric.locator('summary').first().click();
+  await mentorMetric.locator('summary').filter({hasText:'正式导师反馈'}).last().click();
+  await mentorMetric.getByText(/落实状态.*学生报告完成/).waitFor();
   await owner.screenshot({path:join(out,'growth-desktop.png'),animations:'disabled'});
   await owner.getByLabel('成果类别').selectOption('代码');await owner.getByText('本人分类 · 代码').waitFor();
   const problem=owner.locator('.growth-row').filter({has:owner.getByRole('heading',{name:'观察到时间差，原因待核实。'})});

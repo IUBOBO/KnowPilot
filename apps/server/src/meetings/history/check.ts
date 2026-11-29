@@ -23,17 +23,19 @@ const root=mkdtempSync(join(tmpdir(),'kp-history-')),file=join(root,'history.sql
 const old=new DatabaseSync(file);old.exec('CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,checksum TEXT NOT NULL,applied_at TEXT NOT NULL)');
 for(const m of MIGRATIONS.filter(m=>m.version<=51)){old.exec(m.sql);old.prepare('INSERT INTO schema_migrations VALUES(?,?,?,?)').run(m.version,m.name,createHash('sha256').update(m.sql.replace(/\s+/g,' ').trim()).digest('hex'),'fixture');}
 old.prepare("INSERT INTO documents(id,material,title,content_hash,created_at) VALUES('old','paper','合成','hash','2026')").run();
+for(const [id,role] of [['admin','admin'],['mentor-a','mentor'],['student-a','member'],['peer-a','member']])old.prepare("INSERT INTO users(id,username,display_name,role,password_hash,created_at,updated_at) VALUES(?,?,?,?,'fixture','2025','2025')").run(id!,id!,id!,role!);
+const f=seedHistory({db:old,config:{...loadConfig(),repoRoot:root,deepseekApiKey:undefined},models:createLabModels()});
 const copy=join(root,'baseline.sqlite');await backup(old,copy);old.close();
 const {db,migration}=openDb(file);assert.equal(migration.fromVersion,51);assert(migration.toVersion>=52);
-const restored=new DatabaseSync(copy,{readOnly:true});assert.deepEqual(restored.prepare('SELECT * FROM documents').all(),db.prepare('SELECT * FROM documents').all());assert.equal(restored.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok');restored.close();
+const restored=new DatabaseSync(copy,{readOnly:true});assert.deepEqual(restored.prepare('SELECT * FROM documents').all(),db.prepare('SELECT * FROM documents').all());assert.equal(restored.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok');for(const table of ['meeting_record_versions','meeting_feedback_versions','research_task_events','research_progress_versions'])assert.deepEqual(restored.prepare('SELECT * FROM '+table).all(),db.prepare('SELECT * FROM '+table).all());restored.close();
 const deps={db,config:{...loadConfig(),dbPath:file,repoRoot:root,deepseekApiKey:undefined},models:createLabModels()};
 const app=createApp({...deps,schemaVersion:migration.toVersion,startedAt:Date.now()});
 const cookies=new Map<string,string>();
 for(const [id,role] of [['admin','admin'],['mentor-a','mentor'],['student-a','member'],['peer-a','member']] as const){
-  db.prepare("INSERT INTO users(id,username,display_name,role,password_hash,created_at,updated_at) VALUES(?,?,?,?,'fixture','2025','2025')").run(id,id,id,role);
+
   cookies.set(id,SESSION_COOKIE+'='+createSession(db,{userId:id,now:new Date(),idleDays:1,maxDays:1,ip:null,userAgent:null}).token);
 }
-const f=seedHistory(deps),base='/api/v1/research-history/'+f.group+'/'+f.owner;
+const base='/api/v1/research-history/'+f.group+'/'+f.owner;
 const call=(actor:string,path=base,body?:Record<string,unknown>)=>app.request(path,{method:body?'POST':'GET',headers:{cookie:cookies.get(actor)??'','content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
 const read=async(actor=f.owner,path=base)=>{const r=await call(actor,path);assert.equal(r.status,200);return await r.json() as ResearchHistory;};
 const m=(view:ResearchHistory,label:string)=>view.metrics.find(m=>m.label===label)!;
@@ -51,7 +53,7 @@ const part=await read(f.mentor,base+'?from=2026-01-01T00:00:00.000Z&to=2026-01-0
 assert.equal(part.canEdit,false);assert.equal(m(part,'期末待办验收').numerator.length,1);assert.equal(m(part,'周期进展').numerator.length,0);
 const empty=await read(f.owner,base+'?to=2024-01-01T00:00:00.000Z');assert.equal(empty.timeline.length,0);assert.equal(m(empty,'个人记录覆盖').denominator!.length,0);
 const [q1,q2]=v.questions;assert(q1&&q2);
-const annotate=(key:string,revision:number,status:string,track:string,date:string)=>annotateHistory(db,f.group,f.owner,f.owner,{kind:'question',key,revision,status,track},new Date(date));
+const annotate=(key:string,revision:number,status:'持续'|'已解决',track:string,date:string)=>annotateHistory(db,f.group,f.owner,f.owner,{kind:'question',key,revision,status,track},new Date(date));
 annotate(q1.key,0,'持续',q1.key,'2026-01-10');annotate(q2.key,0,'已解决',q1.key,'2026-01-11');
 assert.equal((await call(f.owner,base,{kind:'question',key:q2.key,revision:0,status:null})).status,409);
 v=await read();assert.equal(m(v,'本人标记已解决的问题').numerator.length,1);assert.equal(v.trend.find(t=>t.month==='2026-01')!.questions.已解决.length,1);assert.equal(m(v,'本人标记持续的问题').numerator.length,0);
@@ -59,14 +61,26 @@ assert.equal((await call(f.mentor,base,{kind:'achievement',url:f.link,category:'
 assert.equal((await call(f.owner,base,{kind:'achievement',url:f.link,category:'代码',revision:0})).status,200);
 assert.equal((await call(f.owner,base,{kind:'achievement',url:f.link,category:'代码',revision:0})).status,409);
 assert.equal((await read()).achievements[0]!.type,'代码');
+const partAccepted=await read(f.mentor,base+'?to=2026-01-04T00:00:00.000Z');
+assert.match(partAccepted.sources.find(x=>x.kind==='feedback')!.detail,/落实状态.*导师已验收/);
+const partReopen=await read(f.mentor,base+'?to=2026-01-05T00:00:00.000Z');
+assert.match(partReopen.sources.find(x=>x.kind==='feedback')!.detail,/落实状态.*重新打开/);
+const past=await read(f.owner,base+'?to=2026-01-09T00:00:00.000Z');
+assert.equal(past.canEdit,false);assert.equal(past.achievements[0]!.type,'未分类');
+assert.match(v.sources.find(x=>x.kind==='feedback')!.detail,/落实状态.*学生报告完成/);
+assert.match(v.sources.find(x=>x.id===v.trend[1]!.artifacts[0])!.detail,new RegExp(f.updates[1]!));
+db.prepare("INSERT INTO progress_material_links(id,update_id,name,ext,sha256,bytes,status,content) VALUES('attachment',?,'测量.txt','txt','hash',3,'ready',?)").run(f.updates[0]!,Buffer.from('abc'));
+const attached=(await read()).achievements.find(a=>a.name==='测量.txt')!;
+assert.equal(await (await call(f.mentor,attached.url)).text(),'abc');assert.equal((await call('peer-a',attached.url)).status,404);
+assert.equal((await call(f.owner,base,{kind:'achievement',url:attached.url,revision:0,category:'实验'})).status,200);
 const occ=f.occurrences[0]!.id,version=collectSources(db,occ,f.owner).version;
-saveManual(deps,occ,f.owner,{sourceVersion:version,revision:1,items:[{field:'question',text:'修订后的问题'}]});
+saveManual(deps,occ,f.owner,{sourceVersion:version,revision:1,items:[{field:'question',text:q1.text},{field:'fact',text:'新增无关事实'}]});
 confirmRecord(db,occ,f.owner,f.owner,{sourceVersion:version,draftRevision:2,revision:1,reason:'更新问题描述',requestId:'history-revised-1'});
-v=await read();assert.equal(m(v,'个人记录覆盖').numerator.length,2);assert(!JSON.stringify(v.questions).includes(q1.text));assert.equal(m(v,'本人标记已解决的问题').numerator.length,0);
+v=await read();assert.equal(m(v,'个人记录覆盖').numerator.length,2);assert(v.questions.some(x=>x.key===q1.key));assert.equal(m(v,'本人标记已解决的问题').numerator.length,1);
 revokeRecord(db,occ,f.owner,f.owner,{revision:2,reason:'撤回验证'});
 withdrawProgress(db,f.series,0,f.owner,f.updates[0]!,1);
 v=await read(f.mentor);assert.equal(m(v,'正式导师反馈').numerator.length,0);assert.equal(m(v,'个人记录覆盖').numerator.length,1);
-assert.equal(m(v,'周期进展').numerator.length,1);assert.equal(v.achievements[0]!.sources.length,1);assert(!JSON.stringify(v).includes('完成首轮同步实验'));
+assert.equal(m(v,'周期进展').numerator.length,1);assert.equal(v.achievements[0]!.sources.length,1);assert(!v.achievements.some(a=>a.name==='测量.txt'));assert(!JSON.stringify(v).includes('完成首轮同步实验'));
 changeMeetingAccess(db,'admin',f.group,{kind:'membership',userId:f.owner,enabled:false});
 assert.equal((await call(f.mentor)).status,404);assert.equal((await read()).canEdit,false);
 assert.equal((await call(f.owner,base,{kind:'achievement',url:f.link,category:'实验',revision:1})).status,403);
