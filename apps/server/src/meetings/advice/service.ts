@@ -5,10 +5,11 @@ import {withWriteTransaction} from '../../db/index.ts';
 import {resolveModelSettings} from '../../agent/model-config.ts';
 import {runAdvisor} from '../../agent/meeting/history-advisor.ts';
 import {taskScope} from '../tasks/sources.ts';
-import {changed,checkSources,digest,preview,parseInput} from './sources.ts';
+import {changed,checkSources,digest,preview,parseInput,user} from './sources.ts';
 
 const running=new WeakMap<object,Set<string>>();
 function own(deps:KnowledgeDeps,group:string,owner:string,actor:string){
+  user(deps,actor);
   const s=taskScope(deps.db,group,owner,actor);
   if(!s.mine||!s.active)throw new AppError('permission_denied','仅在组的本人可以授权或更改建议。');
 }

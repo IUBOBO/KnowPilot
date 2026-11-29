@@ -31,11 +31,11 @@ export function literature(deps:KnowledgeDeps,actor:string,docs:string[],ids:str
   if(approved.size!==docs.length)throw changed();
   if(ids.length){
     const placeholders=(values:string[])=>values.map(()=>'?').join(',');
-    if(!docs.length||deps.db.prepare(`SELECT c.id FROM doc_chunks c JOIN documents d ON d.id=c.doc_id WHERE c.id IN (${placeholders(ids)}) AND c.doc_id IN (${placeholders(docs)}) AND d.consent_confirmed=1 AND d.status='ready'`).all(...ids,...docs).length!==ids.length)throw changed();
+    if(!docs.length||deps.db.prepare(`SELECT c.id FROM doc_chunks c JOIN documents d ON d.id=c.doc_id WHERE c.id IN (${placeholders(ids)}) AND c.doc_id IN (${placeholders(docs)}) AND d.consent_confirmed_by IS NOT NULL AND d.consent_confirmed_at IS NOT NULL AND d.status='ready'`).all(...ids,...docs).length!==ids.length)throw changed();
   }
   const rows=loadChunkEvidenceRows(deps.db,ids);
   return ids.map((id,i)=>{const r=rows.get(id);
-    if(!r||!approved.has(r.documentId)||!deps.db.prepare('SELECT 1 FROM documents WHERE id=? AND consent_confirmed=1').get(r.documentId))throw changed();
+    if(!r||!approved.has(r.documentId)||!deps.db.prepare('SELECT 1 FROM documents WHERE id=? AND consent_confirmed_by IS NOT NULL AND consent_confirmed_at IS NOT NULL').get(r.documentId))throw changed();
     return {id:'E'+(i+1),kind:'literature',originalId:id,documentId:r.documentId,version:digest([approved.get(r.documentId),r]),title:r.documentTitle+(r.page?' · 第 '+r.page+' 页':''),text:r.text.slice(0,900),href:'/chunk/'+encodeURIComponent(id)};
   });
 }
@@ -46,7 +46,7 @@ export function checkSources(deps:KnowledgeDeps,group:string,owner:string,actor:
 export async function preview(deps:KnowledgeDeps,group:string,owner:string,actor:string,input:AdviceInput):Promise<AdvicePreview>{
   const scope=taskScope(deps.db,group,owner,actor);if(!scope.mine||!scope.active)throw new AppError('permission_denied','仅在组学生本人可以准备发送授权。');
   const sources=historySources(deps,group,owner,actor,input);
-  const allowed=input.documents.length===0?[]:resolveAskScopeDocuments(deps.db,user(deps,actor),input.documents).filter(d=>deps.db.prepare('SELECT 1 FROM documents WHERE id=? AND consent_confirmed=1').get(d.id));
+  const allowed=input.documents.length===0?[]:resolveAskScopeDocuments(deps.db,user(deps,actor),input.documents).filter(d=>deps.db.prepare('SELECT 1 FROM documents WHERE id=? AND consent_confirmed_by IS NOT NULL AND consent_confirmed_at IS NOT NULL').get(d.id));
   if(allowed.length!==input.documents.length)throw changed();
   if(allowed.length){
     const r=await retrieveDocumentPage(deps.db,deps.config,{version:1,scope:{kind:'document'},strategy:'keyword',limit:6,offset:0,candidateLimit:6,query:input.question},undefined,allowed.map(d=>d.id));

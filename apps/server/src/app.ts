@@ -260,6 +260,7 @@ import {
 import { getDummyHash, verifyPassword } from './auth/password.ts';
 import { LoginRateLimiter } from './auth/rate-limit.ts';
 import { assertSubmissionOpen, listInstances, instanceDetail, editInstance } from './meetings/instances.ts';
+import { registerAdviceRoutes } from './meetings/advice/routes.ts';
 import { registerHistoryRoutes } from './meetings/history/routes.ts';
 import { studentWorkspace } from './meetings/student-workspace.ts';
 import { registerMentorWorkspaceRoutes } from './meetings/mentor-workspace/routes.ts';
@@ -4264,6 +4265,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   app.patch('/api/v1/meetings/:id', async c => c.json(editInstance(deps.db,c.req.param('id'),c.get('user')!.id,await readJsonObject(c))));
   app.get('/api/v1/meeting-groups/:group/series', c => c.json({items:managedSchedules(deps.db,c.req.param('group'),c.get('user')!.id)}));
   registerChannelRoutes(app, deps.db, readJsonObject);
+  registerAdviceRoutes(app,deps,readJsonObject);
   registerHistoryRoutes(app,deps.db,readJsonObject);
   registerMentorWorkspaceRoutes(app, deps.db);
   registerTaskRoutes(app, deps.db, readJsonObject);
