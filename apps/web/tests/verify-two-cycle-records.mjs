@@ -5,25 +5,34 @@ import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
 import { runTwoMeetingCycles } from './two-meeting-cycles.mjs';
 import { submitCycleProgress } from './submit-cycle-progress.mjs';
 
+import { feedbackQuote,verifyCycleFeedback } from './cycle-feedback.mjs';
+
 const quote='Second observation: three samples were repeated and one met the threshold.';
 const manual='请复核下一轮试验条件。';
 let firstEndpoint;
 let turns=0;
 function configure(models) {
   models.streamSimple=(model,context)=>{
-    turns++;
+
     const prompt=context.messages.find(m=>m.role==='user').content;
     const rows=JSON.parse(typeof prompt==='string'?prompt:prompt.find(p=>p.type==='text').text);
-    assert.equal(new Set(rows.map(s=>s.source)).size,rows.length);
-    const first=rows.find(s=>s.preview.includes('First observation:'));
-    const second=rows.find(s=>s.preview.includes('Second observation:'));
-    assert(first && second && first.source!==second.source);
-    const history=rows.find(s=>s.kind==='history'&&s.preview===manual);
-    assert(history);
-    if(turns===2)assert(context.messages.some(m=>m.role==='toolResult' && JSON.stringify(m.content).includes(manual)));
-    if(turns===3)assert(context.messages.some(m=>m.role==='toolResult' && JSON.stringify(m.content).includes(quote)));
-    const spec=turns===1?{name:'read_record_source',arguments:{source:history.source}}:turns===2?{name:'read_record_source',arguments:{source:second.source}}:
-      {name:'submit_record_draft',arguments:{items:[{field:'fact',source:second.source,text:quote,excerpt:quote,offset:0},{field:'question',source:history.source,text:manual,excerpt:manual,offset:0}]}};
+    let spec;
+    if (rows.utterance !== undefined) {
+      assert.equal(rows.utterance, feedbackQuote.repeat(2));
+      spec={name:'select_feedback_quote',arguments:{excerpt:feedbackQuote,offset:rows.utterance.lastIndexOf(feedbackQuote)}};
+    } else {
+      turns++;
+      assert.equal(new Set(rows.map(s=>s.source)).size,rows.length);
+      const first=rows.find(s=>s.preview.includes('First observation:'));
+      const second=rows.find(s=>s.preview.includes('Second observation:'));
+      assert(first && second && first.source!==second.source);
+      const history=rows.find(s=>s.kind==='history'&&s.preview===manual);
+      assert(history);
+      if(turns===2)assert(context.messages.some(m=>m.role==='toolResult' && JSON.stringify(m.content).includes(manual)));
+      if(turns===3)assert(context.messages.some(m=>m.role==='toolResult' && JSON.stringify(m.content).includes(quote)));
+      spec=turns===1?{name:'read_record_source',arguments:{source:history.source}}:turns===2?{name:'read_record_source',arguments:{source:second.source}}:
+        {name:'submit_record_draft',arguments:{items:[{field:'fact',source:second.source,text:quote,excerpt:quote,offset:0},{field:'question',source:history.source,text:manual,excerpt:manual,offset:0}]}};
+    }
     const stream=createAssistantMessageEventStream();
     const message={role:'assistant',api:model.api,provider:model.provider,model:model.id,timestamp:Date.now(),stopReason:'toolUse',
       content:[{type:'toolCall',id:'fixture-'+turns,...spec}],usage:{input:30,output:20,cacheRead:0,cacheWrite:0,totalTokens:50,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}};
@@ -39,7 +48,9 @@ await runTwoMeetingCycles(async ctx=>{
     await student.getByRole('button',{name:'确认个人记录'}).click();
     await student.getByRole('button',{name:'确认保存正式版本'}).click();
     await student.getByText('正式记录已保存。').waitFor();
-    return (await versions())[0];
+    const saved=(await versions())[0];
+    await verifyCycleFeedback(ctx,saved.id);
+    return saved;
   }
   if(index===1){config.deepseekApiKey='offline-fixture';config.modelBaseUrl='https://fixture.invalid';}
   await submitCycleProgress(ctx);
