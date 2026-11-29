@@ -14,6 +14,13 @@ export async function verifyCycleTask({student,mentor,principal,index},versionId
     assert.equal(res.status(),200);
     return res.json();
   };
+  const profileUrl='/api/v1/mentor-workspace/'+subject.groupId+'/student-a';
+  const profile=async()=>{const r=await mentor.request.get(profileUrl);assert.equal(r.status(),200);return r.json();};
+  const current=await profile();
+  assert.equal(current.recent.record.id,versionId);
+  assert.equal(current.pendingFeedback.length,0);
+  assert.deepEqual(current.awaitingReview,[]);
+  assert.equal((await (await principal('mentor-b')).request.get(profileUrl)).status(),404);
   const before=await board(student);
   assert.equal(before.tasks.length,index);
   const source=before.candidates.find(c=>c.source.kind==='feedback' && c.source.version===versionId);
@@ -43,6 +50,7 @@ export async function verifyCycleTask({student,mentor,principal,index},versionId
   await row.getByRole('button',{name:'保存任务更新'}).click();
   assert.equal((await write).status(),200);
   const [reported]=(await board(mentor)).tasks;
+  assert.deepEqual((await profile()).awaitingReview.map(t=>t.id),[firstId]);
   assert.equal(reported.state,'reported');
   assert.equal(reported.events[0].actor,'student-a');
   const file=url+'/'+reported.revision+'/file';
@@ -65,6 +73,7 @@ export async function verifyCycleTask({student,mentor,principal,index},versionId
   await mentorRow.getByRole('button',{name:'保存任务更新'}).click();
   assert.equal((await accepted).status(),200);
   const [final]=(await board(student)).tasks;
+  assert.deepEqual((await profile()).awaitingReview,[]);
   assert.equal(final.id,firstId);
   assert.equal(final.state,'accepted');
   assert.equal(final.events[0].actor,'mentor-a');
