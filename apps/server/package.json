@@ -18,6 +18,7 @@
     "verify-meeting-channels": "node --import tsx src/meeting-channels/check.ts",
     "verify-meeting-instances": "node --import tsx src/meetings/instances-check.ts",
     "verify-meeting-schedule": "node --import tsx src/meetings/schedule/check.ts",
+    "verify-mentor-feedback": "node --import tsx src/meetings/feedback/check.ts",
     "verify-record-drafts": "node --import tsx src/meetings/records/check.ts",
     "verify-private-submissions": "node --import tsx src/meetings/submissions/check.ts",
     "verify-meeting-domain": "node --import tsx src/meetings/domain-check.ts",

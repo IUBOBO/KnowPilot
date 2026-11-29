@@ -127,18 +127,18 @@
     {
       "stable_id": "V3-07",
       "github_issue": 64,
-      "state": "in_progress",
+      "state": "completed",
       "branch": "codex/v3-07",
-      "pr": null,
-      "merge_sha": null,
-      "accepted": false,
+      "pr": 89,
+      "merge_sha": "c73d5cc4601b48ba830aee64dd7888af186a45a2",
+      "accepted": true,
       "plan": "docs/plans/v3/V3-07.md"
     },
     {
       "stable_id": "V3-08",
       "github_issue": 65,
-      "state": "planned",
-      "branch": null,
+      "state": "in_progress",
+      "branch": "codex/v3-08",
       "pr": null,
       "merge_sha": null,
       "accepted": false,
@@ -270,9 +270,10 @@
     }
   ],
   "next_actions": [
-    "完成 #64 正式个人记录确认与历史版本。",
-    "#67 独立进展模块已开发，等待 #66 实体任务关联后联调。",
-    "持续登记 #75 的合并前后证据和双周场景。"
+    "完成 #65 手工和候选导师反馈并回归正式版本。",
+    "#66 等待 #65 实际合并后回归。",
+    "#67 独立进展模块已完成初步验证，等待 #66 真实任务联调。",
+    "继续累积 #75 的合并前后和双周证据。"
   ],
   "non_goals": [
     "Production deployment",
