@@ -6,6 +6,7 @@ import { runTwoMeetingCycles } from './two-meeting-cycles.mjs';
 import { submitCycleProgress } from './submit-cycle-progress.mjs';
 
 import { verifyCycleProgress,progressMaterial } from './cycle-progress.mjs';
+import { startMeetingNotificationWorker } from '../../server/src/meetings/notifications/worker.ts';
 import { verifyCycleTask } from './cycle-task.mjs';
 import { feedbackQuote,verifyCycleFeedback } from './cycle-feedback.mjs';
 
@@ -64,6 +65,30 @@ await runTwoMeetingCycles(async ctx=>{
     return saved;
   }
   if(index===1){config.deepseekApiKey='offline-fixture';config.modelBaseUrl='https://fixture.invalid';}
+  const meetingPage=student.url();
+  const base='/api/v1/meeting-notifications';
+  const clock=()=>Date.now()+8*86400000;
+  const stop=startMeetingNotificationWorker(db,clock);
+  let record;
+  try {
+    await student.waitForFunction(async({base,id})=>(await (await fetch(base)).json()).items.some(i=>i.kind==='record'&&i.occurrenceId===id),{base,id});
+    record=(await (await student.request.get(base)).json()).items.find(i=>i.kind==='record'&&i.occurrenceId===id);
+    await student.getByRole('link',{name:/组会通知/}).click();
+    const row=student.locator('.notification-list li').filter({has:student.locator('a[href*="'+id+'"]')});
+    await row.getByRole('button',{name:/标为已读/}).click();
+    await row.getByText('已读',{exact:true}).waitFor();
+  } finally {stop();}
+  const restarted=startMeetingNotificationWorker(db,clock);
+  try {
+    await new Promise(resolve=>setTimeout(resolve,30));
+    const inbox=await (await student.request.get(base)).json(),items=inbox.items.filter(i=>i.id===record.id);
+    assert.equal(items.length,1);assert(items[0].readAt);
+    assert.equal(inbox.items.filter(i=>i.kind==='record'&&i.occurrenceId===id).length,1);
+    const peer=await ctx.principal('peer-a');
+    assert(!(await (await peer.request.get(base)).json()).items.some(i=>i.id===record.id));
+    assert.equal((await peer.request.post(base+'/'+record.id+'/read',{data:{}})).status(),404);
+  } finally {restarted();}
+  await student.goto(meetingPage);
   await submitCycleProgress(ctx);
   const panel=student.locator('section').filter({has:student.getByRole('heading',{name:'个人组会记录草稿'})});
   if(index===0){
