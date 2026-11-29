@@ -43,6 +43,17 @@ export async function verifyCycleProgress({student,mentor,principal,index,db,con
     const group=subjects.find(s=>s.owner==='student-a'&&s.groupName==='alpha').groupId;
     const history='/api/v1/research-history/'+group+'/student-a';
     const archive=async()=>{const r=await mentor.request.get(history);assert.equal(r.status(),200);return r.json();};
+    const workspace=async()=>{
+      const response=await student.request.get('/api/v1/student-workspace');
+      assert.equal(response.status(),200);
+      const snapshot=await response.json();
+      assert.equal(snapshot.ownerId,'student-a');
+      return snapshot.groups.find(g=>g.id===group);
+    };
+    const overview=await workspace();
+    assert.equal(overview.meetings.filter(m=>m.submission==='submitted' && m.versionId).length,2);
+    assert.equal(overview.series.find(s=>s.id===opt.id).updates,1);
+    assert.deepEqual(overview.tasks,{active:0,blocked:0,reported:0});
     const view=await archive();
     const count=(v,label)=>v.metrics.find(m=>m.label===label).numerator.length;
     assert.equal(count(view,'个人记录覆盖'),2);
@@ -61,6 +72,7 @@ export async function verifyCycleProgress({student,mentor,principal,index,db,con
     await student.getByRole('button',{name:'撤回进展'}).click();
     await student.getByRole('button',{name:'确认撤回',exact:true}).click();
     await student.getByText('进展已撤回。').waitFor();
+    assert.equal((await workspace()).series.find(s=>s.id===opt.id).updates,0);
     const after=await archive();
     assert.equal(count(after,'周期进展'),1);
     assert(!after.achievements.some(a=>a.name==='进展复测.txt'));
