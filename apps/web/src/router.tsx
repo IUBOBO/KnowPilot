@@ -25,6 +25,7 @@ const AsksPage = lazy(() => import('./pages/AsksPage.tsx').then((m) => ({ defaul
 const ChunkPage = lazy(() => import('./pages/ChunkPage.tsx').then((m) => ({ default: m.ChunkPage })));
 const CodePage = lazy(() => import('./pages/CodePage.tsx').then((m) => ({ default: m.CodePage })));
 const MyMeetingRecordPage = lazy(() => import('./pages/MyMeetingRecordPage.tsx'));
+const ResearchGrowthPage=lazy(()=>import('./pages/ResearchGrowthPage.tsx'));
 const MyProgressPage = lazy(() => import('./pages/MyProgressPage.tsx'));
 const ResearchTasksPage = lazy(() => import('./pages/ResearchTasksPage.tsx'));
 const MeetingsPage = lazy(() => import('./pages/MeetingsPage.tsx'));
@@ -69,6 +70,7 @@ export const router = createBrowserRouter([
       { path: 'me/usage', element: <UsagePage /> },
       { path: 'chunk/:chunkId', element: <ChunkPage /> },
       { path: 'search', element: <SearchPage /> },
+      { path: 'research-history', element: <RequirePermission permission="meeting.access"><ResearchGrowthPage/></RequirePermission> },
       { path: 'research-progress', element: <MyProgressPage /> },
       { path: 'research-tasks', element: <ResearchTasksPage /> },
       { path: 'meetings', element: <MeetingsPage /> },
