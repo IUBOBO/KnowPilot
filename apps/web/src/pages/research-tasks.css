@@ -6,4 +6,3 @@
 @media (max-width: 600px) {
   .research-tasks label > select, .research-tasks label > input, .research-tasks textarea { display: block; width: 100%; }
 }
-
