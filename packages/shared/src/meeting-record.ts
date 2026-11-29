@@ -12,6 +12,11 @@ export interface MeetingRecordDraft {
   occurrenceId:string; ownerId:string; sourceVersion:string; revision:number;
   origin:'agent'|'manual'; items:RecordItem[]; updatedAt:string;
 }
+export interface ConfirmedMeetingVersion {
+  id:string;revision:number;actorId:string;reason:string;createdAt:string;withdrawn:string|null;
+  items:(RecordItem&{unavailable:boolean})[];
+}
+export interface ConfirmedMeetingView {canEdit:boolean;versions:ConfirmedMeetingVersion[]}
 export interface RecordDraftView {
   sourceVersion:string; draft:MeetingRecordDraft|null; sourceCount:number; truncated:boolean; pendingMaterials:boolean;
   canEdit:boolean; model:string|null; destination:string|null;
