@@ -48,6 +48,9 @@ export const ROUTE_PERMISSIONS: readonly RoutePermission[] = [
   { method: 'PATCH', path: '/api/v1/meeting-groups/:group/series/:series/rule', rule: 'meeting.access' },
   { method: 'PATCH', path: '/api/v1/meeting-groups/:group/series/:series/occurrences/:occurrence', rule: 'meeting.access' },
 
+  { method: 'GET', path: '/api/v1/meetings/:occ/record-draft', rule: 'meeting.access' },
+  { method: 'PUT', path: '/api/v1/meetings/:occ/record-draft', rule: 'meeting.access' },
+  { method: 'POST', path: '/api/v1/meetings/:occ/record-draft/generate', rule: 'meeting.access' },
   { method: 'GET', path: '/api/v1/meeting-submissions', rule: 'meeting.access' },
   { method: 'GET', path: '/api/v1/meetings/:occ/submissions/:owner', rule: 'meeting.access' },
   { method: 'PUT', path: '/api/v1/meetings/:occ/submissions/:owner', rule: 'meeting.access' },
