@@ -11,7 +11,9 @@
  *   静默剔除坏引用会让回答"看起来正常"，而用户失去的恰恰是判断依据。
  */
 import {
+  evidenceMarker,
   extractEvidenceIds,
+  mapAnswerProse,
   removeEvidenceMarkers,
   type Citation,
   type QuoteCheckSummary,
@@ -219,6 +221,19 @@ export function verifyAnswer(
     if (invalidQuoteIds.has(id)) continue;
     const ev = pool.get(id);
     if (ev !== undefined) citations.push(toCitation(ev, verifiedQuoteById.get(id)));
+  }
+
+  if (text.includes('[E')) {
+    const unmatchedFormulaIds = new Set<string>();
+    mapAnswerProse(text, (prose) => prose, (formula) => {
+      const markers = [...formula.matchAll(evidenceMarker())];
+      if (markers.length === 0 || citations.some(({ excerpt }) => excerpt.includes(formula))) return;
+      for (const marker of markers) unmatchedFormulaIds.add(marker[0]);
+    });
+    if (unmatchedFormulaIds.size > 0) {
+      warnings.push('公式中形似引用的标记 ' + [...unmatchedFormulaIds].join('、') +
+        ' 未在本次有效引用的原文中核对，按公式原文保留，请查阅原文。');
+    }
   }
 
   // GC-08：一个有效引用都没有时，正文必须明确说"未找到依据"。

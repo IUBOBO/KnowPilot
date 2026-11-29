@@ -634,6 +634,10 @@ export function evidenceMarker(): RegExp {
   return /\[E(\d+)\]/gu;
 }
 
+export function stripAnswerEvidenceMarkers(text: string): string {
+  return text.includes('[E') ? mapAnswerProse(text, (prose) => prose.replace(evidenceMarker(), '')) : text;
+}
+
 /**
  * 该标记在正文里出现的所有证据号，去重且保持首次出现的顺序。
  * 顺序有意义：它决定引用卡片在界面上的排列顺序（按正文提到的先后）。

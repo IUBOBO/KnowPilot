@@ -1,4 +1,7 @@
-import { evidenceMarker, extractEvidenceIds, readAnswerTable, type Citation } from '@knowpilot/shared';
+import {
+  evidenceMarker, extractEvidenceIds, readAnswerCodeFence, readAnswerDisplayMath, readAnswerTable,
+  stripAnswerEvidenceMarkers, type Citation,
+} from '@knowpilot/shared';
 import {
   ANSWER_BLOCK_VERSION, MAX_ANSWER_BLOCKS, isModelAnswerBlock,
   type AnswerBlock, type AnswerBlocks, type ModelAnswerBlock,
@@ -82,17 +85,23 @@ function tableRowMatches(headers: readonly string[], row: string, excerpt: strin
   });
 }
 
+function containsNumericClaim(line: string): boolean {
+  // Digits in an evidence-shaped symbol are not measurements. The intact symbol is still compared to the source.
+  return numericExpression.test(line.replace(evidenceMarker(), ''));
+}
+
 // Keep a contiguous source for each table and independently ground every displayed citation mark.
 function verifiedTextSources(text: string, ids: readonly string[], citations: ReadonlyMap<string, Citation>): string[] | null {
   const lines = text.split(/\r?\n/u);
   const used = new Set<string>();
   for (let index = 0; index < lines.length;) {
     const table = readAnswerTable(lines, index);
-    const end = table?.end ?? index + 1;
+    const literal = table === null ? readAnswerCodeFence(lines, index) ?? readAnswerDisplayMath(lines, index) : null;
+    const end = table?.end ?? literal?.end ?? index + 1;
     const unit = lines.slice(index, end).join('\n');
     index = end;
 
-    const unmarked = unit.replace(evidenceMarker(), '');
+    const unmarked = stripAnswerEvidenceMarkers(unit);
     const content = (table === null ? unmarked.replace(proseMarker, '') : unmarked).trim();
     const inlineIds = extractEvidenceIds(unit);
     if (content === '') {
@@ -102,7 +111,7 @@ function verifiedTextSources(text: string, ids: readonly string[], citations: Re
 
     const numericLines = content.split(/\r?\n/u)
       .map((line) => table === null ? line : line.replace(/^\s*\|\s*/u, ''))
-      .filter((line) => numericExpression.test(line));
+      .filter(containsNumericClaim);
     if (numericLines.some((line) => !measuredResult.test(line))) return null;
 
     const supportsUnit = (id: string) => {
@@ -122,11 +131,11 @@ function verifiedTextSources(text: string, ids: readonly string[], citations: Re
     if (table === null) continue;
 
     for (const row of table.rows) {
-      const rowText = row.line.replace(evidenceMarker(), '');
+      const rowText = stripAnswerEvidenceMarkers(row.line);
       for (const id of extractEvidenceIds(row.line)) {
         if (id === primaryId) continue;
         const citation = citations.get(id);
-        if (citation === undefined || (numericExpression.test(rowText) && tentativeMetric.test(citation.excerpt)) ||
+        if (citation === undefined || (containsNumericClaim(rowText) && tentativeMetric.test(citation.excerpt)) ||
             !tableRowMatches(table.headers, rowText, citation.excerpt)) return null;
         used.add(id);
       }

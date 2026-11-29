@@ -46,7 +46,10 @@ const body = [
   '',
   '| 名称 | 公式 |',
   '| --- | --- |',
-  '| 绝对值 | $|x|$ [E1] |',
+  String.raw`| 绝对值 | $\lvert x\rvert$ [E1] |`,
+  '| $23 | 美元（$） |',
+  '| $45 | 美元 [E1] |',
+  '| 管道 | `a\\|b` |',
   '',
   String.raw`无效公式 $\badcommand{x}$ 之后的文本。外链命令 $\href{https://example.invalid/}{x}$ 原样显示。`,
   '',
@@ -70,7 +73,8 @@ const response = {
     rounds: 1, durationMs: 20, blocks: { version: 1, items: [{ kind: 'markdown', text: block, evidenceIds: ['E1'] }] } },
 };
 const note = { id: 'formula-note', title: '合成公式笔记', revision: 1, createdAt: date, updatedAt: date, tags: [],
-  body: String.raw`笔记行内 $x_1^2$。` + '\n\n' + String.raw`\[y=\sqrt{x}\tag{11}\]`, runs: [] };
+  body: String.raw`笔记行内 $x_1^2$。` + '\n\n' + String.raw`\[y=\sqrt{x}\tag{11}\]` +
+    '\n\n$$' + 'x+y+'.repeat(72) + 'z$$', runs: [] };
 
 let browser;
 try {
@@ -134,6 +138,11 @@ try {
     assert(markup.every((source) => !source.includes('not_a_math_preview')));
     await answer.getByRole('listitem').filter({ hasText: '保留' }).locator('math').waitFor({ state: 'attached' });
     await answer.getByRole('table').locator('math').waitFor({ state: 'attached' });
+    const currencyRow = answer.getByRole('row').filter({ hasText: '$23' });
+    assert.deepEqual(await currencyRow.getByRole('cell').allTextContents(), ['$23', '美元（$）']);
+    assert.equal(await currencyRow.locator('math').count(), 0);
+    assert.equal(await answer.getByRole('row').filter({ hasText: '$45' }).locator('math').count(), 0);
+    assert.equal(await answer.getByRole('cell', { name: 'a|b', exact: true }).count(), 1);
     const dynamic = answer.locator('section').filter({ has: page.getByRole('heading', { name: '补充说明' }) });
     await dynamic.locator('math').waitFor({ state: 'attached', timeout: 3000 });
 
@@ -164,7 +173,11 @@ try {
   if (process.env.KP_FORMULA_BASELINE !== '1') {
     await editor.getByText('预览正文', { exact: true }).click();
     await editor.locator('math').last().waitFor({ state: 'attached' });
-    assert.equal(await editor.locator('.katex-html').count(), 2);
+    assert.equal(await editor.locator('.katex-html').count(), 3);
+    const longNoteFormula = editor.getByRole('region', { name: '回答公式' }).last();
+    assert(await longNoteFormula.evaluate((element) =>
+      getComputedStyle(element).overflowX === 'auto' && element.scrollWidth > element.clientWidth));
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
     assert.equal(await field.inputValue(), note.body);
   }
   await editor.screenshot({ path: resolve(output, 'notes-360.png') });

@@ -1,16 +1,10 @@
+import { answerInlineToken, inlineFormulaSource } from './answer-inline.ts';
+import { mapAnswerTableCells } from './answer-table.ts';
+
+export { answerInlineToken } from './answer-inline.ts';
+
 const CODE_FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/u;
 const DISPLAY_OPEN = /^[ \t]*(\$\$|\\\[|\\begin\{((?:equation|align|gather|multline|aligned|gathered|cases|[pbBvV]?matrix)\*?)\}|\[)/u;
-
-const INLINE_CODE_OR_MATH = [
-  /\\(?<escaped>[*`\\$])/, /(?<ticks>`+)(?<code>[^`\r\n]+)\k<ticks>/,
-  /\$\$(?<displayDollar>[^\r\n]+?)(?<!\\)\$\$/, /\\\[(?<displayBracket>[^\r\n]+?)(?<!\\)\\\]/,
-  /\\\((?<paren>.+?)(?<!\\)\\\)/, /(?<!\$)\$(?![\s$])(?<dollar>(?:\\.|[^$\\\r\n])+?)(?<!\s)\$(?![\d$])/,
-].map((part) => part.source).join('|');
-const INLINE_MARKUP = /\\(?<ref>eqref|ref)\{(?<label>[\w:.-]+)\}|\*\*(?<strong>[^\r\n]+?)\*\*|(?<!\*)\*(?<emphasis>[^*\s][^*\r\n]*?)\*(?!\*)/u;
-
-export function answerInlineToken(includeMarkup = true): RegExp {
-  return new RegExp(includeMarkup ? INLINE_CODE_OR_MATH + '|' + INLINE_MARKUP.source : INLINE_CODE_OR_MATH, 'gu');
-}
 
 export function readAnswerCodeFence(lines: readonly string[], start: number) {
   const opening = CODE_FENCE.exec(lines[start] ?? '');
@@ -40,12 +34,11 @@ export function readAnswerDisplayMath(lines: readonly string[], start: number) {
   const opening = DISPLAY_OPEN.exec(first);
   if (opening === null) return null;
   const [, delimiter, environment] = opening;
-  if (delimiter === '[' && /^\s*\[E\d+\]/u.test(first)) return null;
+  if (delimiter === '[' && !/^\s*\[\s*(?:\\[A-Za-z]+|$)/u.test(first)) return null;
   const close = environment !== undefined ? '\\end{' + environment + '}' : delimiter === '$$' ? '$$' : delimiter === '[' ? ']' : '\\]';
   const body: string[] = [];
-  let length = 0;
   let depth = 1;
-  for (let line = start; line < lines.length && length <= MAX_ANSWER_FORMULA_LENGTH; line += 1) {
+  for (let line = start; line < lines.length; line += 1) {
     const text = lines[line]!;
     if (line !== start && CODE_FENCE.test(text)) break;
     let offset = line === start ? opening[0].length : 0;
@@ -69,19 +62,20 @@ export function readAnswerDisplayMath(lines: readonly string[], start: number) {
       return { source, raw, tail, end: line + 1 };
     }
     body.push(text);
-    length += text.length + 1;
   }
   return null;
 }
 
 /** Apply citation transforms to visible prose while preserving code and formula literals. */
-export function mapAnswerProse(text: string, map: (prose: string) => string): string {
+export function mapAnswerProse(text: string, map: (prose: string) => string, onMath?: (source: string) => void): string {
   function inline(line: string): string {
     let result = '';
     let end = 0;
     for (const token of line.matchAll(answerInlineToken())) {
       result += map(line.slice(end, token.index));
       const { strong, emphasis } = token.groups!;
+      const formula = inlineFormulaSource(token.groups!);
+      if (formula !== undefined) onMath?.(formula);
       result += strong !== undefined ? '**' + inline(strong) + '**'
         : emphasis !== undefined ? '*' + inline(emphasis) + '*' : token[0];
       end = token.index + token[0].length;
@@ -100,8 +94,10 @@ export function mapAnswerProse(text: string, map: (prose: string) => string): st
     }
     const math = readAnswerDisplayMath(lines, i);
     if (math === null) {
-      result.push(inline(lines[i++]!));
+      const line = lines[i++]!;
+      result.push(mapAnswerTableCells(line, inline) ?? inline(line));
     } else {
+      onMath?.(math.source);
       result.push(...lines.slice(i, math.end - 1));
       const last = lines[math.end - 1]!;
       result.push(last.slice(0, last.length - math.tail.length) + inline(math.tail));

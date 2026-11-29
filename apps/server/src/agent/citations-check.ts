@@ -247,6 +247,14 @@ console.log('证据标记解析');
   check('公式及标签原样保留，公式外仍校验引用', verified.answer === formula + ' [E1] \r\n段落内 ' + inline &&
     verified.citations.length === 1 && verified.citations[0]?.id === 'E1');
   check('公式内的变量不计为证据引用', extractEvidenceIds(formula + '\n' + inline).length === 0);
+  check('公式中未在所引原文核对的标记有告警', verified.warnings.some((warning) => warning.includes('公式') && warning.includes('[E9]')));
+  const longFormula = '$$\n' + 'x'.repeat(4100) + '[E9]\n$$ [E1]';
+  const longResult = verifyAnswer(longFormula, pool);
+  check('超长分式的保留上限只作用于渲染', longResult.answer === longFormula && longResult.citations[0]?.id === 'E1');
+  const costs = '| 金额 | 币种 |\n| --- | --- |\n| $23 [E9] | 美元（$） |\n| $45 | 美元 [E1] |';
+  const verifiedCosts = verifyAnswer(costs, pool);
+  check('货币表格中无效引用仍剔除且金额保留', verifiedCosts.answer.includes('| $23  | 美元（$） |') &&
+    verifiedCosts.answer.includes('| $45 | 美元 [E1] |') && !verifiedCosts.answer.includes('[E9]'));
 }
 
 console.log('依据缺口行提取（回落路径）');

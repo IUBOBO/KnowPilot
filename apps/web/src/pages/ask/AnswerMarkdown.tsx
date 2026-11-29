@@ -1,11 +1,12 @@
 import { lazy, Suspense, useId, type ReactNode } from 'react';
 import {
-  answerInlineToken, evidenceMarker, extractEvidenceIds, mapAnswerProse, MAX_ANSWER_FORMULA_LENGTH,
-  readAnswerCodeFence, readAnswerDisplayMath, readAnswerTable, type Citation,
+  answerInlineToken, extractEvidenceIds, MAX_ANSWER_FORMULA_LENGTH,
+  readAnswerCodeFence, readAnswerDisplayMath, readAnswerTable, stripAnswerEvidenceMarkers, type Citation,
 } from '@knowpilot/shared';
 import { formatAnswerQueryTimes } from '../../format.ts';
 import { renderAnswerCitations, type CitationOpenContext } from './AnswerSources.tsx';
 import { answerEquations, equationLabels, prepareEquation, type EquationReference } from './answer-equations.ts';
+import './answer-markdown.css';
 
 const MathFormula = lazy(() => import('./MathFormula.tsx').catch(() => ({
   default: ({ raw }: { raw: string }) => <code className="ask-answer-math-source">{raw}</code>,
@@ -120,7 +121,7 @@ export function AnswerBody({ text, byId, citationOpen, equations: answerRefs }: 
             <tbody>
               {table.rows.map((row, index) => {
                 const ids = extractEvidenceIds(row.line);
-                const cells = row.cells.map((cell) => mapAnswerProse(cell, (prose) => prose.replace(evidenceMarker(), '')).trim());
+                const cells = row.cells.map((cell) => stripAnswerEvidenceMarkers(cell).trim());
                 const coreColumn = cells.findIndex((cell, col) => cell !== '' && !/^(序号|行号|#)$/u.test(table.headers[col]!));
                 const markers = ids.map((id) => `[${id}]`).join(' ');
                 return (

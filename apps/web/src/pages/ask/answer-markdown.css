@@ -1,0 +1,101 @@
+.ask-answer-copy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .95rem;
+  color: var(--ink-2);
+  font-size: var(--reading-size);
+  line-height: var(--reading-leading);
+}
+
+.ask-answer-heading {
+  margin: 0;
+  color: var(--ink);
+  font-size: 1.0625rem;
+  line-height: 1.45;
+}
+
+.ask-answer-copy > :not(:first-child).ask-answer-heading { margin-block-start: .45rem; }
+.ask-answer-copy :is(.answer-body, li, th, td) > strong {
+  color: var(--emphasis-ink);
+  font-weight: 700;
+}
+.ask-answer-list {
+  margin: 0;
+  padding-inline-start: 1.45em;
+  max-inline-size: var(--reading-measure);
+}
+.ask-answer-list li + li { margin-block-start: .4rem; }
+
+.ask-answer-copy > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ask-answer-copy .ask-answer-table {
+  table-layout: fixed;
+}
+
+.ask-answer-copy .ask-answer-table th { color: var(--ink-3); }
+.ask-answer-copy .ask-answer-table td { color: var(--ink-2); }
+
+.ask-answer-copy .ask-answer-code,
+.ask-answer-math-display {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 0;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.ask-answer-copy .ask-answer-code {
+  padding: 12px 15px;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.ask-answer-copy .ask-answer-code code {
+  display: block;
+  padding: 0;
+  background: transparent;
+  overflow-wrap: normal;
+}
+
+.ask-answer-math-display {
+  padding: 10px 14px;
+  color: var(--ink);
+  text-align: center;
+  min-width: 0;
+  scroll-margin-block-start: 5rem;
+}
+
+.ask-answer-math-display .katex-display {
+  width: max-content;
+  min-width: 100%;
+  margin-block: .25rem;
+}
+.ask-answer-math-source {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ask-answer-math-missing {
+  display: block;
+  color: var(--warn-ink);
+  font-size: .875rem;
+}
+.ask-equation-ref { color: var(--citation-ink); }
+.ask-answer-formula { overflow-wrap: normal; }
+.ask-answer-math-inline {
+  display: inline-block;
+  max-inline-size: 100%;
+  overflow-x: auto;
+  vertical-align: middle;
+}
+.ask-answer-math-inline .katex { white-space: nowrap; }
+
+.ask-answer-math-inline:focus-visible,
+.ask-answer-code:focus-visible,
+.ask-answer-math-display:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

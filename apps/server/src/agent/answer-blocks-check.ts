@@ -41,6 +41,18 @@ const point = (evidence_id: string, value: string, dataset = '合成数据集') 
 });
 const cites: Citation[] = [doc('E1', '95'), doc('E2', '91'), doc('E3', '87', '其他合成数据集'), record];
 
+const formula = '补充公式 $f([E9])=x$';
+const formulaBlock = { kind: 'markdown', text: formula + ' [E1]', evidence_ids: ['E1'] };
+assert.equal(composeAnswerBlocks([formulaBlock], [{ ...doc('E1', '95'), excerpt: '补充公式 $f()=x$' }])?.items[0]?.kind, 'fallback');
+assert.deepEqual(composeAnswerBlocks([formulaBlock], [{ ...doc('E1', '95'), excerpt: formula }])?.items, [
+  { kind: 'markdown', text: formula + ' [E1]', evidenceIds: ['E1'] },
+]);
+const displayFormula = '$$\nf([E9])=x\n$$';
+assert.deepEqual(composeAnswerBlocks([{ ...formulaBlock, text: displayFormula + ' [E1]' }],
+  [{ ...doc('E1', '95'), excerpt: displayFormula }])?.items, [
+  { kind: 'markdown', text: displayFormula + ' [E1]', evidenceIds: ['E1'] },
+]);
+
 assert.equal(composeAnswerBlocks(undefined, cites), undefined);
 assert.equal(composeAnswerBlocks([], cites), undefined);
 const set = composeAnswerBlocks([

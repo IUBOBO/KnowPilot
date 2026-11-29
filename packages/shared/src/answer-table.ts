@@ -1,28 +1,38 @@
-import { answerInlineToken, mapAnswerProse } from './answer-math.ts';
+import { answerInlineToken, inlineFormulaSource } from './answer-inline.ts';
 
 interface AnswerTableRow {
   line: string;
   cells: readonly string[];
 }
 
-function cellsOf(line: string): string[] | null {
-  const text = line.trim();
-  if (!text.startsWith('|') || !text.endsWith('|')) return null;
-  const row = text.slice(1, -1);
-  const tokens = [...row.matchAll(answerInlineToken(false))];
-  const cells: string[] = [];
-  let start = 0;
-  let tokenIndex = 0;
-  for (const pipe of row.matchAll(/(?<!\\)\|/gu)) {
-    while (tokens[tokenIndex] !== undefined && tokens[tokenIndex]!.index + tokens[tokenIndex]![0].length <= pipe.index) {
-      tokenIndex += 1;
-    }
-    if (tokens[tokenIndex] !== undefined && tokens[tokenIndex]!.index <= pipe.index) continue;
-    cells.push(row.slice(start, pipe.index));
-    start = pipe.index + 1;
+function splitTableRow(line: string) {
+  if (!/^\s*\|.*(?<!\\)\|\s*$/u.test(line)) return null;
+  const start = line.indexOf('|') + 1;
+  const end = line.lastIndexOf('|');
+  const cells = line.slice(start, end).split(/(?<!\\)\|/u);
+  return cells.length < 2 ? null : { cells, start, end };
+}
+
+/** Structural pipes are resolved before inline syntax, including dollar-delimited math. */
+export function mapAnswerTableCells(line: string, map: (cell: string) => string): string | null {
+  const row = splitTableRow(line);
+  return row === null ? null : line.slice(0, row.start) + row.cells.map(map).join('|') + line.slice(row.end);
+}
+
+function unescapeTableCell(text: string): string {
+  let end = 0;
+  let result = '';
+  for (const token of text.matchAll(answerInlineToken(false))) {
+    if (inlineFormulaSource(token.groups!) === undefined) continue;
+    result += text.slice(end, token.index).replace(/\\\|/gu, '|') + token[0];
+    end = token.index + token[0].length;
   }
-  cells.push(row.slice(start));
-  return cells.length > 1 ? cells.map((cell) => mapAnswerProse(cell.trim(), (prose) => prose.replace(/\\\|/gu, '|'))) : null;
+  return result + text.slice(end).replace(/\\\|/gu, '|');
+}
+
+function cellsOf(line: string): string[] | null {
+  const row = splitTableRow(line);
+  return row?.cells.map((cell) => unescapeTableCell(cell.trim())) ?? null;
 }
 
 export function readAnswerTable(lines: readonly string[], start: number): {
