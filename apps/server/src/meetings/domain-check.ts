@@ -68,7 +68,16 @@ withWriteTransaction(db,()=>createSeriesScope(db,g,'series','s'));
 assertSeriesManager(db,g,'series','s');
 assert.throws(()=>assertSeriesManager(db,g,'series','m'));
 assert.throws(()=>assertSeriesManager(db,'other-group','series','s'));
-assert.equal((await member('s',false)).status,200);
+// A second connection changes authorization between two reads by the same session.
+const peer = openDb(path).db;
+try {
+  const peerApp = createApp({ db:peer, config, models:createLabModels(), schemaVersion:migration.toVersion, startedAt:Date.now() });
+  const revoke = await peerApp.request('/api/v1/meeting-groups/'+g+'/access', {
+    method:'PUT', headers:{cookie:cookies.get('a')!, 'Content-Type':'application/json'},
+    body:JSON.stringify({kind:'membership',userId:'s',enabled:false}),
+  });
+  assert.equal(revoke.status,200);
+} finally { peer.close(); }
 assert.deepEqual(visible('s'),['confirmed','draft']); assert.deepEqual(visible('m'),[]);
 assert.throws(()=>assertActiveMeetingMember(db,g,'s'));
 assert.equal((await member('s')).status,200);
