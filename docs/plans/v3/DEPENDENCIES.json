@@ -23,8 +23,10 @@
       "name": "基线与契约",
       "pass_node": "G0.pass",
       "tasks": [
-        "V3-18-A",
         "V3-01"
+      ],
+      "required_nodes": [
+        "18-A.baseline"
       ]
     },
     {
@@ -87,14 +89,17 @@
       "name": "端到端最终验收",
       "pass_node": "G6.pass",
       "tasks": [
-        "V3-18-C"
+        "V3-18"
+      ],
+      "required_nodes": [
+        "18-C.final"
       ]
     }
   ],
   "tasks": [
     {
       "stable_id": "V3-01",
-      "github_issue": null,
+      "github_issue": 58,
       "title": "组会领域模型与权限契约",
       "priority": "P0",
       "stage": "G0",
@@ -110,11 +115,14 @@
       ],
       "start_node": "01.ready",
       "merge_node": "01.merged",
-      "release_node": "01.released"
+      "release_node": "01.released",
+      "required_start_nodes": [
+        "18-A.baseline"
+      ]
     },
     {
       "stable_id": "V3-02",
-      "github_issue": null,
+      "github_issue": 59,
       "title": "固定双周周期与组会调度",
       "priority": "P0",
       "stage": "G1",
@@ -136,7 +144,7 @@
     },
     {
       "stable_id": "V3-03",
-      "github_issue": null,
+      "github_issue": 60,
       "title": "外部群聊组会安排适配器",
       "priority": "P1",
       "stage": "G1",
@@ -159,7 +167,7 @@
     },
     {
       "stable_id": "V3-04",
-      "github_issue": null,
+      "github_issue": 61,
       "title": "组会实例与参与成员管理",
       "priority": "P0",
       "stage": "G1",
@@ -182,7 +190,7 @@
     },
     {
       "stable_id": "V3-05",
-      "github_issue": null,
+      "github_issue": 62,
       "title": "会后个人内容与私有材料管理",
       "priority": "P0",
       "stage": "G2",
@@ -205,7 +213,7 @@
     },
     {
       "stable_id": "V3-06",
-      "github_issue": null,
+      "github_issue": 63,
       "title": "个人组会记录提取 Agent",
       "priority": "P0",
       "stage": "G2",
@@ -227,7 +235,7 @@
     },
     {
       "stable_id": "V3-07",
-      "github_issue": null,
+      "github_issue": 64,
       "title": "个人记录编辑、确认与版本管理",
       "priority": "P0",
       "stage": "G2",
@@ -249,7 +257,7 @@
     },
     {
       "stable_id": "V3-08",
-      "github_issue": null,
+      "github_issue": 65,
       "title": "导师反馈录入、提取与确认",
       "priority": "P0",
       "stage": "G2",
@@ -271,7 +279,7 @@
     },
     {
       "stable_id": "V3-09",
-      "github_issue": null,
+      "github_issue": 66,
       "title": "跨组会科研待办管理",
       "priority": "P0",
       "stage": "G3",
@@ -293,7 +301,7 @@
     },
     {
       "stable_id": "V3-10",
-      "github_issue": null,
+      "github_issue": 67,
       "title": "周期内科研进展更新与材料分析",
       "priority": "P0",
       "stage": "G3",
@@ -317,7 +325,7 @@
     },
     {
       "stable_id": "V3-11",
-      "github_issue": null,
+      "github_issue": 68,
       "title": "个人科研历史与成长指标",
       "priority": "P0",
       "stage": "G4",
@@ -342,7 +350,7 @@
     },
     {
       "stable_id": "V3-12",
-      "github_issue": null,
+      "github_issue": 69,
       "title": "学生端组会与科研进展界面",
       "priority": "P0",
       "stage": "G4",
@@ -368,7 +376,7 @@
     },
     {
       "stable_id": "V3-13",
-      "github_issue": null,
+      "github_issue": 70,
       "title": "导师端工作台与成员科研档案",
       "priority": "P0",
       "stage": "G4",
@@ -393,7 +401,7 @@
     },
     {
       "stable_id": "V3-14",
-      "github_issue": null,
+      "github_issue": 71,
       "title": "历史科研分析与优化建议 Agent",
       "priority": "P0",
       "stage": "G5",
@@ -415,7 +423,7 @@
     },
     {
       "stable_id": "V3-15",
-      "github_issue": null,
+      "github_issue": 72,
       "title": "下次组会准备报告",
       "priority": "P1",
       "stage": "G5",
@@ -441,7 +449,7 @@
     },
     {
       "stable_id": "V3-16",
-      "github_issue": null,
+      "github_issue": 73,
       "title": "持久化自动巡检与站内通知",
       "priority": "P1",
       "stage": "G5",
@@ -466,7 +474,7 @@
     },
     {
       "stable_id": "V3-17",
-      "github_issue": null,
+      "github_issue": 74,
       "title": "外部通知渠道适配器",
       "priority": "P2",
       "stage": "G5",
@@ -489,7 +497,7 @@
     },
     {
       "stable_id": "V3-18",
-      "github_issue": null,
+      "github_issue": 75,
       "title": "全链路质量、安全与最终验收",
       "priority": "P0",
       "stage": "G0-G6",
@@ -703,6 +711,86 @@
     {
       "from": "V3-09",
       "to": "V3-10",
+      "type": "integration-merge"
+    },
+    {
+      "from": "V3-01",
+      "to": "V3-05",
+      "type": "hard"
+    },
+    {
+      "from": "V3-01",
+      "to": "V3-18",
+      "type": "integration-merge"
+    },
+    {
+      "from": "V3-02",
+      "to": "V3-18",
+      "type": "integration-merge"
+    },
+    {
+      "from": "V3-04",
+      "to": "V3-18",
+      "type": "integration-merge"
+    },
+    {
+      "from": "V3-05",
+      "to": "V3-18",
+      "type": "integration-merge"
+    },
+    {
+      "from": "V3-06",
+      "to": "V3-18",
+      "type": "integration-merge"
+    },
+    {
+      "from": "V3-07",
+      "to": "V3-18",
+      "type": "integration-merge"
+    },
+    {
+      "from": "V3-08",
+      "to": "V3-18",
+      "type": "integration-merge"
+    },
+    {
+      "from": "V3-09",
+      "to": "V3-18",
+      "type": "integration-merge"
+    },
+    {
+      "from": "V3-10",
+      "to": "V3-18",
+      "type": "integration-merge"
+    },
+    {
+      "from": "V3-11",
+      "to": "V3-18",
+      "type": "integration-merge"
+    },
+    {
+      "from": "V3-12",
+      "to": "V3-18",
+      "type": "integration-merge"
+    },
+    {
+      "from": "V3-13",
+      "to": "V3-18",
+      "type": "integration-merge"
+    },
+    {
+      "from": "V3-14",
+      "to": "V3-18",
+      "type": "integration-merge"
+    },
+    {
+      "from": "V3-15",
+      "to": "V3-18",
+      "type": "integration-merge"
+    },
+    {
+      "from": "V3-16",
+      "to": "V3-18",
       "type": "integration-merge"
     }
   ],

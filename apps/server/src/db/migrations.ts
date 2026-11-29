@@ -1623,4 +1623,51 @@ export const MIGRATIONS: readonly Migration[] = [
       BEGIN SELECT RAISE(ABORT, 'document deletion in progress'); END;
     `,
   },
+  {
+    version: 41,
+    name: 'meeting-access-domain',
+    sql: `
+      CREATE TABLE meeting_groups(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE CHECK(length(trim(name)) BETWEEN 1 AND 120));
+      CREATE TABLE meeting_memberships(
+        group_id TEXT NOT NULL REFERENCES meeting_groups(id), user_id TEXT NOT NULL REFERENCES users(id),
+        active INTEGER NOT NULL CHECK(active IN (0,1)),
+        can_create_series INTEGER NOT NULL DEFAULT 0 CHECK(can_create_series IN (0,1) AND can_create_series<=active),
+        PRIMARY KEY(group_id,user_id)
+      );
+      CREATE INDEX meeting_members_by_user ON meeting_memberships(user_id,group_id);
+      CREATE TABLE meeting_mentor_assignments(
+        group_id TEXT NOT NULL, mentor_id TEXT NOT NULL, student_id TEXT NOT NULL CHECK(student_id<>mentor_id),
+        PRIMARY KEY(group_id,mentor_id,student_id),
+        FOREIGN KEY(group_id,mentor_id) REFERENCES meeting_memberships(group_id,user_id),
+        FOREIGN KEY(group_id,student_id) REFERENCES meeting_memberships(group_id,user_id)
+      );
+      CREATE TABLE meeting_series_scopes(id TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES meeting_groups(id), UNIQUE(group_id,id));
+      CREATE TABLE meeting_series_managers(
+        group_id TEXT NOT NULL, series_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY(group_id,series_id,user_id),
+        FOREIGN KEY(group_id,series_id) REFERENCES meeting_series_scopes(group_id,id),
+        FOREIGN KEY(group_id,user_id) REFERENCES meeting_memberships(group_id,user_id)
+      );
+      CREATE TABLE meeting_access_audit(
+        id INTEGER PRIMARY KEY, actor_id TEXT NOT NULL REFERENCES users(id), group_id TEXT NOT NULL REFERENCES meeting_groups(id),
+        action TEXT NOT NULL, target_json TEXT NOT NULL, created_at TEXT NOT NULL
+      );
+      CREATE TRIGGER meeting_revoke_user_access AFTER UPDATE OF status,role ON users
+      WHEN NEW.status='disabled' OR OLD.role<>NEW.role
+      BEGIN
+        UPDATE meeting_memberships SET active=0,can_create_series=0 WHERE user_id=NEW.id;
+        DELETE FROM meeting_mentor_assignments WHERE mentor_id=NEW.id OR student_id=NEW.id;
+        DELETE FROM meeting_series_managers WHERE user_id=NEW.id;
+      END;
+      CREATE VIEW meeting_subject_access AS
+        SELECT m.group_id,m.user_id AS student_id,m.user_id AS viewer_id,'owner' AS relationship
+          FROM meeting_memberships m JOIN users u ON u.id=m.user_id AND u.status='active'
+        UNION ALL
+        SELECT a.group_id,a.student_id,a.mentor_id,'mentor'
+          FROM meeting_mentor_assignments a
+          JOIN meeting_memberships s ON s.group_id=a.group_id AND s.user_id=a.student_id AND s.active=1
+          JOIN meeting_memberships m ON m.group_id=a.group_id AND m.user_id=a.mentor_id AND m.active=1
+          JOIN users u ON u.id=m.user_id AND u.role='mentor' AND u.status='active'
+          JOIN users student ON student.id=s.user_id AND student.role='member' AND student.status='active';
+    `,
+  },
 ];

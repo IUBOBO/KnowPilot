@@ -31,6 +31,11 @@ export interface RoutePermission {
  * 顺序与 app.ts 里的注册顺序一致，便于对着看。
  */
 export const ROUTE_PERMISSIONS: readonly RoutePermission[] = [
+  { method: 'GET', path: '/api/v1/meeting-groups', rule: 'meeting.access' },
+  { method: 'GET', path: '/api/v1/meeting-groups/:id/subjects', rule: 'meeting.access' },
+  { method: 'POST', path: '/api/v1/meeting-groups', rule: 'meeting.configure' },
+  { method: 'PUT', path: '/api/v1/meeting-groups/:id/access', rule: 'meeting.configure' },
+
   // ── 认证 ──────────────────────────────────────────────────
   // 登录必须公开（还没有会话），但要限流 —— 限流在 handler 里做，
   // 不属于"需要什么身份"这一类。
