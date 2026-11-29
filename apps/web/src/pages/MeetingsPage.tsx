@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import type { MeetingInstanceDetail, MeetingGroupAccess, MeetingGroupConfiguration, MeetingInstance, MeetingSchedule } from '@knowpilot/shared';
 import { apiGet, apiPatch, apiPost, apiPut, toApiError } from '../api.ts';
 import { useAuth } from '../auth.tsx';
+import { MeetingChannelPanel } from './meetings/MeetingChannelPanel.tsx';
 import { GroupAccess } from './meetings/GroupAccess.tsx';
 import { RuleForm } from './meetings/RuleForm.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
@@ -100,6 +101,8 @@ function MeetingView({id}:{id:string|undefined}) {
           <label>新时间（{m.timeZone}） <input required type="time" value={time} onChange={e=>setTime(e.target.value)}/></label> <button disabled={busy}>仅改本场</button></form></>}
         <details><summary>修改未来系列安排</summary><RuleForm series={schedule.series} busy={busy} save={rule=>void mutate(()=>apiPatch(seriesUrl+'/rule',{...rule,expectedRevision:schedule.series.revision}),'双周规则已更新。')}/></details>
       </section>}
+      {m.managing && schedule && <MeetingChannelPanel groupId={m.groupId} occurrenceId={m.id} schedule={schedule}
+        onChanged={success=>{setMessage(success);setVersion(v=>v+1);}} />}
       <ConfirmDialog open={!!action} title={action==='cancel'?'取消本场组会？':'确认本场已召开？'} confirmLabel="确认" busyLabel="正在保存…" cancelLabel="返回" danger={action==='cancel'} busy={busy}
         onConfirm={()=>void adjust({action})} onCancel={()=>{if(!locked.current)setAction(undefined);}}>
         {action==='cancel'?'取消后将关闭本场安排。':'确认召开后将向本场参与者开放会后提交。'}</ConfirmDialog>
