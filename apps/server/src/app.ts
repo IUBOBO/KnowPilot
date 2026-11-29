@@ -260,6 +260,7 @@ import {
 import { getDummyHash, verifyPassword } from './auth/password.ts';
 import { LoginRateLimiter } from './auth/rate-limit.ts';
 import { listInstances, instanceDetail, editInstance } from './meetings/instances.ts';
+import { registerChannelRoutes } from './meeting-channels/routes.ts';
 import { changeOccurrence, changeRule, createMeetingSeries, managedSchedules, readSchedule } from './meetings/schedule/service.ts';
 import { changeMeetingAccess, createMeetingGroup, listMeetingGroups, listMeetingSubjects } from './meetings/domain.ts';
 import { ruleFor, verifyRouteCoverage } from './auth/routes.ts';
@@ -4192,6 +4193,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   app.get('/api/v1/meetings/:id', c => c.json(instanceDetail(deps.db,c.req.param('id'),c.get('user')!.id)));
   app.patch('/api/v1/meetings/:id', async c => c.json(editInstance(deps.db,c.req.param('id'),c.get('user')!.id,await readJsonObject(c))));
   app.get('/api/v1/meeting-groups/:group/series', c => c.json({items:managedSchedules(deps.db,c.req.param('group'),c.get('user')!.id)}));
+  registerChannelRoutes(app, deps.db, readJsonObject);
   app.post('/api/v1/meeting-groups/:group/series', async c => c.json(createMeetingSeries(deps.db,c.req.param('group'),c.get('user')!.id,await readJsonObject(c)),201));
   app.get('/api/v1/meeting-groups/:group/series/:series', c => c.json(readSchedule(deps.db,c.req.param('group'),c.req.param('series'),c.get('user')!.id)));
   app.patch('/api/v1/meeting-groups/:group/series/:series/rule', async c => c.json(changeRule(deps.db,c.req.param('group'),c.req.param('series'),c.get('user')!.id,await readJsonObject(c))));

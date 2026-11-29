@@ -92,7 +92,10 @@ export function changeRule(db:Db,group:string,id:string,actor:string,body:Record
   });
 }
 export function changeOccurrence(db:Db,group:string,series:string,id:string,actor:string,body:Record<string,unknown>,now=new Date()) {
-  return withWriteTransaction(db,()=>{
+  return withWriteTransaction(db,()=>changeOccurrenceInTransaction(db,group,series,id,actor,body,now));
+}
+export function changeOccurrenceInTransaction(db:Db,group:string,series:string,id:string,actor:string,body:Record<string,unknown>,now=new Date()) {
+    if (!db.isTransaction) throw new Error('组会变更需要写事务');
     assertSeriesManager(db,group,series,actor);
     const row=db.prepare(OCCURRENCE+' WHERE series_id=? AND id=?').get(series,id) as unknown as MeetingOccurrence|undefined;
     if(!row) return missing();
@@ -115,5 +118,4 @@ export function changeOccurrence(db:Db,group:string,series:string,id:string,acto
     db.prepare('UPDATE meeting_occurrences SET status=?,starts_at=?,held_at=?,revision=revision+1 WHERE id=?').run(status,starts,heldAt,id);
     event(db,series,id,actor,status,{before:row.startsAt,after:starts,revision:row.revision+1},now);
     return {...row,status,startsAt:starts,heldAt,revision:row.revision+1};
-  });
 }

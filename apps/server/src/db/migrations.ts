@@ -10,6 +10,8 @@
  *      PRAGMA（如 journal_mode），那些由 db/index.ts 在事务外统一处理。
  */
 
+import { meetingChannelsMigration } from '../meeting-channels/schema.ts';
+
 export interface Migration {
   /** 递增整数，从 1 开始，不允许跳号或复用 */
   version: number;
@@ -1726,4 +1728,5 @@ export const MIGRATIONS: readonly Migration[] = [
       END;
     `,
   },
+  meetingChannelsMigration,
 ];
