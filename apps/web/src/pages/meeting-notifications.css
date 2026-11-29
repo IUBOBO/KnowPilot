@@ -1,0 +1,14 @@
+.meeting-notifications { min-width: 0; overflow-wrap: anywhere; display: grid; gap: .85rem; }
+.meeting-notifications .notification-head, .meeting-notifications .notification-actions {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem .85rem;
+}
+.meeting-notifications .notification-list { list-style: none; padding: 0; margin-block: .75rem; }
+.meeting-notifications .notification-list li { border-block-start: 1px solid var(--line); padding: .8rem 0; }
+.meeting-notifications .notification-list p { margin: .45rem 0; }
+.meeting-notifications .notification-list time, .meeting-notifications .notification-read { color: var(--ink-2); }
+.meeting-notifications .notification-unread { color: var(--ink-emphasis, var(--ink)); font-weight: 650; }
+.meeting-notifications .notification-actions { margin-top: .45rem; }
+.meeting-notifications .notification-preferences { min-inline-size: 0; display: grid; gap: .6rem; border: 1px solid var(--line); }
+.meeting-notifications .notification-preferences div { display: flex; flex-wrap: wrap; gap: .4rem 1rem; }
+.meeting-notifications .notification-preferences input[type="number"] { inline-size: 5rem; }
+.meeting-notifications button { justify-self: start; }

@@ -17,6 +17,7 @@
  */
 import { historyPermissions } from '../meetings/history/routes.ts';
 import { progressPermissions } from '../meetings/progress/routes.ts';
+import { meetingNotificationPermissions } from '../meetings/notifications/routes.ts';
 import { taskPermissions } from '../meetings/tasks/routes.ts';
 import { channelPermissions } from '../meeting-channels/routes.ts';
 import type { Permission } from '@knowpilot/shared';
@@ -40,6 +41,7 @@ export const ROUTE_PERMISSIONS: readonly RoutePermission[] = [
   ...historyPermissions,
   ...progressPermissions,
   {method:'GET',path:'/api/v1/student-workspace',rule:'meeting.access'},
+  ...meetingNotificationPermissions,
   { method: 'GET', path: '/api/v1/meeting-groups/:id/configuration', rule: 'meeting.configure' },
   { method: 'GET', path: '/api/v1/meetings', rule: 'meeting.access' },
   { method: 'GET', path: '/api/v1/meetings/:id', rule: 'meeting.access' },
