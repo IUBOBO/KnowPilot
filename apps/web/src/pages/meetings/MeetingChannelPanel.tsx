@@ -3,7 +3,7 @@ import type { MeetingSchedule } from '@knowpilot/shared';
 import type { ScheduleCandidate } from '../../../../../packages/shared/src/meeting-channel.ts';
 import { apiGet, apiPost, isAbort, toApiError } from '../../api.ts';
 
-interface Props { groupId: string; occurrenceId: string; schedule: MeetingSchedule; onChanged: () => void }
+interface Props { groupId: string; occurrenceId: string; schedule: MeetingSchedule; onChanged: (message: string) => void }
 export function MeetingChannelPanel(props: Props) {
   return <ChannelForm key={props.groupId + '/' + props.occurrenceId} {...props} />;
 }
@@ -33,7 +33,7 @@ function ChannelForm({ groupId, occurrenceId, schedule, onChanged }: Props) {
   async function send(path: string, body: object, success: string) {
     if (lock.current) return;
     lock.current = true; setBusy(true); setError(''); setNote('');
-    try { await apiPost(path, body); setNote(success); setSelected(null); setText(''); setRef(''); await load(); if ('confirmed' in body) onChanged(); }
+    try { await apiPost(path, body); setNote(success); setSelected(null); setText(''); setRef(''); await load(); if ('confirmed' in body) onChanged(success); }
     catch (e) { setError(toApiError(e).message); }
     finally { setBusy(false); lock.current = false; }
   }
