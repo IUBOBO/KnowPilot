@@ -1649,6 +1649,13 @@ export const MIGRATIONS: readonly Migration[] = [
         id INTEGER PRIMARY KEY, actor_id TEXT NOT NULL REFERENCES users(id), group_id TEXT NOT NULL REFERENCES meeting_groups(id),
         action TEXT NOT NULL, target_json TEXT NOT NULL, created_at TEXT NOT NULL
       );
+      CREATE TRIGGER meeting_revoke_user_access AFTER UPDATE OF status,role ON users
+      WHEN NEW.status='disabled' OR OLD.role<>NEW.role
+      BEGIN
+        UPDATE meeting_memberships SET active=0 WHERE user_id=NEW.id;
+        DELETE FROM meeting_mentor_assignments WHERE mentor_id=NEW.id OR student_id=NEW.id;
+        DELETE FROM meeting_series_managers WHERE user_id=NEW.id;
+      END;
       CREATE VIEW meeting_subject_access AS
         SELECT m.group_id,m.user_id AS student_id,m.user_id AS viewer_id,'owner' AS relationship
           FROM meeting_memberships m JOIN users u ON u.id=m.user_id AND u.status='active'

@@ -29,9 +29,21 @@ export function listMeetingGroups(db: Db, user: AuthUser): MeetingGroup[] {
   return db.prepare(sql).all(...(user.role === 'admin' ? [] : [user.id])) as unknown as MeetingGroup[];
 }
 export function listMeetingSubjects(db: Db, viewerId: string, group: string): MeetingSubject[] {
+  if (!db.prepare('SELECT 1 FROM meeting_subject_access WHERE viewer_id=? AND group_id=?').get(viewerId,group)) missing();
   return db.prepare('SELECT group_id AS groupId,student_id AS studentId,relationship FROM meeting_subject_access WHERE viewer_id=? AND group_id=? ORDER BY student_id')
     .all(viewerId,group) as unknown as MeetingSubject[];
 }
+
+/**
+ * The repository projects stored rows as r(group_id, owner_id, mentor_visible).
+ * mentor_visible must be derived from the persisted publication state in SQL.
+ * Bind only the authenticated viewer id; the query filters candidates before fetching content.
+ */
+export const MEETING_RECORD_VISIBLE = `EXISTS (
+  SELECT 1 FROM meeting_subject_access a
+   WHERE a.group_id=r.group_id AND a.student_id=r.owner_id AND a.viewer_id=?
+     AND (a.relationship='owner' OR r.mentor_visible=1)
+)`;
 
 export function assertActiveMeetingMember(db: Db, group: string, userId: string): void {
   if (!db.prepare("SELECT 1 FROM meeting_memberships m JOIN users u ON u.id=m.user_id WHERE m.group_id=? AND m.user_id=? AND m.active=1 AND u.status='active'").get(group,userId)) missing();
@@ -66,8 +78,12 @@ export function changeMeetingAccess(db: Db, actor: string, group: string, body: 
       case 'membership': {
         const user = db.prepare('SELECT status FROM users WHERE id=?').get(change.userId);
         if (!user || (change.enabled && user.status !== 'active')) missing();
-        db.prepare('INSERT INTO meeting_memberships VALUES (?,?,?) ON CONFLICT(group_id,user_id) DO UPDATE SET active=excluded.active')
-          .run(group,change.userId,Number(change.enabled));
+        if (change.enabled) {
+          db.prepare('INSERT INTO meeting_memberships VALUES (?,?,1) ON CONFLICT(group_id,user_id) DO UPDATE SET active=1')
+            .run(group,change.userId);
+        } else {
+          db.prepare('UPDATE meeting_memberships SET active=0 WHERE group_id=? AND user_id=?').run(group,change.userId);
+        }
         if (!change.enabled) {
           db.prepare('DELETE FROM meeting_series_managers WHERE group_id=? AND user_id=?').run(group,change.userId);
           db.prepare('DELETE FROM meeting_mentor_assignments WHERE group_id=? AND (mentor_id=? OR student_id=?)').run(group,change.userId,change.userId);

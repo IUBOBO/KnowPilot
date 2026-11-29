@@ -15,6 +15,7 @@
     "verify-citations": "node --import tsx src/agent/citations-check.ts",
     "verify-live": "node --import tsx src/agent/live-tools-check.ts",
     "verify-upload": "node --import tsx src/uploads/upload-check.ts",
+    "verify-meeting-domain": "node --import tsx src/meetings/domain-check.ts",
     "verify-document-ingest-jobs": "node --import tsx src/documents/ingest-jobs-check.ts",
     "verify-tables": "node --env-file-if-exists=../../.env --import tsx src/documents/table-check.ts",
     "verify-organize": "node --import tsx src/organize/organize-check.ts",
