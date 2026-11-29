@@ -6,6 +6,8 @@ import { runTwoMeetingCycles } from './two-meeting-cycles.mjs';
 import { submitCycleProgress } from './submit-cycle-progress.mjs';
 
 const quote='Second observation: three samples were repeated and one met the threshold.';
+const manual='请复核下一轮试验条件。';
+let firstEndpoint;
 let turns=0;
 function configure(models) {
   models.streamSimple=(model,context)=>{
@@ -16,9 +18,12 @@ function configure(models) {
     const first=rows.find(s=>s.preview.includes('First observation:'));
     const second=rows.find(s=>s.preview.includes('Second observation:'));
     assert(first && second && first.source!==second.source);
-    if(turns===2)assert(context.messages.some(m=>m.role==='toolResult' && JSON.stringify(m.content).includes(quote)));
-    const spec=turns===1?{name:'read_record_source',arguments:{source:second.source}}:
-      {name:'submit_record_draft',arguments:{items:[{field:'fact',source:second.source,text:quote,excerpt:quote,offset:0}]}};
+    const history=rows.find(s=>s.kind==='history'&&s.preview===manual);
+    assert(history);
+    if(turns===2)assert(context.messages.some(m=>m.role==='toolResult' && JSON.stringify(m.content).includes(manual)));
+    if(turns===3)assert(context.messages.some(m=>m.role==='toolResult' && JSON.stringify(m.content).includes(quote)));
+    const spec=turns===1?{name:'read_record_source',arguments:{source:history.source}}:turns===2?{name:'read_record_source',arguments:{source:second.source}}:
+      {name:'submit_record_draft',arguments:{items:[{field:'fact',source:second.source,text:quote,excerpt:quote,offset:0},{field:'question',source:history.source,text:manual,excerpt:manual,offset:0}]}};
     const stream=createAssistantMessageEventStream();
     const message={role:'assistant',api:model.api,provider:model.provider,model:model.id,timestamp:Date.now(),stopReason:'toolUse',
       content:[{type:'toolCall',id:'fixture-'+turns,...spec}],usage:{input:30,output:20,cacheRead:0,cacheWrite:0,totalTokens:50,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}};
@@ -26,7 +31,16 @@ function configure(models) {
   };
 }
 await runTwoMeetingCycles(async ctx=>{
-  const {student,config,db,id,index}=ctx;
+  const {student,mentor,config,db,id,index}=ctx;
+  const endpoint='/api/v1/meetings/'+id+'/confirmed-record/student-a';
+  const versions=async()=>{const response=await mentor.request.get(endpoint);assert.equal(response.status(),200);return (await response.json()).versions;};
+  async function confirm(){
+    assert.deepEqual(await versions(),[]);
+    await student.getByRole('button',{name:'确认个人记录'}).click();
+    await student.getByRole('button',{name:'确认保存正式版本'}).click();
+    await student.getByText('正式记录已保存。').waitFor();
+    return (await versions())[0];
+  }
   if(index===1){config.deepseekApiKey='offline-fixture';config.modelBaseUrl='https://fixture.invalid';}
   await submitCycleProgress(ctx);
   const panel=student.locator('section').filter({has:student.getByRole('heading',{name:'个人组会记录草稿'})});
@@ -36,7 +50,7 @@ await runTwoMeetingCycles(async ctx=>{
     await panel.getByLabel('当前问题内容').fill('请复核下一轮试验条件。');
     await panel.getByRole('button',{name:'保存记录草稿'}).click();
     await panel.getByText('私人记录草稿已保存。').waitFor();
-    assert.equal(turns,0);
+    assert.equal(turns,0);firstEndpoint=endpoint;assert.equal((await confirm()).items[0].text,manual);
   }else{
     await panel.getByRole('checkbox').check();
     await panel.getByRole('button',{name:'整理为记录草稿'}).click();
@@ -50,10 +64,25 @@ await runTwoMeetingCycles(async ctx=>{
     const block=JSON.parse(file.blocks_json).find(b=>b.index===a.block);
     assert.equal(a.page,2);assert.equal(a.page,block.page);
     assert.equal(block.text.slice(a.offset,a.offset+a.excerpt.length),quote);
-    assert.equal(turns,2);
+    assert.equal(turns,3);
+    const version=await confirm();
+    assert.equal(version.items[0].anchor.page,2);assert.equal(version.items[1].anchor.kind,'history');
+    const original=()=>db.prepare('SELECT id,items_json FROM meeting_record_versions ORDER BY id').all();
+    const bytes=original();
+    const sub='/api/v1/meetings/'+id+'/submissions/student-a';
+    const rev=(await (await student.request.get(sub)).json()).revision;
+    assert.equal((await student.request.post(sub+'/materials/'+file.id,{data:{action:'remove',revision:rev}})).status(),200);
+    const masked=(await versions())[0].items;
+    assert.equal(masked[0].unavailable,true);assert.equal(masked[0].anchor,null);
+    assert(!JSON.stringify(masked).includes(quote));assert.equal(masked[1].text,manual);
+    assert.equal((await student.request.post(firstEndpoint+'/withdraw',{data:{reason:'合成撤回',revision:1}})).status(),200);
+    const both=(await versions())[0].items;
+    assert(both.every(i=>i.unavailable && i.anchor===null));
+    assert(!JSON.stringify(both).includes(manual));assert.deepEqual(original(),bytes);
     const out=resolve(process.env.KP_UI_ARTIFACTS??'tmp/two-cycle-records');
     await mkdir(out,{recursive:true});
-    await panel.screenshot({path:join(out,'two-cycle-pdf-anchor.png'),animations:'disabled'});
+    await student.reload(); await student.getByRole('heading',{name:'已确认的个人记录'}).waitFor();
+    await student.getByRole('heading',{name:'已确认的个人记录'}).locator('xpath=ancestor::section[1]').screenshot({path:join(out,'two-cycle-formal-records.png'),animations:'disabled'});
   }
 },configure);
-console.log('PASS offline two-cycle records: manual entry then two-turn Pi tool call with distinct source IDs and verified physical PDF page 2 anchor');
+console.log('PASS offline two-cycle records: manual entry then confirmed manual history, scoped Pi reads, independent masking of withdrawn PDF and formal history with byte-identical versions');
