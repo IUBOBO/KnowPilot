@@ -1,0 +1,37 @@
+import {useEffect,useState} from 'react';
+import {Link} from 'react-router-dom';
+import type {StudentWorkspace,StudentMeetingRow} from '@knowpilot/shared';
+import {useAuth} from '../auth.tsx';
+import {apiGet,isAbort,toApiError} from '../api.ts';
+import './student-workspace.css';
+
+const labels={planned:'计划中',rescheduled:'已改期',cancelled:'已取消',held:'已召开'};
+const when=(iso:string,zone:string)=>new Date(iso).toLocaleString('zh-CN',{timeZone:zone});
+const state=(m:StudentMeetingRow)=>m.draftReady?'草稿待本人核对':m.version?'已确认第 '+m.version+' 版':m.submission==='submitted'?'已提交，尚未确认':m.submission==='draft'?'会后提交草稿':m.canSubmit?'可填写会后提交':'无会后提交';
+const record=(m:StudentMeetingRow,owner:string)=>'/meetings/'+encodeURIComponent(m.id)+'/submissions/'+encodeURIComponent(owner);
+export default function StudentWorkspacePage(){
+  const {user}=useAuth(),owner=user?.id,member=user?.role==='member';
+  const [data,setData]=useState<StudentWorkspace>(),[group,setGroup]=useState(''),[error,setError]=useState(''),[retry,setRetry]=useState(0);
+  useEffect(()=>{if(!member||!owner)return;
+    const ac=new AbortController();setData(undefined);setError('');
+    apiGet<StudentWorkspace>('/api/v1/student-workspace',ac.signal,{cache:'no-store'}).then(view=>{if(!ac.signal.aborted&&view.ownerId===owner)setData(view);})
+      .catch(e=>{if(!isAbort(e))setError(toApiError(e).message);});return()=>ac.abort();
+  },[owner,member,retry]);
+  if(!member)return <section><h1>我的科研工作区</h1><p role="alert">学生本人可访问此工作区。</p></section>;
+  const g=data?.groups.find(link=>link.id===group)??data?.groups[0];
+  const work=g?.meetings.filter(m=>m.status==='held'&&(m.canSubmit||m.submission!=='none'))??[];
+  const upcoming=g?.meetings.filter(m=>(m.status==='planned'||m.status==='rescheduled')&&Date.parse(m.startsAt)>=Date.now()).sort((a,b)=>a.startsAt.localeCompare(b.startsAt))??[];
+  return <section className="student-workspace"><div className="page-head"><h1>我的科研工作区</h1></div>
+    {error?<p role="alert">{error} <button onClick={()=>setRetry(n=>n+1)}>重新加载工作区</button></p>:!data?<p role="status">正在读取本人组会和进展…</p>:!g?<p>尚未加入课题组，暂无个人组会和周期进展。</p>:<>
+    <label>我的课题组 <select value={g.id} onChange={e=>setGroup(e.target.value)}>{data.groups.map(x=><option value={x.id} key={x.id}>{x.name}</option>)}</select></label>
+    {!g.active&&<p>已离组，本人的历史记录可供回看。</p>}
+    <div className="student-overview"><section className="card"><h2>下一场组会</h2>{upcoming[0]?<><strong>{upcoming[0].title}</strong><p>{when(upcoming[0].startsAt,upcoming[0].timeZone)} · {labels[upcoming[0].status]}</p>
+    <Link to={'/meetings/'+upcoming[0].id}>查看组会安排</Link></>:<p>暂无后续安排。</p>}<p>组会准备报告待接入。</p></section>
+    <section className="card"><h2>科研待办</h2><p>待处理 {g.tasks.active} 项，其中阻塞 {g.tasks.blocked} 项；已报告完成 {g.tasks.reported} 项。</p><Link to={'/research-tasks?'+new URLSearchParams({group:g.id,owner:data.ownerId})}>查看我的待办</Link></section></div>
+    <section className="card"><h2>会后提交与个人记录</h2>{!work.length?<p>尚无开放提交或已保存的会后记录。</p>:<ul>{work.map(m=><li key={m.id}><div><strong>{m.title} · 第 {m.sequence+1} 场</strong><p>{when(m.startsAt,m.timeZone)} · {state(m)}{!m.canSubmit?' · 只读':''}</p></div>
+      <Link to={record(m,data.ownerId)+(m.draftReady?'#personal-record-draft':'')}>{m.draftReady?'核对个人草稿':m.submission==='submitted'?'查看记录与导师反馈':m.canSubmit?'填写会后提交':'回看会后提交'}</Link></li>)}</ul>}</section>
+    <section className="card"><h2>周期科研进展</h2>{!g.series.length?<p>暂无组会系列。</p>:<ul>{g.series.map(s=><li key={s.id}><div><strong>{s.title}</strong><p>{s.cycle?'第 '+(s.cycle.sequence+1)+' 周期 · '+(s.updates?'已更新 '+s.updates+' 次':'尚未更新'):'首轮周期尚未开始'}{s.updatedAt?' · 最近更新 '+new Date(s.updatedAt).toLocaleString():''}</p></div>
+      {s.cycle&&<Link to={'/research-progress?'+new URLSearchParams({series:s.id,owner:data.ownerId,sequence:String(s.cycle.sequence)})}>{g.active?'查看或更新进展':'回看周期进展'}</Link>}</li>)}</ul>}</section>
+    <section className="card"><h2>个人历史</h2><Link to={'/research-history?'+new URLSearchParams({group:g.id,owner:data.ownerId})}>查看个人成长档案</Link>{work.some(m=>m.version)?<ul>{work.filter(m=>m.version).map(m=><li key={m.id}><Link to={record(m,data.ownerId)+'#record-'+m.versionId}>{m.title} · 第 {m.sequence+1} 场 · 已确认第 {m.version} 版</Link></li>)}</ul>:<p>暂无已确认的个人记录。</p>}</section>
+    </>}</section>;
+}

@@ -21,7 +21,7 @@ function Changes({previous,current}:{previous:ConfirmedMeetingVersion;current:Co
     {!added.length&&!removed.length&&<p>可见字段内容相同。</p>}
     {[...previous.items,...current.items].some(i=>i.unavailable)&&<p>已撤回来源的内容不参与比较。</p>}</details>;
 }
-export function ConfirmedMeetingRecord({occ,owner,draft,locked=false}:{occ:string;owner:string;draft?:MeetingRecordDraft|null|undefined;locked?:boolean}){
+export function ConfirmedMeetingRecord({occ,owner,draft,locked=false,onReloadDraft}:{occ:string;owner:string;draft?:MeetingRecordDraft|null|undefined;locked?:boolean;onReloadDraft?:()=>void}){
   const url='/api/v1/meetings/'+encodeURIComponent(occ)+'/confirmed-record/'+encodeURIComponent(owner);
   const [openHistory,setOpenHistory]=useState<Set<string>>(new Set());
   const [view,setView]=useState<ConfirmedMeetingView>(),[error,setError]=useState(''),[message,setMessage]=useState('');
@@ -44,7 +44,7 @@ export function ConfirmedMeetingRecord({occ,owner,draft,locked=false}:{occ:strin
     finally{lock.current=false;setBusy(false);}
   }
   function begin(a:'confirm'|'withdraw'){setAction(a);setReason('');setMessage('');setError('');}
-  return <section className="card"><h2>已确认的个人记录</h2>{error&&<p role="alert">{error} <button onClick={()=>{setError('');setAction(undefined);setReload(n=>n+1);}}>重新读取正式记录</button></p>}{message&&<p role="status">{message}</p>}
+  return <section className="card"><h2>已确认的个人记录</h2>{error&&<p role="alert">{error} <button onClick={()=>{setError('');setAction(undefined);setReload(n=>n+1);onReloadDraft?.();}}>重新读取正式记录</button></p>}{message&&<p role="status">{message}</p>}
     {!view&&!error&&<p>正在读取正式记录…</p>}{view?.versions.length===0&&<p>尚无本人确认的记录。</p>}
     {view?.versions.map((v,i)=><details key={v.id} id={'record-'+v.id} open={i===0||window.location.hash==='#record-'+v.id} onToggle={e=>{
       const visible=e.currentTarget.open;
