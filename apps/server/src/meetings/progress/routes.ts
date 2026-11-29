@@ -3,8 +3,8 @@ import { bodyLimit } from 'hono/body-limit';
 import { AppError,type AuthUser } from '@knowpilot/shared';
 import { analyzeProgress,previewProgressAnalysis } from '../../agent/meeting/progress-analyzer.ts';
 import type { KnowledgeDeps } from '../../knowledge/generate.ts';
-import { assertCurrent,subject } from './cycles.ts';
-import { progressOptions,readCycle,readProgressFile,saveProgress,withdrawProgress,type TaskReader } from './service.ts';
+import { assertCurrent } from './cycles.ts';
+import { getProgressOriginal,progressOptions,readCycle,readProgressFile,saveProgress,withdrawProgress,type TaskReader } from './service.ts';
 
 type Env={Variables:{requestId:string;user:AuthUser|null}};
 const base='/api/v1/research-progress';
@@ -42,13 +42,10 @@ export function registerProgressRoutes(app:Hono<Env>,deps:KnowledgeDeps,tasks:Ta
   });
   app.post(cycle+'/:update/withdraw',async c=>{const {series,seq,actor}=mine(c);const body=await readObject(c);withdrawProgress(deps.db,series,seq,actor,c.req.param('update')!,Number(body.revision),clock());return c.json({withdrawn:true});});
   app.get(cycle+'/:update/materials/:file',c=>{
-    const {series,seq,owner,actor}=ctx(c);subject(deps.db,series,owner,actor);
-    const file=deps.db.prepare(`SELECT m.name,m.content FROM progress_material_links m JOIN research_progress_updates p ON p.id=m.update_id
-      WHERE p.series_id=? AND p.sequence_no=? AND p.owner_id=? AND p.id=? AND p.state='visible' AND m.id=? AND m.status<>'withdrawn'`)
-      .get(series,seq,owner,c.req.param('update')!,c.req.param('file')!);
-    if(!(file?.content instanceof Uint8Array))throw new AppError('not_found','原件不可访问。');
-    return new Response(new Uint8Array(file.content),{headers:{'Content-Type':'application/octet-stream','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
-      'Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(String(file.name))}});
+    const {series,seq,owner,actor}=ctx(c);
+    const file=getProgressOriginal(deps.db,series,seq,owner,actor,c.req.param('update')!,c.req.param('file')!);
+    return new Response(file.content,{headers:{'Content-Type':'application/octet-stream','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',
+      'Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(file.name).replaceAll("'","%27")}});
   });
   app.get(base+'/analysis/:id',c=>c.json(previewProgressAnalysis(deps,c.req.param('id')!,c.get('user')!.id)));
   app.post(base+'/analysis/:id',async c=>c.json(await analyzeProgress(deps,c.req.param('id')!,c.get('user')!.id,await readObject(c))));

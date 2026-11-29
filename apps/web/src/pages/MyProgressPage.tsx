@@ -38,7 +38,7 @@ function Progress({series,owner,seq}:{series:string;owner:string;seq:number}){
       <label>补充材料（可选）<input ref={input} type="file" multiple accept=".pdf,.docx,.md,.txt" onChange={e=>setFiles(Array.from(e.target.files??[]))}/></label>
       {data.taskOptions.length>0&&<fieldset><legend>关联任务（可选）</legend>{data.taskOptions.map(t=><label key={t.id}><input type="checkbox" checked={tasks.includes(t.id)} onChange={e=>setTasks(e.target.checked?[...tasks,t.id]:tasks.filter(i=>i!==t.id))}/>{t.title}</label>)}</fieldset>}
       <button disabled={busy} type="submit">{draft?'保存修改':'提交进展'}</button>{draft&&<button type="button" onClick={()=>edit()}>取消编辑</button>}</form>}
-    {data&&<><h2>周期内更新</h2>{!data.updates.some(x=>x.state==='visible')&&<p>尚未更新。周期内可自愿提交进展。</p>}
+    {data&&<><h2>第 {seq+1} 周期更新</h2>{data.cycle&&<p><time dateTime={data.cycle.startsAt}>{new Date(data.cycle.startsAt).toLocaleString()}</time> 至 <time dateTime={data.cycle.endsAt}>{new Date(data.cycle.endsAt).toLocaleString()}</time></p>}{!data.updates.some(x=>x.state==='visible')&&<p>尚未更新。周期内可自愿提交进展。</p>}
       {data.updates.map(x=><article key={x.id}><h3>{x.state==='withdrawn'?'已撤回':'科研进展'}</h3><p>最近更新 <time dateTime={x.updatedAt}>{new Date(x.updatedAt).toLocaleString()}</time> · 版本 {x.revision}</p>
       {x.state==='visible'&&<><p style={{whiteSpace:'pre-wrap'}}>{x.text}</p>{x.links.map(l=><p key={l}><a href={l} rel="noreferrer" target="_blank">{l}</a>（学生提供，访问状态未核验）</p>)}
       {x.materials.map(f=><p key={f.id}><a href={url+'/'+x.id+'/materials/'+f.id}>{f.name}</a> · {materialState[f.status]} {f.error}</p>)}

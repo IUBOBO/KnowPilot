@@ -3,11 +3,23 @@ import { extname } from 'node:path';
 import { AppError, PRIVATE_MATERIAL_MAX_BYTES } from '@knowpilot/shared';
 import type { Db } from '../../db/index.ts';
 import { withWriteTransaction } from '../../db/index.ts';
-import { assertCurrent, currentCycle, subject } from './cycles.ts';
+import { assertCurrent, currentCycle, cycleForSequence, subject } from './cycles.ts';
 
 const invalid=(message:string)=>new AppError('invalid_argument',message);
 const conflict=()=>new AppError('invalid_argument','进展已变化，请重新读取。',{httpStatus:409});
 const absent=()=>new AppError('not_found','找不到可访问的进展。');
+function readSnapshot<T>(db:Db,read:()=>T):T {
+  if(db.isTransaction)return read();
+  db.exec('BEGIN');
+  try {
+    const result=read();
+    db.exec('COMMIT');
+    return result;
+  } catch(error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
 export type TaskReader=(db:Db,group:string,owner:string,actor:string)=>{id:string;title:string}[];
 export type ProgressFile={name:string;ext:string;hash:string;bytes:Buffer};
 export async function readProgressFile(file:File):Promise<ProgressFile>{
@@ -27,14 +39,17 @@ function declaredLinks(raw:unknown){
   });
 }
 export function progressOptions(db:Db,viewer:string,now:Date){
-  return db.prepare(`SELECT s.id,s.title,a.student_id AS ownerId,u.display_name AS ownerName,a.relationship
+  return readSnapshot(db,()=>db.prepare(`SELECT s.id,s.title,a.student_id AS ownerId,u.display_name AS ownerName,a.relationship
     FROM meeting_series s JOIN meeting_series_scopes g ON g.id=s.id JOIN meeting_subject_access a ON a.group_id=g.group_id
     JOIN meeting_memberships m ON m.group_id=g.group_id AND m.user_id=a.student_id
     JOIN users u ON u.id=a.student_id AND u.role='member'
     WHERE a.viewer_id=? AND (m.active=1 OR EXISTS(SELECT 1 FROM research_progress_updates p WHERE p.series_id=s.id AND p.owner_id=a.student_id))
-    ORDER BY s.title,u.display_name`).all(viewer).map(r=>({...r,cycle:currentCycle(db,String(r.id),String(r.title),now), history:db.prepare("SELECT DISTINCT sequence_no FROM research_progress_updates WHERE series_id=? AND owner_id=? AND (state='visible' OR owner_id=?) ORDER BY sequence_no DESC").all(String(r.id),String(r.ownerId),viewer).map(x=>Number(x.sequence_no))}));
+    ORDER BY s.title,u.display_name`).all(viewer).map(r=>({...r,cycle:currentCycle(db,String(r.id),String(r.title),now), history:db.prepare("SELECT DISTINCT sequence_no FROM research_progress_updates WHERE series_id=? AND owner_id=? AND (state='visible' OR owner_id=?) ORDER BY sequence_no DESC").all(String(r.id),String(r.ownerId),viewer).map(x=>Number(x.sequence_no))})));
 }
 export function readCycle(db:Db,series:string,seq:number,owner:string,viewer:string,now:Date,taskReader:TaskReader){
+  return readSnapshot(db,()=>readCycleInSnapshot(db,series,seq,owner,viewer,now,taskReader));
+}
+function readCycleInSnapshot(db:Db,series:string,seq:number,owner:string,viewer:string,now:Date,taskReader:TaskReader){
   const scope=subject(db,series,owner,viewer);
   const cycle=currentCycle(db,series,String(scope.title),now);
   const canWrite=viewer===owner&&scope.active===1&&cycle?.sequence===seq;
@@ -47,7 +62,18 @@ export function readCycle(db:Db,series:string,seq:number,owner:string,viewer:str
     materials:db.prepare("SELECT id,name,status,error,bytes FROM progress_material_links WHERE update_id=? AND status<>'withdrawn' ORDER BY rowid").all(String(r.id)),
     analysis:db.prepare('SELECT summary,created_at AS createdAt FROM research_progress_analysis WHERE update_id=? AND revision=?').get(String(r.id),Number(r.revision))??null,
   }));
-  return {canWrite,canWithdraw:viewer===owner && scope.active===1,cycle,updates,taskOptions:canWrite?taskReader(db,String(scope.groupId),owner,viewer):[]};
+  return {canWrite,canWithdraw:viewer===owner && scope.active===1,
+    cycle:cycle?.sequence===seq?cycle:cycleForSequence(db,series,String(scope.title),seq),updates,taskOptions:canWrite?taskReader(db,String(scope.groupId),owner,viewer):[]};
+}
+export function getProgressOriginal(db:Db,series:string,seq:number,owner:string,viewer:string,update:string,id:string){
+  return readSnapshot(db,()=>{
+    subject(db,series,owner,viewer);
+    const file=db.prepare(`SELECT m.name,m.content FROM progress_material_links m JOIN research_progress_updates p ON p.id=m.update_id
+      WHERE p.series_id=? AND p.sequence_no=? AND p.owner_id=? AND p.id=? AND p.state='visible' AND m.id=? AND m.status<>'withdrawn'`)
+      .get(series,seq,owner,update,id);
+    if(!(file?.content instanceof Uint8Array))throw absent();
+    return {name:String(file.name),content:new Uint8Array(file.content)};
+  });
 }
 export function saveProgress(db:Db,series:string,sequence:number,actor:string,body:Record<string,unknown>,files:ProgressFile[],tasks:TaskReader,now=new Date()){
   const text=body.text;
