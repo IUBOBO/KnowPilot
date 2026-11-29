@@ -1699,4 +1699,31 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 43,
+    name: 'meeting-participant-snapshots',
+    sql: `
+      ALTER TABLE meeting_occurrences ADD COLUMN submission_open INTEGER NOT NULL DEFAULT 0
+        CHECK(submission_open IN (0,1) AND (submission_open=0 OR status='held'));
+      CREATE TABLE meeting_participants (
+        occurrence_id TEXT NOT NULL REFERENCES meeting_occurrences(id), user_id TEXT NOT NULL REFERENCES users(id),
+        display_name TEXT NOT NULL, included INTEGER NOT NULL CHECK(included IN (0,1)),
+        origin TEXT NOT NULL CHECK(origin IN ('generated','migration','invited')), PRIMARY KEY(occurrence_id,user_id)
+      );
+      CREATE INDEX meeting_participants_user ON meeting_participants(user_id,occurrence_id);
+      INSERT INTO meeting_participants
+        SELECT o.id,u.id,u.display_name,1,'migration' FROM meeting_occurrences o
+        JOIN meeting_series_scopes s ON s.id=o.series_id JOIN meeting_memberships m ON m.group_id=s.group_id AND m.active=1
+        JOIN users u ON u.id=m.user_id AND u.status='active' WHERE o.status IN ('planned','rescheduled');
+      CREATE TRIGGER meeting_snapshot_on_create AFTER INSERT ON meeting_occurrences BEGIN
+        INSERT INTO meeting_participants SELECT NEW.id,u.id,u.display_name,1,'generated'
+          FROM meeting_series_scopes s JOIN meeting_memberships m ON m.group_id=s.group_id AND m.active=1
+          JOIN users u ON u.id=m.user_id AND u.status='active' WHERE s.id=NEW.series_id;
+      END;
+      CREATE TRIGGER meeting_open_after_hold AFTER UPDATE OF status ON meeting_occurrences
+        WHEN NEW.status='held' AND OLD.status<>'held' BEGIN
+        UPDATE meeting_occurrences SET submission_open=1 WHERE id=NEW.id;
+      END;
+    `,
+  },
 ];
