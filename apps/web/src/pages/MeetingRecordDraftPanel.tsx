@@ -2,8 +2,9 @@ import { useEffect,useRef,useState } from 'react';
 import { RECORD_FIELDS,RECORD_LABELS,type RecordDraftView,type RecordItem,type RecordField } from '@knowpilot/shared';
 import { apiGet,apiPut,apiPost,isAbort,toApiError } from '../api.ts';
 
+import { ConfirmedMeetingRecord } from './ConfirmedMeetingRecord.tsx';
 type Line={field:RecordField;text:string;originalIndex?:number};
-export function MeetingRecordDraftPanel({occ,materialsUrl,materialState}:{occ:string;materialsUrl:string;materialState:string}){
+export function MeetingRecordDraftPanel({occ,owner,materialsUrl,materialState}:{occ:string;owner:string;materialsUrl:string;materialState:string}){
   const url='/api/v1/meetings/'+encodeURIComponent(occ)+'/record-draft';
   const [view,setView]=useState<RecordDraftView>(),[lines,setLines]=useState<Line[]>([]);
   const [consent,setConsent]=useState(false),[error,setError]=useState(''),[note,setNote]=useState('');
@@ -57,6 +58,7 @@ export function MeetingRecordDraftPanel({occ,materialsUrl,materialState}:{occ:st
         })}<button disabled={lines.length>=40} onClick={()=>edit([...lines,{field,text:''}])}>添加{RECORD_LABELS[field]}</button></div>)}
       <button disabled={lines.some(l=>!l.text.trim())} onClick={()=>void submit(false)}>保存记录草稿</button></fieldset>
       {busy&&<p role="status">正在处理…</p>}</>}
+    <ConfirmedMeetingRecord occ={occ} owner={owner} draft={view?.draft} locked={busy||dirty||!view}/>
   </section>;
 }
 function Source({item,url}:{item:RecordItem;url:string}){
