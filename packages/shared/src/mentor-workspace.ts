@@ -31,7 +31,7 @@ export interface MentorCycleSummary {
 export interface MentorMemberSummary {
   subject: TaskSubject;
   recent: MentorSubmission | null;
-  upcoming: (MentorMeeting & {preparation:{revision:number;createdAt:string}|null}) | null;
+  upcoming: (MentorMeeting & {questions:import('./meeting-preparation.ts').PrepItem[];preparation:{revision:number;createdAt:string}|null}) | null;
   cycles: MentorCycleSummary[];
   awaitingReview: { id: string; title: string; revision: number }[];
 }

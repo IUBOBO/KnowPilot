@@ -1,3 +1,4 @@
+import {cohortQuestions} from '../preparation/service.ts';
 import { AppError, type MentorMemberProfile, type MentorMemberSummary, type MentorWorkspace, type TaskSubject } from '@knowpilot/shared';
 import type { Db } from '../../db/index.ts';
 import { currentCycle } from '../progress/cycles.ts';
@@ -13,7 +14,7 @@ const participating = `FROM meeting_series_scopes scope
   JOIN meeting_occurrences o ON o.series_id=s.id
   JOIN meeting_participants p ON p.occurrence_id=o.id AND p.included=1`;
 
-function summary(db: Db, subject: TaskSubject, now: Date): MentorMemberSummary {
+function summary(db: Db, subject: TaskSubject, now: Date, actor:string): MentorMemberSummary {
   const { groupId, owner } = subject;
   const at = now.toISOString();
   const recent = db.prepare(`SELECT o.id,s.title,o.starts_at AS startsAt,sub.submitted_at AS submittedAt,
@@ -24,7 +25,7 @@ function summary(db: Db, subject: TaskSubject, now: Date): MentorMemberSummary {
       AND NOT EXISTS(SELECT 1 FROM meeting_record_revocations withdrawn WHERE withdrawn.version_id=v.id)
     WHERE scope.group_id=? AND p.user_id=? AND o.status='held' AND o.held_at<=?
     ORDER BY o.starts_at DESC,o.id LIMIT 1`).get(groupId, owner, at);
-  const upcoming = db.prepare(`SELECT o.id,s.title,o.starts_at AS startsAt ${participating}
+  const upcoming = db.prepare(`SELECT o.id,o.series_id,s.title,o.starts_at AS startsAt ${participating}
     WHERE scope.group_id=? AND p.user_id=? AND o.status IN ('planned','rescheduled') AND o.starts_at>=?
     ORDER BY o.starts_at,o.id LIMIT 1`).get(groupId, owner, at);
   const series = db.prepare(`SELECT s.id,s.title FROM meeting_series s JOIN meeting_series_scopes scope ON scope.id=s.id
@@ -49,7 +50,7 @@ function summary(db: Db, subject: TaskSubject, now: Date): MentorMemberSummary {
     .map(row => ({ id: String(row.id), title: String(row.title), revision: Number(row.revision) }));
   return {
     subject, cycles, awaitingReview,
-    upcoming: upcoming ? { id: String(upcoming.id), title: String(upcoming.title), startsAt: String(upcoming.startsAt), preparation:(db.prepare('SELECT revision,created_at AS createdAt FROM meeting_preparation_versions WHERE occurrence_id=? AND owner_id=? ORDER BY revision DESC LIMIT 1').get(String(upcoming.id),subject.owner) as unknown as {revision:number;createdAt:string}|undefined)??null } : null,
+    upcoming: upcoming ? { id: String(upcoming.id), title: String(upcoming.title), startsAt: String(upcoming.startsAt), questions:cohortQuestions(db,groupId,owner,actor,String(upcoming.series_id),now),preparation:(db.prepare('SELECT revision,created_at AS createdAt FROM meeting_preparation_versions WHERE occurrence_id=? AND owner_id=? ORDER BY revision DESC LIMIT 1').get(String(upcoming.id),subject.owner) as unknown as {revision:number;createdAt:string}|undefined)??null } : null,
     recent: recent ? { id: String(recent.id), title: String(recent.title), startsAt: String(recent.startsAt),
       submittedAt: typeof recent.submittedAt === 'string' ? recent.submittedAt : null,
       record: recent.recordId ? { id: String(recent.recordId), revision: Number(recent.revision) } : null } : null,
@@ -75,7 +76,7 @@ function subjectOf(row: Record<string, unknown>): TaskSubject {
 export function mentorWorkspace(db: Db, actor: string, now: Date): MentorWorkspace {
   return withSnapshot(db, () => {
     const subjects = db.prepare(assignments + ' ORDER BY g.name,g.id,u.display_name,u.id').all(actor);
-    return { members: subjects.map(row => summary(db, subjectOf(row), now)) };
+    return { members: subjects.map(row => summary(db, subjectOf(row), now,actor)) };
   });
 }
 
@@ -83,7 +84,7 @@ export function mentorMemberProfile(db: Db, actor: string, group: string, owner:
   return withSnapshot(db, () => {
     const subject = db.prepare(assignments + ' AND access.group_id=? AND access.student_id=?').get(actor, group, owner);
     if (!subject) throw new AppError('not_found', '找不到可指导的成员。');
-    const member = summary(db, subjectOf(subject), now);
+    const member = summary(db, subjectOf(subject), now,actor);
     const pending = db.prepare(`SELECT o.id,s.title,o.starts_at AS startsAt,v.id AS version,v.revision,count(*) AS count ${participating}
       JOIN meeting_submissions sub ON sub.occurrence_id=o.id AND sub.owner_id=p.user_id AND sub.state='submitted'
       JOIN meeting_record_versions v ON v.occurrence_id=sub.occurrence_id AND v.owner_id=sub.owner_id
