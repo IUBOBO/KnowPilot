@@ -17,7 +17,7 @@ export function parseHistoryAnnotation(input:Record<string,unknown>):HistoryAnno
 export interface HistoryEvent {id:string;kind:'meeting'|'record'|'feedback'|'task'|'progress'|'question';at:string;title:string;detail:string;href:string|null}
 export interface HistoryMetric {label:string;unit:string;numerator:string[];denominator:string[]|null;definition:string}
 export interface HistoryQuestion {key:string;text:string;source:string;track:string|null;status:'持续'|'已解决'|null;revision:number}
-export interface HistoryAchievement {url:string;name?:string;type:AchievementType;sources:string[];revision:number}
+export interface HistoryAchievement {key:string;url:string;name?:string;type:AchievementType;sources:string[];revision:number}
 export interface ResearchHistory {
   trend:{month:string;progress:string[];feedback:string[];artifacts:string[];questions:{持续:string[];已解决:string[]};states:Partial<Record<ResearchTaskState,string[]>>}[];
   from:string;to:string;observedAt:string;canEdit:boolean;timeline:string[];sources:HistoryEvent[];

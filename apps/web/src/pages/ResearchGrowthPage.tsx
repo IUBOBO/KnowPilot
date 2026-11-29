@@ -59,7 +59,7 @@ function History({subject}:{subject:TaskSubject}){
     <section className="card"><h2>问题追踪</h2>{view.questions.length===0?<p>本范围内没有可见的问题记录。</p>:view.questions.map(q=><Question key={q.key+':'+q.revision} q={q} choices={view.questions} evidence={evidence(q.source)} edit={view.canEdit&&!busy} save={save}/>)}</section>
     <section className="card"><h2>主动关联的成果</h2>{!view.achievements.length&&<p>暂无成员主动提供的成果链接或材料。</p>}{view.achievements.map(a=><div key={a.url} className="growth-row">
       <a href={a.url} rel="noreferrer" target="_blank">{a.name??a.url}</a><p>本人分类 · {a.type}</p>
-      {view.canEdit&&<label>成果类别 <select disabled={busy} value={a.type} onChange={e=>void save({kind:'achievement',url:a.url,revision:a.revision,category:e.target.value as typeof a.type})}>{ACHIEVEMENT_TYPES.map(t=><option key={t}>{t}</option>)}</select></label>}
+      {view.canEdit&&<label>成果类别 <select disabled={busy} value={a.type} onChange={e=>void save({kind:'achievement',url:a.key,revision:a.revision,category:e.target.value as typeof a.type})}>{ACHIEVEMENT_TYPES.map(t=><option key={t}>{t}</option>)}</select></label>}
       <details><summary>来自 {a.sources.length} 条进展</summary>{a.sources.map(evidence)}</details></div>)}</section>
     <section className="card"><h2>科研时间线</h2>{view.timeline.length?view.timeline.map(evidence):<p>该时段暂无可见事件。</p>}</section></>}
   </>;

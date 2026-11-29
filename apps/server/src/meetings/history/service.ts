@@ -92,24 +92,38 @@ function snapshot(db:Db,group:string,owner:string,actor:string,from:string,to:st
   const progress=db.prepare(`SELECT p.id,p.created_at,p.series_id,p.sequence_no,v.revision,v.body,v.links_json,s.title FROM research_progress_updates p
     JOIN meeting_series s ON s.id=p.series_id JOIN meeting_series_scopes g ON g.id=s.id
     JOIN research_progress_versions v ON v.update_id=p.id AND v.revision=(SELECT max(revision) FROM research_progress_versions WHERE update_id=p.id AND created_at<?)
-    WHERE g.group_id=? AND p.owner_id=? AND p.state='visible' AND p.created_at>=? AND p.created_at<? ORDER BY p.created_at,p.id`).all(to,group,owner,from,to);
+    WHERE g.group_id=? AND p.owner_id=? AND p.state='visible' AND p.created_at<? ORDER BY p.created_at,p.id`).all(to,group,owner,to);
   for(const p of progress){
     const id=add('progress:'+p.id+':'+p.revision,'progress',String(p.created_at),String(p.title)+' · 第 '+(Number(p.sequence_no)+1)+' 周期进展',
       '版本 '+p.revision+' · '+(p.body||'仅提交了链接或材料。'),'/research-progress?'+new URLSearchParams({series:String(p.series_id),sequence:String(p.sequence_no),owner})+'#progress-'+p.id+'-'+p.revision);
-    updates.push(id);
-    const files=db.prepare("SELECT id,name FROM progress_material_links WHERE update_id=? AND first_revision<=? AND status<>'withdrawn' AND content IS NOT NULL").all(p.id!,p.revision!);
+    if(within(String(p.created_at)))updates.push(id);
+    const versions=db.prepare('SELECT revision,created_at,links_json FROM research_progress_versions WHERE update_id=? AND revision<=? ORDER BY revision').all(p.id!,p.revision!);
+    const href=events.get(id)!.href!.split('#')[0];
+    function reference(key:string,url:string,version:typeof versions[number],name?:string){
+      const at=String(version.created_at);
+      if(!within(at))return;
+      const source='ref:progress:'+p.id+':'+version.revision;
+      add(source,'progress',at,String(p.title)+' · 成果引用','进展版本 '+version.revision,href+'#progress-'+p.id+'-'+version.revision,false);
+      let item=artifacts.get(key);
+      if(!item){item={key,url,...(name?{name}:{}),type:'未分类',revision:0,sources:[]};artifacts.set(key,item);}
+      if(!item.sources.includes(source))item.sources.push(source);
+    }
+    const files=db.prepare("SELECT id,name,sha256,first_revision FROM progress_material_links WHERE update_id=? AND first_revision<=? AND status<>'withdrawn' AND content IS NOT NULL").all(p.id!,p.revision!);
     for(const file of files){
       const url='/api/v1/research-progress/'+p.series_id+'/cycles/'+p.sequence_no+'/'+encodeURIComponent(owner)+'/'+p.id+'/materials/'+file.id;
-      artifacts.set(url,{url,name:String(file.name),type:'未分类',revision:0,sources:[id]});
+      const version=versions.find(v=>v.revision===file.first_revision);
+      if(version)reference('file:'+file.sha256,url,version,String(file.name));
     }
-    for(const url of new Set(JSON.parse(String(p.links_json)) as string[])){
-      let a=artifacts.get(url);
-      if(!a){a={url,type:'未分类',revision:0,sources:[]};artifacts.set(url,a);}
-      a.sources.push(id);
+    const active=new Map<string,typeof versions[number]>();
+    for(const version of versions){
+      const links=new Set(JSON.parse(String(version.links_json)) as string[]);
+      for(const url of active.keys())if(!links.has(url))active.delete(url);
+      for(const url of links)if(!active.has(url))active.set(url,version);
     }
+    for(const [url,version] of active)reference(url,url,version);
   }
   for(const a of artifacts.values()){
-    const row=db.prepare('SELECT revision,category FROM research_achievement_labels WHERE group_id=? AND owner_id=? AND url=? AND created_at<? ORDER BY revision DESC LIMIT 1').get(group,owner,a.url,to);
+    const row=db.prepare('SELECT revision,category FROM research_achievement_labels WHERE group_id=? AND owner_id=? AND url=? AND created_at<? ORDER BY revision DESC LIMIT 1').get(group,owner,a.key,to);
     if(row){a.revision=Number(row.revision);a.type=row.category as AchievementType;}
   }
   const byKey=new Map(questions.map(q=>[q.key,q])),trackHeads=new Map<string,{status:'持续'|'已解决';id:string}>();
@@ -141,11 +155,11 @@ function snapshot(db:Db,group:string,owner:string,actor:string,from:string,to:st
   const achievementList=[...artifacts.values()];
   const achievementRefs=achievementList.map(a=>{
     const ref=events.get(a.sources[0]!)!;
-    return add('link:'+createHash('sha256').update(a.url).digest('hex'),'progress',ref.at,a.type+' · 主动关联成果',a.name??a.url,a.url,false);
+    return add('link:'+createHash('sha256').update(a.key).digest('hex'),'progress',ref.at,a.type+' · 主动关联成果',a.name??a.url,a.url,false);
   });
   metric('主动关联的成果','个',achievementRefs,'按窗口内可见进展的规范化链接或原件标识去重；类别由本人标注。');
   // Only observed months are displayed; states carry across month boundaries.
-  const months=[...new Set(timeline.map(id=>events.get(id)!.at.slice(0,7)))].sort();
+  const months=[...new Set([...timeline,...achievementList.flatMap(a=>a.sources)].map(id=>events.get(id)!.at.slice(0,7)))].sort();
   const trend:ResearchHistory['trend']=[];
   const position=new Map<string,{id:string;state:ResearchTaskState}>();
   let next=0,questionIndex=0;
@@ -176,7 +190,7 @@ function snapshot(db:Db,group:string,owner:string,actor:string,from:string,to:st
   }
   timeline.sort((a,b)=>events.get(b)!.at.localeCompare(events.get(a)!.at)||a.localeCompare(b));
   const visibleQuestions=questions.filter(q=>within(events.get(q.source)!.at)||q.track!==null);
-  const used=new Set([...timeline,...metrics.flatMap(m=>[...m.numerator,...m.denominator??[]]),...visibleQuestions.map(q=>q.source)]);
+  const used=new Set([...timeline,...achievementList.flatMap(a=>a.sources),...metrics.flatMap(m=>[...m.numerator,...m.denominator??[]]),...visibleQuestions.map(q=>q.source)]);
   for(const month of trend)for(const refs of [month.artifacts,...Object.values(month.states),...Object.values(month.questions)])for(const ref of refs)used.add(ref);
   return {canEdit,trend,from,to,observedAt:now,timeline,sources:[...events.values()].filter(e=>used.has(e.id)),metrics,
     questions:visibleQuestions,achievements:achievementList};
@@ -193,9 +207,9 @@ export function annotateHistory(db:Db,group:string,owner:string,actor:string,inp
     if(!s.mine||!s.active)throw new AppError('permission_denied','仅在组的本人可以标注。');
     const data=snapshot(db,group,owner,actor,first,'9999-12-31T23:59:59.999Z',now.toISOString());
     if(input.kind==='achievement'){
-      const a=data.achievements.find(a=>a.url===input.url);if(!a||a.revision!==input.revision)throw stale();
+      const a=data.achievements.find(a=>a.key===input.url||a.url===input.url);if(!a||a.revision!==input.revision)throw stale();
       if(!ACHIEVEMENT_TYPES.some(t=>t===input.category))throw invalid();
-      if(a.type!==input.category)db.prepare('INSERT INTO research_achievement_labels VALUES(?,?,?,?,?,?)').run(group,owner,a.url,a.revision+1,String(input.category),now.toISOString());
+      if(a.type!==input.category)db.prepare('INSERT INTO research_achievement_labels VALUES(?,?,?,?,?,?)').run(group,owner,a.key,a.revision+1,String(input.category),now.toISOString());
     }else if(input.kind==='question'){
       const q=data.questions.find(q=>q.key===input.key);
       const head=Number(db.prepare('SELECT coalesce(max(revision),0) n FROM research_question_events WHERE group_id=? AND owner_id=? AND source_key=?').get(group,owner,input.key)?.n);
