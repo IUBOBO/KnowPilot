@@ -823,7 +823,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 .record-edits {
   margin-top: 12px;
-  border-top: 1px solid var(--border, #d7e5e4);
+  border-top: 1px solid var(--line);
   padding-top: 10px;
   font-size: .82rem;
 }
@@ -831,16 +831,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   cursor: pointer;
   width: fit-content;
   font-weight: 650;
-  color: var(--text, #183d40);
+  color: var(--ink);
 }
-.record-edits summary span { color: var(--muted, #5b7477); font-weight: 400; }
+.record-edits summary span { color: var(--ink-3); font-weight: 400; }
 .record-edits > ol { list-style: none; padding: 0; margin: 10px 0 0; }
-.record-edits > ol > li { border-left: 2px solid #b6d6d1; padding: 0 0 12px 12px; margin-left: 3px; }
-.record-edit-meta { margin: 0 0 5px; color: var(--muted, #5b7477); }
+.record-edits > ol > li { border-left: 2px solid var(--line-strong); padding: 0 0 12px 12px; margin-left: 3px; }
+.record-edit-meta { margin: 0 0 5px; color: var(--ink-3); }
 .record-edits ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
 .record-edits ul li { display: flex; flex-wrap: wrap; gap: 8px; overflow-wrap: anywhere; }
-.record-edits ul strong { min-width: 5.5em; color: var(--text, #183d40); }
-.record-edits s { color: var(--muted, #5b7477); }
+.record-edits ul strong { min-width: 5.5em; color: var(--ink); }
+.record-edits s { color: var(--ink-3); }
 .record-list-progress { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 12px 0 0; }
 .person-picker { display: grid; gap: 8px; min-width: min(100%, 240px); }
 .person-picker .field { width: 100%; }

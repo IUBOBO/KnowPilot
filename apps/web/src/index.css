@@ -379,7 +379,7 @@ a { color: inherit; text-decoration: none; }
   font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
 }
-.tab.active .tab-count { color: var(--accent-ink); opacity: 0.7; }
+.tab.active .tab-count { color: var(--accent-ink); }
 .tab:hover { background: var(--surface-2); color: var(--ink); }
 /* 选中档给底色 + 主色字 + 略粗：只有字色的话，一排药丸里要凑近才分得出
    哪一个是当前的。 */
