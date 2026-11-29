@@ -32,6 +32,7 @@ CREATE TABLE meeting_notification_outbox (
   state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','delivered','cancelled','failed')),
   ready_at INTEGER NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts>=0),
+  retry_until INTEGER,
   delivered_at INTEGER,
   read_at INTEGER,
   CHECK((state='delivered')=(delivered_at IS NOT NULL)),

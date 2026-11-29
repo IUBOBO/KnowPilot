@@ -29,6 +29,8 @@ interface Occurrence {
 interface Series { id: string; title: string; time_zone: string }
 
 type Student = { id: string };
+const participantOccurrences = 'SELECT o.id,o.series_id,o.sequence_no,o.starts_at,o.held_at,o.status,o.submission_open ' +
+  'FROM meeting_occurrences o JOIN meeting_participants p ON p.occurrence_id=o.id AND p.included=1 WHERE p.user_id=?';
 const targetSeries = "SELECT s.id,s.title,sr.time_zone FROM meeting_series s JOIN meeting_schedule_rules sr ON sr.series_id=s.id AND sr.revision=s.revision";
 const students = "SELECT u.id FROM meeting_series_scopes s JOIN meeting_memberships m ON m.group_id=s.group_id AND m.active=1 " +
   "JOIN users u ON u.id=m.user_id AND u.status='active' AND u.role='member' WHERE s.id=?";
@@ -68,10 +70,6 @@ function dueForProgress(db: Db, t: ReminderTarget, cycle: ProgressCycle | null, 
   return due<Date.parse(cycle.endsAt)?due:null;
 }
 
-function included(db: Db, occurrence: string, user: string): boolean {
-  return Boolean(db.prepare('SELECT 1 FROM meeting_participants WHERE occurrence_id=? AND user_id=? AND included=1').get(occurrence,user));
-}
-
 export function revalidateReminder(db: Db, t: ReminderTarget, now: number): number | null {
   if (!db.prepare(students+' AND u.id=?').get(t.series_id,t.recipient)) return null;
   const prefs = preferenceFor(db,t.recipient);
@@ -79,19 +77,21 @@ export function revalidateReminder(db: Db, t: ReminderTarget, now: number): numb
     const series = db.prepare(targetSeries+' WHERE s.id=?').get(t.series_id) as unknown as Series|undefined;
     return series ? dueForProgress(db,t,currentCycle(db,series.id,series.title,new Date(now)),series.time_zone,prefs,now) : null;
   }
-  const o = db.prepare('SELECT * FROM meeting_occurrences WHERE id=? AND series_id=? AND sequence_no=?')
-    .get(t.occurrence_id,t.series_id,t.sequence_no) as unknown as Occurrence|undefined;
-  return o && included(db,o.id,t.recipient) ? dueForOccurrence(db,t,o,prefs,now) : null;
+  const o = db.prepare(participantOccurrences+' AND o.id=? AND o.series_id=? AND o.sequence_no=?')
+    .get(t.recipient,t.occurrence_id,t.series_id,t.sequence_no) as unknown as Occurrence|undefined;
+  return o ? dueForOccurrence(db,t,o,prefs,now) : null;
 }
 
 export function planReminders(db: Db, now: number): Array<ReminderTarget & { dueAt: number }> {
   const pending: Array<ReminderTarget & { dueAt: number }> = [];
   const seriesList = db.prepare(targetSeries).all() as unknown as Series[];
+  const occurrenceWindow=db.prepare(participantOccurrences+" AND o.series_id=? AND ((o.status='held' AND o.submission_open=1 AND o.held_at>?) " +
+    "OR (o.status IN ('planned','rescheduled') AND o.starts_at>? AND o.starts_at<=?))");
+  const startsAfter=new Date(now).toISOString();
+  const startsThrough=new Date(now+PREPARATION_WINDOW).toISOString();
+  const heldAfter=new Date(now-RECORD_WINDOW).toISOString();
   for (const series of seriesList) {
     const cycle = currentCycle(db,series.id,series.title,new Date(now));
-    const occurrences = db.prepare("SELECT * FROM meeting_occurrences WHERE series_id=? AND ((status='held' AND submission_open=1 AND held_at>?) " +
-      "OR (status IN ('planned','rescheduled') AND starts_at>? AND starts_at<=?))")
-      .all(series.id,new Date(now-RECORD_WINDOW).toISOString(),new Date(now).toISOString(),new Date(now+PREPARATION_WINDOW).toISOString()) as unknown as Occurrence[];
     for (const student of db.prepare(students).all(series.id) as unknown as Student[]) {
       const prefs = preferenceFor(db,student.id);
       if (cycle) {
@@ -99,8 +99,8 @@ export function planReminders(db: Db, now: number): Array<ReminderTarget & { due
         const dueAt = dueForProgress(db,t,cycle,series.time_zone,prefs,now);
         if (dueAt!==null) pending.push({...t,dueAt});
       }
+      const occurrences=occurrenceWindow.all(student.id,series.id,heldAfter,startsAfter,startsThrough) as unknown as Occurrence[];
       for (const o of occurrences) {
-        if (!included(db,o.id,student.id)) continue;
         const t: ReminderTarget = {kind:o.status==='held'?'record':'preparation',recipient:student.id,series_id:series.id,sequence_no:o.sequence_no,occurrence_id:o.id};
         const dueAt = dueForOccurrence(db,t,o,prefs,now);
         if (dueAt!==null) pending.push({...t,dueAt});

@@ -35,17 +35,25 @@ function Notifications({owner,student}:{owner:string;student:boolean}){
   const [preferences,setPreferences]=useState<MeetingReminderPreferences>();
   const [error,setError]=useState('');
   const [notice,setNotice]=useState('');
-  const [reload,setReload]=useState(0);
+  const [inboxError,setInboxError]=useState(''),[prefsError,setPrefsError]=useState('');
+  const [reloadInbox,setReloadInbox]=useState(0),[reloadPrefs,setReloadPrefs]=useState(0);
   const [busy,setBusy]=useState(false);
   const lock=useRef(false);
   useEffect(()=>{
     const controller=new AbortController();
-    const options=student?apiGet<MeetingReminderPreferences>(preferencesUrl,controller.signal):Promise.resolve(undefined);
-    void Promise.all([apiGet<MeetingNotificationInbox>(meetingNotificationApi,controller.signal),options]).then(([page,prefs])=>{
-      if(!controller.signal.aborted){setInbox(page);setPreferences(prefs);}
-    }).catch(e=>{if(!isAbort(e)&&!controller.signal.aborted)setError(toApiError(e).message);});
+    void apiGet<MeetingNotificationInbox>(meetingNotificationApi,controller.signal).then(page=>{
+      if(!controller.signal.aborted){setInbox(page);setInboxError('');refreshNotificationBadge();}
+    }).catch(e=>{if(!isAbort(e)&&!controller.signal.aborted)setInboxError(toApiError(e).message);});
     return ()=>controller.abort();
-  },[reload,student]);
+  },[reloadInbox]);
+  useEffect(()=>{
+    if(!student)return;
+    const controller=new AbortController();
+    void apiGet<MeetingReminderPreferences>(preferencesUrl,controller.signal).then(prefs=>{
+      if(!controller.signal.aborted){setPreferences(prefs);setPrefsError('');}
+    }).catch(e=>{if(!isAbort(e)&&!controller.signal.aborted)setPrefsError(toApiError(e).message);});
+    return ()=>controller.abort();
+  },[reloadPrefs,student]);
 
   async function perform(op:()=>Promise<void>){
     if(lock.current)return;
@@ -72,13 +80,14 @@ function Notifications({owner,student}:{owner:string;student:boolean}){
 
   return <section className="meeting-notifications">
     <div className="page-head"><h1>组会通知</h1></div>
-    {error&&<p role="alert">{error} <button type="button" disabled={busy} onClick={()=>{setError('');setReload(n=>n+1);}}>重新读取</button></p>}
+    {error&&<p role="alert">{error}</p>}
     {notice&&<p role="status">{notice}</p>}
     <div className="card">
       <div className="notification-head"><h2>站内提醒{inbox?' · '+inbox.unread+' 条未读':''}</h2>
-        {inbox&&<button type="button" disabled={busy} onClick={()=>{setError('');setReload(n=>n+1);}}>刷新列表</button>}
+        {(inbox||inboxError)&&<button type="button" disabled={busy} onClick={()=>{setInboxError('');setReloadInbox(n=>n+1);}}>刷新列表</button>}
       </div>
-      {!inbox&&!error&&<p role="status">正在读取通知…</p>}
+      {inboxError&&<p role="alert">通知列表读取失败。{inboxError}</p>}
+      {!inbox&&!inboxError&&<p role="status">正在读取通知…</p>}
       {inbox?.items.length===0&&<p>暂无组会提醒。</p>}
       {inbox&&inbox.items.length>0&&<ul className="notification-list">{inbox.items.map(item=>{
         const label=labels[item.kind];
@@ -92,6 +101,8 @@ function Notifications({owner,student}:{owner:string;student:boolean}){
       })}</ul>}
       {inbox?.next&&<button type="button" disabled={busy} onClick={()=>nextPage(inbox.next!)}>加载更早的通知</button>}
     </div>
+    {student&&prefsError&&<div className="card"><h2>提醒偏好</h2><p role="alert">偏好读取失败。{prefsError}</p>
+      <button type="button" onClick={()=>{setPrefsError('');setReloadPrefs(n=>n+1);}}>重新读取偏好</button></div>}
     {preferences&&<form className="card" onSubmit={e=>{e.preventDefault();void perform(async()=>{
       setPreferences(await apiPut<MeetingReminderPreferences>(preferencesUrl,preferences));
       setNotice('提醒偏好已保存。');

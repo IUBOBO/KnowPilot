@@ -37,6 +37,8 @@ function expireClaims(db: Db, now: number): void {
 }
 
 export function claimNotificationJob(db: Db, now: number): ClaimedJob | undefined {
+  if(!db.prepare("SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM meeting_notification_jobs WHERE id=?) OR EXISTS (" +
+    "SELECT 1 FROM meeting_notification_jobs WHERE state='queued' AND ready_at<=? OR state='leased' AND lease_until<=?)").get(SCAN,now,now)) return;
   return withWriteTransaction(db,()=>{
     db.prepare("INSERT OR IGNORE INTO meeting_notification_jobs(id,kind,due_at,ready_at) VALUES ('scan','scan',?,?)").run(now,now);
     expireClaims(db,now);
@@ -48,8 +50,8 @@ export function claimNotificationJob(db: Db, now: number): ClaimedJob | undefine
   });
 }
 
-function stillClaimed(db: Db, job: ClaimedJob): boolean {
-  return Boolean(db.prepare("SELECT 1 FROM meeting_notification_jobs WHERE id=? AND state='leased' AND lease_token=?").get(job.id,job.lease_token));
+function stillClaimed(db: Db, job: ClaimedJob, now: number): boolean {
+  return Boolean(db.prepare("SELECT 1 FROM meeting_notification_jobs WHERE id=? AND state='leased' AND lease_token=? AND lease_until>?").get(job.id,job.lease_token,now));
 }
 
 function cancelUnsent(db: Db, id: string, now: number): void {
@@ -65,7 +67,7 @@ function reconcileSchedule(db: Db, now: number): void {
   const upsert=db.prepare("INSERT INTO meeting_notification_jobs(id,kind,recipient,series_id,sequence_no,occurrence_id,due_at,ready_at) VALUES (?,?,?,?,?,?,?,?) " +
     "ON CONFLICT(id) DO UPDATE SET due_at=excluded.due_at,ready_at=excluded.ready_at,state='queued',attempts=0,lease_token=NULL,lease_until=NULL " +
     "WHERE state='cancelled' OR (state IN ('queued','leased','failed') AND meeting_notification_jobs.due_at<>excluded.due_at) RETURNING id");
-  const retime=db.prepare("UPDATE meeting_notification_outbox SET ready_at=CASE WHEN attempts=0 THEN ? ELSE MAX(ready_at,?) END " +
+  const retime=db.prepare("UPDATE meeting_notification_outbox SET ready_at=MAX(?,COALESCE(retry_until,?)) " +
     "WHERE job_id=? AND state='pending' AND EXISTS (SELECT 1 FROM meeting_notification_jobs j WHERE j.id=job_id AND j.due_at<>?)");
   const newDue=db.prepare("UPDATE meeting_notification_jobs SET due_at=? WHERE id=?");
   for (const t of candidates) {
@@ -85,11 +87,10 @@ function reconcileSchedule(db: Db, now: number): void {
 
 export function executeNotificationJob(db: Db, job: ClaimedJob, now: number): void {
   try {
-    // Occurrence generation already owns its own per-series transactions and stable keys.
-    if (job.kind==='scan' && stillClaimed(db,job)) tickMeetingSchedule(db,new Date(now));
     withWriteTransaction(db,()=>{
-      if (!stillClaimed(db,job)) return;
+      if (!stillClaimed(db,job,now)) return;
       if (job.kind==='scan') {
+        tickMeetingSchedule(db,new Date(now));
         reconcileSchedule(db,now);
         finish(db,job,'queued',now,now+SCAN_MS,now+SCAN_MS,0);
         return;
@@ -101,13 +102,13 @@ export function executeNotificationJob(db: Db, job: ClaimedJob, now: number): vo
         finish(db,job,'queued',now,due,due,0);
       } else {
         db.prepare("INSERT INTO meeting_notification_outbox(job_id,ready_at) VALUES (?,?) ON CONFLICT(job_id) DO UPDATE " +
-          "SET state='pending',ready_at=excluded.ready_at,attempts=0 WHERE state='cancelled'").run(job.id,now);
+          "SET state='pending',ready_at=excluded.ready_at,attempts=0,retry_until=NULL WHERE state='cancelled'").run(job.id,now);
         finish(db,job,'finished',now,due,now,job.attempts);
       }
     });
   } catch (error) {
     withWriteTransaction(db,()=>{
-      if(!stillClaimed(db,job)) return;
+      if(!stillClaimed(db,job,now)) return;
       audit(db,job.id,'execution_failed',now);
       const terminal=job.attempts>=MAX_ATTEMPTS;
       if(job.kind==='scan'&&terminal) {
@@ -121,6 +122,7 @@ export function executeNotificationJob(db: Db, job: ClaimedJob, now: number): vo
 }
 
 export function runNotificationOutbox(db: Db, now: number): boolean {
+  if(!db.prepare("SELECT 1 FROM meeting_notification_outbox WHERE state='pending' AND ready_at<=? LIMIT 1").get(now)) return false;
   let job: OutboxJob | undefined;
   try {
     return withWriteTransaction(db,()=>{
@@ -134,7 +136,7 @@ export function runNotificationOutbox(db: Db, now: number): boolean {
         db.prepare("UPDATE meeting_notification_outbox SET ready_at=? WHERE job_id=?").run(due,job.id);
       } else {
         // The outbox row is the inbox receipt. Publication and state transition share a SQLite commit.
-        db.prepare("UPDATE meeting_notification_outbox SET state='delivered',delivered_at=?,attempts=attempts+1 WHERE job_id=?").run(now,job.id);
+        db.prepare("UPDATE meeting_notification_outbox SET state='delivered',delivered_at=?,attempts=attempts+1,retry_until=NULL WHERE job_id=?").run(now,job.id);
         audit(db,job.id,'delivered',now);
       }
       return true;
@@ -143,8 +145,8 @@ export function runNotificationOutbox(db: Db, now: number): boolean {
     const failed=job;
     if (failed) withWriteTransaction(db,()=>{
       const attempt=failed.deliveryAttempts+1;
-      const changed=db.prepare("UPDATE meeting_notification_outbox SET attempts=?,ready_at=?,state=? WHERE job_id=? AND state='pending' AND attempts=?")
-        .run(attempt,retryAt(now,attempt),attempt>=MAX_ATTEMPTS?'failed':'pending',failed.id,failed.deliveryAttempts);
+      const changed=db.prepare("UPDATE meeting_notification_outbox SET attempts=?,ready_at=?,retry_until=?,state=? WHERE job_id=? AND state='pending' AND attempts=?")
+        .run(attempt,retryAt(now,attempt),retryAt(now,attempt),attempt>=MAX_ATTEMPTS?'failed':'pending',failed.id,failed.deliveryAttempts);
       if(changed.changes) audit(db,failed.id,attempt>=MAX_ATTEMPTS?'delivery_failed':'delivery_retry',now);
     });
     throw error;

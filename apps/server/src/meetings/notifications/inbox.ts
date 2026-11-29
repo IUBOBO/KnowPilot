@@ -6,7 +6,8 @@ const scope = "FROM meeting_notification_outbox o JOIN meeting_notification_jobs
   "JOIN meeting_series_scopes s ON s.id=j.series_id " +
   "JOIN meeting_memberships m ON m.group_id=s.group_id AND m.user_id=j.recipient AND m.active=1 " +
   "JOIN users u ON u.id=j.recipient AND u.status='active' AND u.role='member' " +
-  "WHERE j.recipient=? AND o.state='delivered'";
+  "WHERE j.recipient=? AND o.state='delivered' AND (j.occurrence_id IS NULL OR EXISTS (" +
+  "SELECT 1 FROM meeting_participants p WHERE p.occurrence_id=j.occurrence_id AND p.user_id=j.recipient AND p.included=1))";
 const pageSize=30;
 
 function decodeCursor(raw: string | undefined): [number,string] {

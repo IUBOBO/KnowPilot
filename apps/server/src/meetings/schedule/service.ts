@@ -38,8 +38,11 @@ function generate(db: Db, series: MeetingSeries, now: Date) {
   }
 }
 export function tickMeetingSchedule(db:Db,now=new Date()) {
+  const ownsTransaction=!db.isTransaction;
   for(const {id} of db.prepare('SELECT id FROM meeting_series').all()) {
-    withWriteTransaction(db,()=>generate(db,findSeries(db,String(id)),now));
+    const generateSeries=()=>generate(db,findSeries(db,String(id)),now);
+    if(ownsTransaction) withWriteTransaction(db,generateSeries);
+    else generateSeries();
   }
 }
 export function createMeetingSeries(db:Db,group:string,actor:string,body:Record<string,unknown>,now=new Date()) {

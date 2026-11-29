@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb,withWriteTransaction,type Db } from '../../db/index.ts';
 import { changeMeetingAccess,createMeetingGroup } from '../domain.ts';
+import { editInstance } from '../instances.ts';
 import { changeOccurrence,createMeetingSeries,readSchedule } from '../schedule/service.ts';
 import { HOUR,localDaysAfter } from './eligibility.ts';
 import { readInbox,markNotificationRead } from './inbox.ts';
@@ -61,11 +62,16 @@ assert.equal(second.startsAt,'2026-03-08T07:30:00.000Z');
 try {
   const scan=claimNotificationJob(db,t0)!;
   assert.equal(scan.kind,'scan');
+  executeNotificationJob(db,{...scan,lease_token:'fixture-wrong-owner'},t0+minute/2);
+  assert.equal(jobState('scan')?.['lease_token'],scan.lease_token);
+  assert.equal(jobState(jobId('record')),undefined);
   const competitor=openDb(file).db;
   try { assert.equal(claimNotificationJob(competitor,t0),undefined); }
   finally { competitor.close(); }
   recover();
   assert.equal(claimNotificationJob(db,t0+minute-1),undefined);
+  executeNotificationJob(db,scan,t0+minute);
+  assert.equal(jobState('scan')?.['state'],'leased');
   const reclaimed=claimNotificationJob(db,t0+minute)!;
   assert.notEqual(reclaimed.lease_token,scan.lease_token);
   executeNotificationJob(db,scan,t0+minute);
@@ -77,7 +83,10 @@ try {
   runJobs(db,t0+HOUR);
   assert.equal(jobState(jobId('record'))?.['state'],'finished');
   assert.equal(readInbox(db,member).unread,0);
-  recover();
+  db.exec("BEGIN IMMEDIATE");
+  db.prepare("UPDATE meeting_notification_outbox SET state='delivered',delivered_at=? WHERE job_id=?").run(t0+HOUR,jobId('record'));
+  recover(); // Closing the database before commit must leave the receipt pending.
+  assert.equal(readInbox(db,member).items.length,0);
   // Inject a database write failure without replacing the real dispatcher.
   db.exec("CREATE TEMP TRIGGER reject_delivery BEFORE UPDATE ON main.meeting_notification_outbox WHEN NEW.state='delivered' BEGIN SELECT RAISE(ABORT,'fixture incident'); END;");
   assert.throws(()=>runNotificationOutbox(db,t0+HOUR),/fixture incident/);
@@ -94,33 +103,48 @@ try {
   recover();
   assert.equal(readInbox(db,member).unread,0);
   assert.equal(readInbox(db,member).items[0]?.readAt,read.readAt);
+  editInstance(db,first.id,mentor,{action:'participant',userId:member,enabled:false,expectedRevision:2});
+  assert.equal(readInbox(db,member).items.length,0);
+  assert.throws(()=>markNotificationRead(db,member,jobId('record'),t0+2*HOUR),/找不到/);
+  editInstance(db,first.id,mentor,{action:'participant',userId:member,enabled:true,expectedRevision:3});
   assert.throws(()=>readInbox(db,member,'invalid-cursor'),/分页/);
   for(const now of [t0+7*24*HOUR,t0+7*24*HOUR+minute*15]){
     runJobs(db,now);
     runDelivery(db,now);
   }
   assert.equal(readInbox(db,member).items.filter(r=>r.kind==='progress').length,1);
-  // Past-due preparation is revalidated before delivery after an outage or a reschedule.
+  // Distinguish a real send backoff from an obsolete time after delay and advance.
   const due=Date.parse(second.startsAt)-24*HOUR;
   runJobs(db,due);
-  const prep=jobId('preparation');
+  const prep=jobId("preparation");
   assert.equal(jobState(prep)?.['state'],'finished');
+  db.exec("CREATE TEMP TRIGGER reject_delivery BEFORE UPDATE ON main.meeting_notification_outbox WHEN NEW.state='delivered' BEGIN SELECT RAISE(ABORT,'fixture incident'); END;");
+  assert.throws(()=>runNotificationOutbox(db,due),/fixture incident/);
+  db.exec("DROP TRIGGER reject_delivery");
   changeOccurrence(db,group,series,second.id,mentor,{action:'reschedule',expectedRevision:1,date:'2026-03-13',localTime:'02:30',timeZone:'America/New_York'},new Date(due));
-  assert(runNotificationOutbox(db,due));
-  assert.equal(readInbox(db,member).items.some(r=>r.kind==='preparation'),false);
-  changeOccurrence(db,group,series,second.id,mentor,{action:'cancel',expectedRevision:2},new Date(due));
-  runJobs(db,due+15*minute);
-  assert.equal(jobState(prep)?.['state'],'cancelled');
+  runJobs(db,due+10*minute);
+  assert.equal(runNotificationOutbox(db,due+10*minute),false);
+  changeOccurrence(db,group,series,second.id,mentor,{action:'reschedule',expectedRevision:2,date:'2026-03-08',localTime:'02:30',timeZone:'America/New_York'},new Date(due+10*minute));
+  runJobs(db,due+20*minute); runDelivery(db,due+20*minute);
+  assert.equal(readInbox(db,member).items.filter(r=>r.kind==='preparation').length,1);
   const later=Date.parse('2026-03-15T08:00:00.000Z');
   runJobs(db,later); runDelivery(db,later);
   assert.equal(readInbox(db,member).items.filter(r=>r.kind==='progress').length,2);
+  const third=readSchedule(db,group,series,mentor).occurrences[2]!;
+  const thirdDue=Date.parse(third.startsAt)-24*HOUR;
+  runJobs(db,thirdDue);
+  const thirdJob=JSON.stringify(['preparation',series,2,member]);
+  assert.equal(jobState(thirdJob)?.['state'],'finished');
+  changeOccurrence(db,group,series,third.id,mentor,{action:'cancel',expectedRevision:1},new Date(thirdDue));
+  runDelivery(db,thirdDue);
+  assert.equal(jobState(thirdJob)?.['state'],'cancelled');
   savePreferences(db,member,{...hourly,record:false,progress:false,preparation:false});
-  runJobs(db,later+10*minute);
-  assert.equal(readInbox(db,member).items.length,3);
+  runJobs(db,thirdDue+10*minute);
+  assert.equal(readInbox(db,member).items.length,4);
   changeMeetingAccess(db,admin,group,{kind:'membership',enabled:false,userId:member});
-  runJobs(db,later+20*minute);
+  runJobs(db,thirdDue+20*minute);
   assert.deepEqual(readInbox(db,member),{items:[],unread:0,next:null});
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM meeting_notification_audit WHERE action='delivery_retry'").get()?.['n'],1);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM meeting_notification_audit WHERE action='delivery_retry'").get()?.['n'],2);
   assert.equal(db.prepare('PRAGMA integrity_check').get()?.['integrity_check'],'ok');
   console.log('PASS: atomic claims across SQLite handles, crash recovery, retry and read persistence, DST, two cycles, cancellation, preferences and membership scope.');
 } finally { db.close(); }
