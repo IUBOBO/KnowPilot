@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { MeetingSchedule } from '@knowpilot/shared';
-import type { ScheduleCandidate } from '../../../../../packages/shared/src/meeting-channel.ts';
+import type { MeetingSchedule, ScheduleCandidate } from '@knowpilot/shared';
 import { apiGet, apiPost, isAbort, toApiError } from '../../api.ts';
 
 interface Props { groupId: string; occurrenceId: string; schedule: MeetingSchedule; onChanged: (message: string) => void }

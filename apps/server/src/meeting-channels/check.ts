@@ -5,10 +5,10 @@ import { changeMeetingAccess, createMeetingGroup } from '../meetings/domain.ts';
 import { createMeetingSeries, readSchedule } from '../meetings/schedule/service.ts';
 import { decideCandidate, forwardScheduleMessage, listCandidates } from './service.ts';
 import { receiveFeishu, type FeishuSettings } from './feishu.ts';
-import { meetingChannelsMigration } from './schema.ts';
+
 
 const { db } = openDb(':memory:');
-if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='meeting_channel_candidates'").get()) db.exec(meetingChannelsMigration.sql);
+assert(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='meeting_channel_candidates'").get());
 for (const [id, role] of [['manager', 'member'], ['admin', 'admin'], ['stranger', 'member']] as const)
   db.prepare("INSERT INTO users(id,username,display_name,role,password_hash,created_at,updated_at) VALUES(?,?,?,?,'fixture','2026','2026')").run(id, id, id, role);
 const group = createMeetingGroup(db, 'admin', '合成课题组').id;

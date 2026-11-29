@@ -15,6 +15,7 @@
  *   `'public' | 'authenticated' | Permission` —— 权限点本身是带点的字符串，
  *   永远不会等于前两个字面量，所以这个联合类型不会有歧义，读起来也最省事。
  */
+import { channelPermissions } from '../meeting-channels/routes.ts';
 import type { Permission } from '@knowpilot/shared';
 
 export type RouteRule = 'public' | 'authenticated' | Permission;
@@ -31,6 +32,7 @@ export interface RoutePermission {
  * 顺序与 app.ts 里的注册顺序一致，便于对着看。
  */
 export const ROUTE_PERMISSIONS: readonly RoutePermission[] = [
+  ...channelPermissions,
   { method: 'GET', path: '/api/v1/meeting-groups/:id/configuration', rule: 'meeting.configure' },
   { method: 'GET', path: '/api/v1/meetings', rule: 'meeting.access' },
   { method: 'GET', path: '/api/v1/meetings/:id', rule: 'meeting.access' },

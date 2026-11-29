@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { AppError } from '@knowpilot/shared';
-import type { ScheduleCandidate } from '../../../../packages/shared/src/meeting-channel.ts';
+import { AppError, type ScheduleCandidate } from '@knowpilot/shared';
 import { withWriteTransaction, type Db } from '../db/index.ts';
 import { assertSeriesManager } from '../meetings/domain.ts';
 import { changeOccurrenceInTransaction } from '../meetings/schedule/service.ts';
