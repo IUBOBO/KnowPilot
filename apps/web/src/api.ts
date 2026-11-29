@@ -213,6 +213,10 @@ export function apiPutBlob<T>(path: string, body: Blob, signal?: AbortSignal): P
   });
 }
 
+export function apiPut<T>(path: string, body: unknown): Promise<T> {
+  return request<T>(path, {method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body)});
+}
+
 export function apiPatch<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
   return request<T>(path, {
     method: 'PATCH',

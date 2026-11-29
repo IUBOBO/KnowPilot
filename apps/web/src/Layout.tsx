@@ -130,6 +130,7 @@ const USER_NAV: readonly NavGroup[] = [
       { to: '/asks', label: '问答记录', icon: 'history' },
       // 论文 / 知识点 / 经验与解题 / 流程与技术 / 实验室制度 全在这一页，
       // 用页面顶部的标签页切换（见 DocumentsPage 的清单与 router 的重定向）。
+      { to: '/meetings', label: '科研组会', icon: 'users', permission: 'meeting.access' },
       { to: '/docs', label: '知识库', icon: 'docs' },
       { to: '/search', label: '统一检索', icon: 'search' },
       // 紧跟在知识库之后：读进去（知识库）与写回来（知识沉淀）是同一件事的两头，

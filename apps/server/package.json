@@ -15,6 +15,7 @@
     "verify-citations": "node --import tsx src/agent/citations-check.ts",
     "verify-live": "node --import tsx src/agent/live-tools-check.ts",
     "verify-upload": "node --import tsx src/uploads/upload-check.ts",
+    "verify-meeting-instances": "node --import tsx src/meetings/instances-check.ts",
     "verify-meeting-schedule": "node --import tsx src/meetings/schedule/check.ts",
     "verify-meeting-domain": "node --import tsx src/meetings/domain-check.ts",
     "verify-document-ingest-jobs": "node --import tsx src/documents/ingest-jobs-check.ts",
