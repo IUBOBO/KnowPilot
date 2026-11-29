@@ -5,6 +5,8 @@ import {tmpdir} from 'node:os';
 import {createAssistantMessageEventStream} from '@earendil-works/pi-ai';
 import {openDb} from '../../db/index.ts';
 import {loadConfig} from '../../config.ts';
+import {generateAdvice,markAdvice} from '../advice/service.ts';
+import {preview} from '../advice/sources.ts';
 import {createApp} from '../../app.ts';
 import {createSession,SESSION_COOKIE} from '../../auth/session.ts';
 import {createLabModels} from '../../agent/models.ts';
@@ -50,9 +52,9 @@ assert(!view().items.some(i=>i.id.startsWith('discussion:'+q.key+':')));
 const p=view();assert(p.items.some(i=>i.kind==='progress'));assert(p.items.some(i=>i.kind==='task'));
 const body={action:'save',revision:0,digest:p.digest,discussion:'核对可复现条件。'};await assert.rejects(()=>post(body,f.mentor));await post(body);await post(body);assert.equal(view().versions.length,1);
 await post({...body,revision:1,discussion:'第二版提纲。'});assert.equal(view().versions[1]?.discussion,body.discussion);
-let calls=0;d.models.streamSimple=(model)=>{
- calls++;const s=createAssistantMessageEventStream(),source=p.ai.sources[0]!;
- const msg={role:'assistant' as const,api:model.api,provider:model.provider,model:model.id,timestamp:Date.now(),stopReason:'toolUse' as const,content:[{type:'toolCall' as const,id:'prep',name:'propose_research_advice',arguments:{items:[{kind:'建议',basis:'个人历史',action:'mentor',method:'discussion',citations:[{id:source.id,excerpt:source.text.slice(0,10)}]}]}}],usage:{input:20,output:10,totalTokens:30,cacheRead:0,cacheWrite:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}};
+let source=p.ai.sources[0]!,calls=0;d.models.streamSimple=(model)=>{
+ calls++;const s=createAssistantMessageEventStream();
+ const msg={role:'assistant' as const,api:model.api,provider:model.provider,model:model.id,timestamp:Date.now(),stopReason:'toolUse' as const,content:[{type:'toolCall' as const,id:'prep',name:'propose_research_advice',arguments:{items:[{kind:'建议',basis:'个人历史',action:'mentor',method:'discussion',citations:[{id:source.id,excerpt:source.originalId.startsWith('task:')?source.text.split(' · ')[1]!:source.text.slice(0,10)}]}]}}],usage:{input:20,output:10,totalTokens:30,cacheRead:0,cacheWrite:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}};
  queueMicrotask(()=>s.push({type:'done',reason:'toolUse',message:msg}));return s;
 };
 const ai={action:'generate',attempt:'first',retry:false,digest:p.digest,aiDigest:p.ai.digest,model:p.ai.model,destination:p.ai.destination,consent:true};
@@ -80,6 +82,20 @@ assert.notEqual(fresh.ai.digest,ai.aiDigest);{
  await assert.rejects(()=>post({...fail,attempt:'new-nonce-without-authorization'}));
 }
 
+const adviceInput={question:'核对任务来源',cutoff:new Date().toISOString(),documents:[]};
+const advicePreview=await preview(d,f.group,f.owner,f.owner,adviceInput);
+source=advicePreview.sources.find(x=>x.originalId.startsWith('task:'))!;
+const [shared]=await generateAdvice(d,f.group,f.owner,f.owner,{...adviceInput,consent:true,digest:advicePreview.digest,model:advicePreview.model,destination:advicePreview.destination});
+markAdvice(d,f.group,f.owner,f.owner,shared!.id,{shared:true});
+const beforeRename=view();await post({action:'save',digest:beforeRename.digest,revision:beforeRename.versions[0]!.revision,discussion:'核对共享依据'});
+const sharedItem='advice:'+shared!.id+':0';
+assert(view(f.mentor).versions[0]!.items.some(i=>i.id===sharedItem));
+db.prepare("UPDATE users SET display_name='更名学生' WHERE id=?").run(f.owner);
+assert(view(f.mentor).versions[0]!.items.some(i=>i.id===sharedItem));
+assert.equal(view(f.mentor).versions[0]!.discussion,'核对共享依据');
+db.prepare('UPDATE users SET display_name=? WHERE id=?').run(f.owner,f.owner);
+markAdvice(d,f.group,f.owner,f.owner,shared!.id,{shared:false});
+assert(!view(f.mentor).versions[0]!.items.some(i=>i.id===sharedItem));
 revokeRecord(db,f.occurrences[1]!.id,f.owner,f.owner,{revision:1,reason:'撤回来源'});assert(view().versions.every(v=>v.hidden>0&&!v.discussion.includes('提纲。')));
 db.prepare("UPDATE meeting_occurrences SET status='cancelled' WHERE id=?").run(occ);assert.equal(view().canEdit,false);await assert.rejects(()=>post(body));
 const fourth=String(db.prepare('SELECT id FROM meeting_occurrences WHERE series_id=? AND sequence_no=3').get(f.series)!.id);

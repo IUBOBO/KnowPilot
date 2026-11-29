@@ -5,7 +5,7 @@ import {withWriteTransaction} from '../../db/index.ts';
 import {resolveModelSettings} from '../../agent/model-config.ts';
 import {runAdvisor} from '../../agent/meeting/history-advisor.ts';
 import {taskScope} from '../tasks/sources.ts';
-import {changed,checkSources,digest,preview,parseInput,user} from './sources.ts';
+import {changed,checkSources,historySources,literature,digest,preview,parseInput,user} from './sources.ts';
 
 const running=new WeakMap<object,Set<string>>();
 function own(deps:KnowledgeDeps,group:string,owner:string,actor:string){
@@ -28,6 +28,25 @@ function read(deps:KnowledgeDeps,group:string,owner:string,actor:string):AdviceR
 export function adviceList(deps:KnowledgeDeps,group:string,owner:string,actor:string){
   if(deps.db.isTransaction)return read(deps,group,owner,actor);
   return withWriteTransaction(deps.db,()=>read(deps,group,owner,actor));
+}
+// Saved reports verify their cited excerpts under today's access, independent of display names.
+export function archivedAdviceItems(d:KnowledgeDeps,group:string,owner:string,actor:string,cutoff:string){
+  const scope=taskScope(d.db,group,owner,actor);
+  return d.db.prepare('SELECT * FROM research_advice WHERE group_id=? AND owner_id=? AND (? OR shared=1) AND created_at<=? ORDER BY created_at DESC,id')
+    .all(group,owner,Number(scope.mine),cutoff).flatMap(row=>{
+      const input=JSON.parse(String(row.input_json)) as AdviceInput,prior=JSON.parse(String(row.sources_json)) as AdviceEvidence[];
+      const live=historySources(d,group,owner,actor,input);
+      return (JSON.parse(String(row.items_json)) as AdviceItem[]).flatMap((item,index)=>{
+        const visible=item.citations.length>0&&item.citations.every(c=>{
+          const src=prior.find(s=>s.id===c.id);if(!src||!c.excerpt||!src.text.includes(c.excerpt))return false;
+          try{
+            const current=src.kind==='literature'?literature(d,actor,[src.documentId!],[src.originalId])[0]:live.find(e=>e.originalId===src.originalId);
+            return !!current&&current.text.includes(c.excerpt)&&(current.version===src.version||src.kind==='history'&&src.originalId.startsWith('task:'));
+          }catch(e){if(e instanceof AppError)return false;throw e;}
+        });
+        return visible?[{id:'advice:'+row.id+':'+index,kind:'advice' as const,title:item.kind,text:item.proposal+' · '+item.verify,href:'/research-advice?'+new URLSearchParams({group,owner})}]:[];
+      });
+    });
 }
 export async function generateAdvice(deps:KnowledgeDeps,group:string,owner:string,actor:string,body:Record<string,unknown>){
   own(deps,group,owner,actor);

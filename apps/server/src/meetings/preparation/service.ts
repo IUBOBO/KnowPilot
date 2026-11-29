@@ -2,7 +2,7 @@ import {AppError,type AdvicePreview,type PrepItem,type PrepVersion,type Preparat
 import type {KnowledgeDeps} from '../../knowledge/generate.ts';
 import {withWriteTransaction} from '../../db/index.ts';
 import {researchHistory} from '../history/service.ts';
-import {adviceList} from '../advice/service.ts';
+import {adviceList,archivedAdviceItems} from '../advice/service.ts';
 import {digest} from '../advice/sources.ts';
 import {taskScope} from '../tasks/sources.ts';
 import {resolveModelSettings} from '../../agent/model-config.ts';
@@ -55,7 +55,8 @@ function build(d:KnowledgeDeps,occ:string,owner:string,actor:string,cutoff:strin
     }
   }
   items.push(...tasks.values());
-  for(const a of adviceList(d,group,owner,actor)){
+  if(historical)items.push(...archivedAdviceItems(d,group,owner,actor,cutoff));
+  else for(const a of adviceList(d,group,owner,actor)){
     const row=db.prepare('SELECT created_at FROM research_advice WHERE id=?').get(a.id);
     if(!row||String(row.created_at)>cutoff)continue;
     for(const [i,x] of a.items.entries())items.push({id:'advice:'+a.id+':'+i,kind:'advice',title:x.kind,text:x.proposal+' · '+x.verify,href:'/research-advice?'+new URLSearchParams({group,owner})});
