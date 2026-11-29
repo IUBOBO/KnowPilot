@@ -52,6 +52,12 @@ assert.deepEqual(composeAnswerBlocks([{ ...formulaBlock, text: displayFormula + 
   [{ ...doc('E1', '95'), excerpt: displayFormula }])?.items, [
   { kind: 'markdown', text: displayFormula + ' [E1]', evidenceIds: ['E1'] },
 ]);
+const taggedFraction = String.raw`F = \frac{TP}{TP+FP}\tag{13}`;
+const taggedBlock = '$$\n' + taggedFraction + '\n$$';
+assert.deepEqual(composeAnswerBlocks([{ ...formulaBlock, text: taggedBlock + ' [E1]' }],
+  [{ ...doc('E1', '95'), excerpt: taggedBlock }])?.items, [
+  { kind: 'markdown', text: taggedBlock + ' [E1]', evidenceIds: ['E1'] },
+]);
 
 assert.equal(composeAnswerBlocks(undefined, cites), undefined);
 assert.equal(composeAnswerBlocks([], cites), undefined);

@@ -120,7 +120,7 @@ export function AnswerBody({ text, byId, citationOpen, equations: answerRefs }: 
             <thead><tr>{table.headers.map((cell, col) => <th scope="col" key={col}>{renderAnswerInline(cell, byId, equations, citationOpen)}</th>)}</tr></thead>
             <tbody>
               {table.rows.map((row, index) => {
-                const ids = extractEvidenceIds(row.line);
+                const ids = [...new Set(row.cells.flatMap(extractEvidenceIds))];
                 const cells = row.cells.map((cell) => stripAnswerEvidenceMarkers(cell).trim());
                 const coreColumn = cells.findIndex((cell, col) => cell !== '' && !/^(序号|行号|#)$/u.test(table.headers[col]!));
                 const markers = ids.map((id) => `[${id}]`).join(' ');

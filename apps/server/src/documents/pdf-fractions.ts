@@ -85,10 +85,17 @@ export async function readPdfFractions(page: PDFPageProxy, items: TextItems, ops
   let display;
   try { display = await page.getOperatorList(); } catch { return []; }
   // These bounds are in the operator's coordinate space. Leave transformed/form content untouched.
-  if (display.fnArray.some((op) => op === ops.transform || op === ops.paintFormXObjectBegin)) return [];
+  if (display.fnArray.some((op, index) => op === ops.transform || op === ops.paintFormXObjectBegin ||
+      (op === ops.setTextRenderingMode && Number(display.argsArray[index]?.[0]) >= 3))) return [];
   const bars: Bounds[] = [];
+  const clipStack: boolean[] = [];
+  let clipped = false;
   for (let i = 0; i < display.fnArray.length; i += 1) {
-    if (display.fnArray[i] !== ops.constructPath) continue;
+    const op = display.fnArray[i];
+    if (op === ops.save) clipStack.push(clipped);
+    else if (op === ops.restore) clipped = clipStack.pop() ?? true;
+    else if (op === ops.clip || op === ops.eoClip) clipped = true;
+    if (op !== ops.constructPath || clipped) continue;
     const args = display.argsArray[i];
     if (args?.[0] !== ops.fill && args?.[0] !== ops.eoFill && args?.[0] !== ops.stroke) continue;
     const bounds = args[2] as Bounds | null | undefined;

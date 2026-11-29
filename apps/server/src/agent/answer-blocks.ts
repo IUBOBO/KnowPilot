@@ -1,5 +1,5 @@
 import {
-  evidenceMarker, extractEvidenceIds, readAnswerCodeFence, readAnswerDisplayMath, readAnswerTable,
+  evidenceMarker, extractEvidenceIds, mapAnswerTableCells, readAnswerCodeFence, readAnswerDisplayMath, readAnswerTable,
   stripAnswerEvidenceMarkers, type Citation,
 } from '@knowpilot/shared';
 import {
@@ -96,8 +96,9 @@ function verifiedTextSources(text: string, ids: readonly string[], citations: Re
   const used = new Set<string>();
   for (let index = 0; index < lines.length;) {
     const table = readAnswerTable(lines, index);
-    const literal = table === null ? readAnswerCodeFence(lines, index) ?? readAnswerDisplayMath(lines, index) : null;
-    const end = table?.end ?? literal?.end ?? index + 1;
+    const fence = table === null ? readAnswerCodeFence(lines, index) : null;
+    const formula = table === null && fence === null ? readAnswerDisplayMath(lines, index) : null;
+    const end = table?.end ?? fence?.end ?? formula?.end ?? index + 1;
     const unit = lines.slice(index, end).join('\n');
     index = end;
 
@@ -109,7 +110,10 @@ function verifiedTextSources(text: string, ids: readonly string[], citations: Re
       continue;
     }
 
-    const numericLines = content.split(/\r?\n/u)
+    // An explicit equation number is metadata, while the whole formula still has to match the evidence.
+    const numericContent = formula === null ? content :
+      formula.raw.replace(/\\tag\*?\{\d+\}/gu, '') + stripAnswerEvidenceMarkers(formula.tail);
+    const numericLines = numericContent.split(/\r?\n/u)
       .map((line) => table === null ? line : line.replace(/^\s*\|\s*/u, ''))
       .filter(containsNumericClaim);
     if (numericLines.some((line) => !measuredResult.test(line))) return null;
@@ -131,8 +135,8 @@ function verifiedTextSources(text: string, ids: readonly string[], citations: Re
     if (table === null) continue;
 
     for (const row of table.rows) {
-      const rowText = stripAnswerEvidenceMarkers(row.line);
-      for (const id of extractEvidenceIds(row.line)) {
+      const rowText = mapAnswerTableCells(row.line, table.headers.length, stripAnswerEvidenceMarkers) ?? row.line;
+      for (const id of new Set(row.cells.flatMap(extractEvidenceIds))) {
         if (id === primaryId) continue;
         const citation = citations.get(id);
         if (citation === undefined || (containsNumericClaim(rowText) && tentativeMetric.test(citation.excerpt)) ||

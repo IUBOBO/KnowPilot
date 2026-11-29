@@ -255,6 +255,11 @@ console.log('证据标记解析');
   const verifiedCosts = verifyAnswer(costs, pool);
   check('货币表格中无效引用仍剔除且金额保留', verifiedCosts.answer.includes('| $23  | 美元（$） |') &&
     verifiedCosts.answer.includes('| $45 | 美元 [E1] |') && !verifiedCosts.answer.includes('[E9]'));
+  const pipeFormula = '| $f(|[E9]|)$ |';
+  const pipeTable = '| 项目 | 公式 |\n| --- | --- |\n| 示例 | $|[E9]|$ [E1] |';
+  check('以竖线包围的普通公式不会被当成表格', verifyAnswer(pipeFormula, pool).answer === pipeFormula);
+  check('真实表格中的原有绝对值公式不丢失且只绑定外部引用', verifyAnswer(pipeTable, pool).answer === pipeTable &&
+    JSON.stringify(extractEvidenceIds(pipeTable)) === '["E1"]');
 }
 
 console.log('依据缺口行提取（回落路径）');

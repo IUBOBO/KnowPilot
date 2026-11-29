@@ -69,7 +69,7 @@ assert.equal(extracted.ocrPageCount, 0);
 const fraction = String.raw`F = \frac{TP}{TP+FP}\tag{13}`;
 assert.equal(extracted.blocks.find((block) => block.formula?.number === '13')?.formula?.source, 'pdf-native-geometry');
 assert(formulaChunks.some((chunk) => chunk.page === 3 && chunk.text.includes(fraction)));
-assert(!formulaChunks.some((chunk) => chunk.page === 4 && chunk.text.includes(fraction)));
+assert(!formulaChunks.some((chunk) => [4, 5, 6].includes(chunk.page) && chunk.text.includes(fraction)));
 console.log('PASS PDF extraction and chunk pages: selectable equation retained, vector-only formula has no text representation.');
 
 const now = new Date();

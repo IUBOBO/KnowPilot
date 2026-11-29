@@ -60,6 +60,8 @@ export const formulaPdf = pdf([
   ].join('\n'),
   numberedFraction + '\n238 392 43 0.6 re f',
   numberedFraction,
+  numberedFraction + '\nq 2 2 5 5 re W n 238 392 43 0.6 re f Q',
+  numberedFraction.replaceAll('0 Tr', '3 Tr') + '\n238 392 43 0.6 re f',
 ]);
 
 const clip = '2 2 5 5 re W n';

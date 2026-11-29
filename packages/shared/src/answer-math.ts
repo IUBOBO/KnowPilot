@@ -1,5 +1,5 @@
 import { answerInlineToken, inlineFormulaSource } from './answer-inline.ts';
-import { mapAnswerTableCells } from './answer-table.ts';
+import { mapAnswerTableCells, readAnswerTable } from './answer-table.ts';
 
 export { answerInlineToken } from './answer-inline.ts';
 
@@ -94,8 +94,15 @@ export function mapAnswerProse(text: string, map: (prose: string) => string, onM
     }
     const math = readAnswerDisplayMath(lines, i);
     if (math === null) {
-      const line = lines[i++]!;
-      result.push(mapAnswerTableCells(line, inline) ?? inline(line));
+      const table = /^\s*\|/u.test(lines[i]!) ? readAnswerTable(lines, i) : null;
+      if (table === null) {
+        result.push(inline(lines[i++]!));
+      } else {
+        for (; i < table.end; i += 1) {
+          const line = lines[i]!;
+          result.push(mapAnswerTableCells(line, table.headers.length, inline) ?? line);
+        }
+      }
     } else {
       onMath?.(math.source);
       result.push(...lines.slice(i, math.end - 1));
