@@ -1,4 +1,4 @@
-import type { MeetingReminderKind, MeetingReminderPreferences } from './types.ts';
+import type { MeetingReminderKind, MeetingReminderPreferences } from '@knowpilot/shared';
 import type { Db } from '../../db/index.ts';
 import { currentCycle } from '../progress/cycles.ts';
 import { occurrenceAt } from '../schedule/calendar.ts';

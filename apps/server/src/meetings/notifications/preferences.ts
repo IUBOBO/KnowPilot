@@ -1,6 +1,6 @@
 import { AppError } from '@knowpilot/shared';
 import type { Db } from '../../db/index.ts';
-import { meetingReminderDefaults, meetingReminderRanges, type MeetingReminderPreferences } from './types.ts';
+import { meetingReminderDefaults, meetingReminderRanges, type MeetingReminderPreferences } from '@knowpilot/shared';
 
 export function preferenceFor(db: Db, user: string): MeetingReminderPreferences {
   const r = db.prepare('SELECT * FROM meeting_notification_preferences WHERE user_id=?').get(user);

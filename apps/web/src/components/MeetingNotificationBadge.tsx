@@ -33,5 +33,5 @@ export function MeetingNotificationBadge(){
     return ()=>{pending?.abort();window.clearInterval(timer);window.removeEventListener(changed,refresh);};
   },[actor,pathname]);
   if(!count||count.actor!==actor||!count.unread)return null;
-  return <span className="nav-activity" aria-label={count.unread+' 条组会通知未读'}>{count.unread>99?'99+':count.unread}</span>;
+  return <span className="nav-notification-count" aria-label={count.unread+' 条组会通知未读'}>{count.unread>99?'99+':count.unread}</span>;
 }

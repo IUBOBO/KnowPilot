@@ -10,7 +10,7 @@ const preferencesUrl=meetingNotificationApi+'/preferences';
 const labels = {
   record:{title:'确认个人组会记录',body:'会后提交已开放，可整理并确认你的个人记录。', action:'打开会后提交'},
   progress:{title:'本周期科研进展',body:'可以自愿记录当前进展，材料可选。',action:'查看周期进展'},
-  preparation:{title:'准备下次组会',body:'即将召开组会，可查看场次时间和准备入口。',action:'查看组会场次'},
+  preparation:{title:'准备下次组会',body:'即将召开组会，可查看场次时间与安排。',action:'查看组会场次'},
 } as const;
 
 function target(n:MeetingNotification,owner:string): string {

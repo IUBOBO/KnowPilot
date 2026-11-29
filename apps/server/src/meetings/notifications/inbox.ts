@@ -1,6 +1,6 @@
 import { AppError } from '@knowpilot/shared';
 import { withWriteTransaction, type Db } from '../../db/index.ts';
-import type { MeetingNotification, MeetingNotificationInbox, MeetingReminderKind } from './types.ts';
+import type { MeetingNotification, MeetingNotificationInbox, MeetingReminderKind } from '@knowpilot/shared';
 
 const scope = "FROM meeting_notification_outbox o JOIN meeting_notification_jobs j ON j.id=o.job_id " +
   "JOIN meeting_series_scopes s ON s.id=j.series_id " +

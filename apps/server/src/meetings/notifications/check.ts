@@ -2,15 +2,14 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openDb,withWriteTransaction,type Db } from '../../db/index.ts';
+import { openDb,type Db } from '../../db/index.ts';
 import { changeMeetingAccess,createMeetingGroup } from '../domain.ts';
 import { editInstance } from '../instances.ts';
 import { changeOccurrence,createMeetingSeries,readSchedule } from '../schedule/service.ts';
 import { HOUR,localDaysAfter } from './eligibility.ts';
 import { readInbox,markNotificationRead } from './inbox.ts';
 import { savePreferences } from './preferences.ts';
-import { meetingNotificationsSql } from './schema.ts';
-import { meetingReminderDefaults } from './types.ts';
+import { meetingReminderDefaults } from '@knowpilot/shared';
 import { claimNotificationJob,executeNotificationJob,runNotificationOutbox } from './worker.ts';
 
 const root=mkdtempSync(join(tmpdir(),'knowpilot-meeting-notification-'));
@@ -31,9 +30,6 @@ const occurrences=readSchedule(db,group,series,mentor).occurrences;
 const first=occurrences[0]!,second=occurrences[1]!;
 changeOccurrence(db,group,series,first.id,mentor,{action:'hold',expectedRevision:1},initial);
 db.prepare('UPDATE meeting_participants SET included=0 WHERE user_id=?').run(peer);
-if(!db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='meeting_notification_jobs'").get()) {
-  withWriteTransaction(db,()=>db.exec(meetingNotificationsSql)); // N2 isolated module before migration wiring.
-}
 const hourly={...meetingReminderDefaults,recordAfterHours:1};
 savePreferences(db,member,hourly);
 savePreferences(db,peer,{...hourly,progress:false});

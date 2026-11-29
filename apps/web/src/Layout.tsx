@@ -7,6 +7,7 @@ import { CommandPalette, type PalettePage } from './components/CommandPalette.ts
 import { RecentRail } from './components/RecentRail.tsx';
 import { ADMIN_ENTRY_PERMISSIONS, roleLabel, useAuth } from './auth.tsx';
 import { useDocumentUploads } from './components/DocumentUploads.tsx';
+import { MeetingNotificationBadge } from './components/MeetingNotificationBadge.tsx';
 import { toApiError } from './api.ts';
 import { readNoteSearchState, type AskActivity, type NoteSearchState } from './ask-session.ts';
 
@@ -134,6 +135,7 @@ const USER_NAV: readonly NavGroup[] = [
       { to: '/research-progress', label: '周期科研进展', icon: 'users', permission: 'meeting.access' },
       { to: '/research-tasks', label: '科研待办', icon: 'users', permission: 'meeting.access' },
       { to: '/meetings', label: '科研组会', icon: 'users', permission: 'meeting.access' },
+      { to: '/meeting-notifications', label: '组会通知', icon: 'capture', permission: 'meeting.access' },
       { to: '/docs', label: '知识库', icon: 'docs' },
       { to: '/search', label: '统一检索', icon: 'search' },
       // 紧跟在知识库之后：读进去（知识库）与写回来（知识沉淀）是同一件事的两头，
@@ -289,6 +291,7 @@ function NavSection({
                 >
                   <NavIcon name={item.icon} />
                   {item.label}
+                  {item.to === '/meeting-notifications' && <MeetingNotificationBadge />}
                   {item.to === '/ask' && askActivity !== 'idle' && (
                     <span className="nav-ask-status" role="status">{ASK_ACTIVITY_LABELS[askActivity]}</span>
                   )}
