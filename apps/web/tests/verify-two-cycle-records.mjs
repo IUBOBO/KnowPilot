@@ -5,6 +5,7 @@ import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
 import { runTwoMeetingCycles } from './two-meeting-cycles.mjs';
 import { submitCycleProgress } from './submit-cycle-progress.mjs';
 
+import { verifyCycleProgress,progressMaterial } from './cycle-progress.mjs';
 import { verifyCycleTask } from './cycle-task.mjs';
 import { feedbackQuote,verifyCycleFeedback } from './cycle-feedback.mjs';
 
@@ -18,7 +19,12 @@ function configure(models) {
     const prompt=context.messages.find(m=>m.role==='user').content;
     const rows=JSON.parse(typeof prompt==='string'?prompt:prompt.find(p=>p.type==='text').text);
     let spec;
-    if (rows.utterance !== undefined) {
+    if (Array.isArray(rows) && rows.some(r=>r.id==='description')) {
+      assert(!JSON.stringify(rows).includes('example.invalid'));
+      const file=rows.find(r=>r.text===progressMaterial);
+      assert(file);
+      spec={name:'select_progress_evidence',arguments:{items:[{kind:'summary',source:file.id,excerpt:progressMaterial}]}};
+    } else if (rows.utterance !== undefined) {
       assert.equal(rows.utterance, feedbackQuote.repeat(2));
       spec={name:'select_feedback_quote',arguments:{excerpt:feedbackQuote,offset:rows.utterance.lastIndexOf(feedbackQuote)}};
     } else {
@@ -53,6 +59,7 @@ await runTwoMeetingCycles(async ctx=>{
     await verifyCycleFeedback(ctx,saved.id);
     const recordUrl=student.url();
     await verifyCycleTask(ctx,saved.id);
+    await verifyCycleProgress(ctx);
     await student.goto(recordUrl);
     return saved;
   }
@@ -100,4 +107,4 @@ await runTwoMeetingCycles(async ctx=>{
     await student.getByRole('heading',{name:'已确认的个人记录'}).locator('xpath=ancestor::section[1]').screenshot({path:join(out,'two-cycle-formal-records.png'),animations:'disabled'});
   }
 },configure);
-console.log('PASS two cycles: personal submission and confirmation, scoped Pi evidence and withdrawals, mentor feedback, two sources on one stable task, student report and mentor acceptance.');
+console.log('PASS two cycles: personal submission and confirmation, scoped Pi evidence and withdrawals, mentor feedback, two sources on one stable task, student report and mentor acceptance, optional progress, source-based analysis and withdrawal.');
