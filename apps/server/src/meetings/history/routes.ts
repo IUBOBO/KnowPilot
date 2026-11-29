@@ -1,0 +1,15 @@
+import type {Context,Hono} from 'hono';
+import type {AuthUser} from '@knowpilot/shared';
+import type {Db} from '../../db/index.ts';
+import {listTaskSubjects} from '../tasks/service.ts';
+import {researchHistory,annotateHistory} from './service.ts';
+
+type Env={Variables:{user:AuthUser|null;requestId:string}};
+const base='/api/v1/research-history',path=base+'/:group/:owner';
+export const historyPermissions=[{method:'GET',path:base,rule:'meeting.access'},{method:'GET',path,rule:'meeting.access'},{method:'POST',path,rule:'meeting.access'}] as const;
+export function registerHistoryRoutes(app:Hono<Env>,db:Db,readObject:(c:Context<Env>)=>Promise<Record<string,unknown>>){
+  const args=(c:Context<Env>)=>[c.req.param('group')!,c.req.param('owner')!,c.get('user')!.id] as const;
+  app.get(base,c=>{c.header('Cache-Control','private, no-store');return c.json(listTaskSubjects(db,c.get('user')!.id));});
+  app.get(path,c=>{c.header('Cache-Control','private, no-store');return c.json(researchHistory(db,...args(c),c.req.query('from'),c.req.query('to')));});
+  app.post(path,async c=>{annotateHistory(db,...args(c),await readObject(c));return c.json({ok:true});});
+}

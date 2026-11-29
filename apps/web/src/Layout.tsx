@@ -130,6 +130,7 @@ const USER_NAV: readonly NavGroup[] = [
       { to: '/asks', label: '问答记录', icon: 'history' },
       // 论文 / 知识点 / 经验与解题 / 流程与技术 / 实验室制度 全在这一页，
       // 用页面顶部的标签页切换（见 DocumentsPage 的清单与 router 的重定向）。
+      { to: '/research-history', label: '个人成长档案', icon: 'users', permission: 'meeting.access' },
       { to: '/research-progress', label: '周期科研进展', icon: 'users', permission: 'meeting.access' },
       { to: '/research-tasks', label: '科研待办', icon: 'users', permission: 'meeting.access' },
       { to: '/meetings', label: '科研组会', icon: 'users', permission: 'meeting.access' },

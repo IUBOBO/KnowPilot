@@ -1,0 +1,11 @@
+.research-growth{max-width:78rem;margin-inline:auto;overflow-wrap:anywhere;color:var(--ink-2)}
+.research-growth .card{margin-block:1rem;padding:clamp(.8rem,2vw,1.5rem)}
+.growth-filters{display:flex;flex-wrap:wrap;align-items:end;gap:.7rem;margin-block:1rem}
+.growth-filters label{display:grid;gap:.25rem}
+.research-growth :is(input,select){max-width:100%;min-width:0}
+.research-growth summary{cursor:pointer;padding:.35rem 0}
+.growth-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:.6rem}
+.growth-metrics>details,.growth-row{border-bottom:1px solid var(--line);padding:.5rem 0}
+.growth-metrics strong{color:var(--ink);margin-inline-start:.4rem;font-variant-numeric:tabular-nums}
+.research-growth details p{white-space:pre-wrap}
+@media(max-width:480px){.growth-filters{display:grid;grid-template-columns:minmax(0,1fr)}}
