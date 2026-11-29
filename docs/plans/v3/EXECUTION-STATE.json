@@ -3,7 +3,7 @@
   "repo": "IUBOBO/KnowPilot",
   "plan_version": "0.2",
   "maintainer": "coordinator",
-  "status": "implementation_in_progress",
+  "status": "automated_delivery_complete_pending_user_review",
   "implementation_authorized": true,
   "issue_creation_authorized": true,
   "planning_branch": "docs/v3-initial-plan",
@@ -55,13 +55,16 @@
     },
     {
       "id": "G5",
-      "status": "in_progress",
-      "gate": "evidence-backed advice, preparation, persistent in-app notifications verified"
+      "status": "passed",
+      "gate": "evidence-backed advice, preparation, persistent in-app notifications verified",
+      "evidence": "1a84f646ac5cd8d2c6b1ea11e884626f71a7604b"
     },
     {
       "id": "G6",
-      "status": "not_started",
-      "gate": "two-cycle end-to-end, authorization, recovery and user acceptance"
+      "status": "passed",
+      "gate": "two-cycle end-to-end, authorization, recovery and user acceptance",
+      "evidence": "701e68840a6a9ebb709c13dae57ae40c7e920812",
+      "manual_review": "pending"
     }
   ],
   "tasks": [
@@ -204,21 +207,21 @@
     {
       "stable_id": "V3-14",
       "github_issue": 71,
-      "state": "in_progress",
+      "state": "completed",
       "branch": "codex/v3-14",
       "pr": 100,
-      "merge_sha": null,
-      "accepted": false,
+      "merge_sha": "13fcbb0ffcc47f771d34c92680647c228fb6bf84",
+      "accepted": true,
       "plan": "docs/plans/v3/V3-14.md"
     },
     {
       "stable_id": "V3-15",
       "github_issue": 72,
-      "state": "planned",
-      "branch": null,
-      "pr": null,
-      "merge_sha": null,
-      "accepted": false,
+      "state": "completed",
+      "branch": "codex/v3-15",
+      "pr": 104,
+      "merge_sha": "1a84f646ac5cd8d2c6b1ea11e884626f71a7604b",
+      "accepted": true,
       "plan": "docs/plans/v3/V3-15.md"
     },
     {
@@ -246,17 +249,19 @@
     {
       "stable_id": "V3-18",
       "github_issue": 75,
-      "state": "cross_cutting",
+      "state": "completed",
       "branch": "codex/v3-18-quality",
       "pr": 76,
-      "merge_sha": null,
-      "accepted": false,
+      "merge_sha": "701e68840a6a9ebb709c13dae57ae40c7e920812",
+      "accepted": true,
       "plan": "docs/plans/v3/V3-18.md",
       "nodes": {
         "baseline": "passed",
-        "per_pr": "in_progress",
-        "final": "not_started"
-      }
+        "per_pr": "passed",
+        "final": "passed"
+      },
+      "acceptance_mode": "automated_passed_pending_user_review",
+      "manual_review": "pending"
     }
   ],
   "decisions": [
@@ -278,9 +283,7 @@
     }
   ],
   "next_actions": [
-    "完成 #66 跨组会科研待办，按实际合并 SHA 复测。",
-    "#67 独立进展模块已在 codex/v3-10 验证，收到 #66 的任务契约后完成共享接线与联调。",
-    "持续累积 #75 双周流程及合并前后证据。"
+    "用户按 G6 人工验收表，在隔离或自选环境统一审核。"
   ],
   "non_goals": [
     "Production deployment",
