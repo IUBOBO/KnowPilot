@@ -40,7 +40,7 @@ function scratch(db:Db,cfg:AppConfig) {
   });
   return root;
 }
-async function parse(file:string,cfg:AppConfig,timeoutMs:number):Promise<string>{
+export async function parsePrivateMaterial(file:string,cfg:AppConfig,timeoutMs:number):Promise<string>{
   return new Promise((resolve,reject)=>{
     const child=fork(fileURLToPath(new URL('parse-child.ts',import.meta.url)),[file,cfg.ocrEnabled?'1':'0',String(cfg.ocrMaxPages)],{
       env:Object.fromEntries(['SystemRoot','SystemDrive','WINDIR','PATH','TEMP','TMP','TMPDIR','LOCALAPPDATA','HOME','USERPROFILE'].flatMap(key=>
@@ -68,7 +68,7 @@ export async function runPrivateMaterialJob(db:Db,cfg:AppConfig,timeoutMs=TIMEOU
     if(!['.pdf','.docx','.md','.txt'].includes(job.ext))throw new Error('不支持的材料格式。');
     file=join(scratch(db,cfg),job.token+job.ext);
     writeFileSync(file,job.content,{flag:'wx',mode:0o600});
-    const data=await parse(file,cfg,Math.min(TIMEOUT,Math.max(1,timeoutMs)));
+    const data=await parsePrivateMaterial(file,cfg,Math.min(TIMEOUT,Math.max(1,timeoutMs)));
     db.prepare("UPDATE meeting_materials SET blocks_json=?,status='ready',lease=NULL,expires_at=NULL WHERE id=? AND lease=? AND status='processing'").run(data,job.id,job.token);
   }catch(err){
     const reason=err instanceof Error && ['解析超时，请缩小文件后重试。','未能提取正文。','文件超过解析预算。','文件已加密，请提供解密副本。','解析失败，文件可能已损坏。'].includes(err.message)?err.message:'解析未完成，请重试或替换文件。';
