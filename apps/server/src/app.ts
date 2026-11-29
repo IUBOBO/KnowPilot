@@ -265,6 +265,7 @@ import { changeOccurrence, changeRule, createMeetingSeries, managedSchedules, re
 import { bodyLimit } from 'hono/body-limit';
 import { PRIVATE_MATERIAL_MAX_BYTES } from '@knowpilot/shared';
 import { draftView, saveManual, generateRecord } from './meetings/records/draft-service.ts';
+import { confirmedView, confirmRecord, revokeRecord } from './meetings/records/confirmation.ts';
 import { readSubmission, visibleSubmissionLinks, saveSubmission, addMaterial, changeMaterial, downloadMaterial } from './meetings/submissions/service.ts';
 import { changeMeetingAccess, createMeetingGroup, listMeetingGroups, listMeetingSubjects } from './meetings/domain.ts';
 import { ruleFor, verifyRouteCoverage } from './auth/routes.ts';
@@ -4187,6 +4188,14 @@ export function createApp(deps: AppDeps): Hono<Env> {
     if (c.get('user')?.id !== owner) throw new AppError('not_found','没有可访问的组会提交。');
     return owner;
   };
+  app.get('/api/v1/meetings/:occ/confirmed-record/:owner', c => {
+    c.header('Cache-Control','private, no-store');
+    return c.json(confirmedView(deps.db,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id));
+  });
+  app.post('/api/v1/meetings/:occ/confirmed-record/:owner', async c =>
+    c.json(confirmRecord(deps.db,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id,await readJsonObject(c))));
+  app.post('/api/v1/meetings/:occ/confirmed-record/:owner/withdraw', async c =>
+    c.json(revokeRecord(deps.db,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id,await readJsonObject(c))));
   app.get('/api/v1/meetings/:occ/record-draft', c => {
     c.header('Cache-Control','private, no-store');
     return c.json(draftView(deps,c.req.param('occ'),c.get('user')!.id));

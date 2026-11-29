@@ -117,18 +117,18 @@
     {
       "stable_id": "V3-06",
       "github_issue": 63,
-      "state": "in_progress",
+      "state": "completed",
       "branch": "codex/v3-06",
-      "pr": null,
-      "merge_sha": null,
-      "accepted": false,
+      "pr": 87,
+      "merge_sha": "a267b59d7adc151010629c5635d2baa8e4d97a38",
+      "accepted": true,
       "plan": "docs/plans/v3/V3-06.md"
     },
     {
       "stable_id": "V3-07",
       "github_issue": 64,
-      "state": "planned",
-      "branch": null,
+      "state": "in_progress",
+      "branch": "codex/v3-07",
       "pr": null,
       "merge_sha": null,
       "accepted": false,
@@ -157,12 +157,13 @@
     {
       "stable_id": "V3-10",
       "github_issue": 67,
-      "state": "planned",
-      "branch": null,
+      "state": "in_progress",
+      "branch": "codex/v3-10",
       "pr": null,
       "merge_sha": null,
       "accepted": false,
-      "plan": "docs/plans/v3/V3-10.md"
+      "plan": "docs/plans/v3/V3-10.md",
+      "integration_wait": "V3-09"
     },
     {
       "stable_id": "V3-11",
@@ -269,8 +270,8 @@
     }
   ],
   "next_actions": [
-    "完成 #63 私有来源定位、Agent 草稿和无模型人工草稿。",
-    "#64 等待 #63 实际合并回归。",
+    "完成 #64 正式个人记录确认与历史版本。",
+    "#67 独立进展模块已开发，等待 #66 实体任务关联后联调。",
     "持续登记 #75 的合并前后证据和双周场景。"
   ],
   "non_goals": [

@@ -5,9 +5,8 @@ import type { Db } from '../../db/index.ts';
 export type RecordSource=Omit<RecordAnchor,'offset'|'excerpt'> & { key:string; text:string };
 export interface ConfirmedSource { id:string; revision:number; title:string; text:string }
 export type ConfirmedHistoryReader=(db:Db,groupId:string,owner:string,before:string)=>ConfirmedSource[];
-// The versioned confirmation workflow supplies this reader when confirmed records exist.
-const noHistory:ConfirmedHistoryReader=()=>[];
-export function collectSources(db:Db,occ:string,owner:string,history:ConfirmedHistoryReader=noHistory) {
+import { confirmedHistory } from './confirmed-history.ts';
+export function collectSources(db:Db,occ:string,owner:string,history:ConfirmedHistoryReader=confirmedHistory) {
   const row=db.prepare(`SELECT sub.body,sub.revision,g.group_id,o.starts_at,s.title,m.active,o.submission_open
     FROM meeting_submissions sub JOIN meeting_occurrences o ON o.id=sub.occurrence_id
     JOIN meeting_series s ON s.id=o.series_id JOIN meeting_series_scopes g ON g.id=s.id
