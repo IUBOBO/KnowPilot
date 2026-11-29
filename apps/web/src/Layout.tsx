@@ -427,6 +427,7 @@ function ThemeToggle() {
 
 export function Layout() {
   const { can, user } = useAuth();
+  const userNav:readonly NavGroup[]=user?.role==='member'?USER_NAV.map(g=>g.title===''?{...g,items:[...g.items,{to:'/student-workspace',label:'我的科研工作区',icon:'users',permission:'meeting.access'}]}:g):USER_NAV;
   const { button: documentJobsButton } = useDocumentUploads();
   const { pathname, state } = useLocation();
   const showAsk = pathname === '/ask' || pathname === '/ask/';
@@ -472,7 +473,7 @@ export function Layout() {
       ? '原文片段'
     : pathname.startsWith('/admin/traces/')
       ? 'Trace 详情'
-      : [...USER_NAV, ...ADMIN_NAV]
+      : [...userNav, ...ADMIN_NAV]
           .flatMap((group) => group.items)
           .filter((item) => matchesPath(item, pathname))
           .sort((a, b) => b.to.length - a.to.length)[0]?.label ?? '首页';
@@ -540,7 +541,7 @@ export function Layout() {
         </div>
         <NavSection
           title=""
-          groups={USER_NAV}
+          groups={userNav}
           can={can}
           collapsed={collapsed}
           onToggleGroup={toggleGroup}
@@ -567,7 +568,7 @@ export function Layout() {
             {!showAsk && visibleAskActivity !== 'idle' && (
               <Link to="/ask" state={askReturnState} className="topbar-ask-status">问答：{ASK_ACTIVITY_LABELS[visibleAskActivity]}</Link>
             )}
-            <CommandPalette pages={palettePages([...USER_NAV, ...ADMIN_NAV], can)} />
+            <CommandPalette pages={palettePages([...userNav, ...ADMIN_NAV], can)} />
             {documentJobsButton}
             {showRail && (
               <button

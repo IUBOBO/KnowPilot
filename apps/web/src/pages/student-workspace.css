@@ -1,0 +1,12 @@
+.student-workspace { min-width: 0; overflow-wrap: anywhere; }
+.student-workspace section { margin-block: .85rem; }
+.student-workspace .student-overview { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .8rem; }
+.student-workspace ul { list-style: none; padding: 0; margin: 0; }
+.student-workspace li { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; padding-block: .6rem; border-bottom: 1px solid var(--line); }
+.student-workspace li:last-child { border-bottom: 0; }
+.student-workspace li p { margin: .3rem 0; }
+.student-workspace select { max-width: 100%; }
+@media(max-width:600px) {
+  .student-workspace .student-overview { display:block; }
+  .student-workspace li { display:block; }
+}

@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import {mkdtempSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createApp} from '../app.ts';
+import {createLabModels} from '../agent/models.ts';
+import {loadConfig} from '../config.ts';
+import {openDb} from '../db/index.ts';
+import {createSession,SESSION_COOKIE} from '../auth/session.ts';
+import type {StudentWorkspace} from '@knowpilot/shared';
+import {seedProgress} from './progress/test-fixture.ts';
+import {changeMeetingAccess} from './domain.ts';
+import {changeOccurrence,readSchedule} from './schedule/service.ts';
+import {collectSources} from './records/sources.ts';
+import {saveManual} from './records/draft-service.ts';
+import {confirmRecord} from './records/confirmation.ts';
+import {saveSubmission} from './submissions/service.ts';
+
+const root=mkdtempSync(join(tmpdir(),'student-workspace-')),file=join(root,'fixture.sqlite');
+const {db,migration}=openDb(file),cfg={...loadConfig(),repoRoot:root,dbPath:file,deepseekApiKey:undefined};
+const deps={db,config:cfg,models:createLabModels()},app=createApp({...deps,schemaVersion:migration.toVersion,startedAt:Date.now()});
+const cookies=new Map<string,string>();
+for(const [id,role] of [['admin','admin'],['mentor-a','mentor'],['student-a','member'],['student-b','member']] as const){
+  db.prepare("INSERT INTO users(id,username,display_name,role,password_hash,created_at,updated_at) VALUES(?,?,?,?,'fixture','2026','2026')").run(id,id,id,role);
+  cookies.set(id,SESSION_COOKIE+'='+createSession(db,{userId:id,now:new Date(),idleDays:1,maxDays:1,ip:null,userAgent:null}).token);
+}
+const call=(actor:string,query='')=>app.request('/api/v1/student-workspace'+query,{headers:{cookie:cookies.get(actor)??''}});
+const read=async(actor:string,query='')=>{const response=await call(actor,query);assert.equal(response.status,200);assert(response.headers.get('cache-control')?.includes('no-store'));return await response.json() as StudentWorkspace;};
+assert.deepEqual((await read('student-a')).groups,[]);
+assert.equal((await call('anonymous')).status,401);assert.equal((await call('admin')).status,403);assert.equal((await call('mentor-a')).status,403);
+const setup=seedProgress(deps),g=setup.group,series=setup.series,owner=setup.owner;
+const first=(await read(owner)).groups[0]!;
+assert.equal(first.tasks.active,2);assert.equal(first.series[0]!.updates,0);assert.equal(first.meetings.find(m=>m.sequence===0)!.version,1);
+assert.equal(first.meetings.find(m=>m.sequence===0)!.draftReady,false);
+const occ=readSchedule(db,g,series,'mentor-a').occurrences[1]!.id;
+changeOccurrence(db,g,series,occ,'mentor-a',{action:'hold',expectedRevision:1});
+saveSubmission(db,occ,owner,{action:'submit',revision:0,text:'合成机密材料。'});
+const src=collectSources(db,occ,owner);const draft=saveManual(deps,occ,owner,{revision:0,sourceVersion:src.version,items:[{field:'fact',text:'私有草稿只属于学生本人。'}]});
+assert.equal((await read(owner)).groups[0]!.meetings.find(m=>m.id===occ)?.draftReady,true);
+const other=await read('student-b','?owner=student-a&group='+g);
+assert.equal(other.ownerId,'student-b');assert(other.groups[0]!.meetings.every(m=>m.version===null&&!m.draftReady&&m.submission==='none'));assert.equal(other.groups[0]!.tasks.active,0);
+assert(!JSON.stringify(await read(owner)).includes('私有草稿只属于学生本人'));
+confirmRecord(db,occ,owner,owner,{sourceVersion:src.version,draftRevision:draft.draft!.revision,revision:0,requestId:'workspace-confirm-02',reason:''});
+const second=(await read(owner)).groups[0]!.meetings.find(m=>m.id===occ)!;assert.equal(second.version,1);assert.equal(second.draftReady,false);
+changeMeetingAccess(db,'admin',g,{kind:'membership',enabled:false,userId:owner});
+const alumni=(await read(owner)).groups[0]!;assert.equal(alumni.active,false);assert(alumni.meetings.every(m=>!m.canSubmit));assert(alumni.meetings.some(m=>m.id===occ&&m.version===1));
+db.prepare("UPDATE users SET status='disabled' WHERE id=?").run(owner);assert.equal((await call(owner)).status,401);
+db.close();console.log('PASS authenticated owner-only student overview, two cycles, scoped summaries, current draft/confirmed state, no peer disclosure and former-member read-only history.');

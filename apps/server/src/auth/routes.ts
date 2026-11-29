@@ -39,6 +39,7 @@ export const ROUTE_PERMISSIONS: readonly RoutePermission[] = [
   ...taskPermissions,
   ...historyPermissions,
   ...progressPermissions,
+  {method:'GET',path:'/api/v1/student-workspace',rule:'meeting.access'},
   { method: 'GET', path: '/api/v1/meeting-groups/:id/configuration', rule: 'meeting.configure' },
   { method: 'GET', path: '/api/v1/meetings', rule: 'meeting.access' },
   { method: 'GET', path: '/api/v1/meetings/:id', rule: 'meeting.access' },
