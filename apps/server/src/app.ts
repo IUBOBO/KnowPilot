@@ -259,6 +259,7 @@ import {
 } from './usage/repo.ts';
 import { getDummyHash, verifyPassword } from './auth/password.ts';
 import { LoginRateLimiter } from './auth/rate-limit.ts';
+import { changeOccurrence, changeRule, createMeetingSeries, managedSchedules, readSchedule } from './meetings/schedule/service.ts';
 import { changeMeetingAccess, createMeetingGroup, listMeetingGroups, listMeetingSubjects } from './meetings/domain.ts';
 import { ruleFor, verifyRouteCoverage } from './auth/routes.ts';
 import { askRecordScope, knowledgeScope, submissionScope, uploadScope } from './auth/scope.ts';
@@ -4176,6 +4177,12 @@ export function createApp(deps: AppDeps): Hono<Env> {
   //   放在最后是因为它要检查**全部**路由，包括上面刚注册的这些；
   //   抛错是因为"某条接口没有权限校验"是那种必须在启动时就拦下的错误 ——
   //   打一行日志会被淹没，而漏掉的多半是后加的写接口。
+  app.get('/api/v1/meeting-groups/:group/series', c => c.json({items:managedSchedules(deps.db,c.req.param('group'),c.get('user')!.id)}));
+  app.post('/api/v1/meeting-groups/:group/series', async c => c.json(createMeetingSeries(deps.db,c.req.param('group'),c.get('user')!.id,await readJsonObject(c)),201));
+  app.get('/api/v1/meeting-groups/:group/series/:series', c => c.json(readSchedule(deps.db,c.req.param('group'),c.req.param('series'),c.get('user')!.id)));
+  app.patch('/api/v1/meeting-groups/:group/series/:series/rule', async c => c.json(changeRule(deps.db,c.req.param('group'),c.req.param('series'),c.get('user')!.id,await readJsonObject(c))));
+  app.patch('/api/v1/meeting-groups/:group/series/:series/occurrences/:occurrence', async c => c.json(changeOccurrence(deps.db,c.req.param('group'),c.req.param('series'),c.req.param('occurrence'),c.get('user')!.id,await readJsonObject(c))));
+
   app.get('/api/v1/meeting-groups', c => c.json({ items: listMeetingGroups(deps.db, c.get('user')!) }));
   app.get('/api/v1/meeting-groups/:id/subjects', c => c.json({ items: listMeetingSubjects(deps.db, c.get('user')!.id, c.req.param('id')) }));
   app.post('/api/v1/meeting-groups', async c => c.json(createMeetingGroup(deps.db, c.get('user')!.id, (await readJsonObject(c)).name), 201));

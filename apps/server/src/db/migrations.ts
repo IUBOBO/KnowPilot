@@ -1670,4 +1670,33 @@ export const MIGRATIONS: readonly Migration[] = [
           JOIN users student ON student.id=s.user_id AND student.role='member' AND student.status='active';
     `,
   },
+  {
+    version: 42,
+    name: 'biweekly-meeting-schedule',
+    sql: `
+      CREATE TABLE meeting_series(
+        id TEXT PRIMARY KEY REFERENCES meeting_series_scopes(id), title TEXT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
+      );
+      CREATE TABLE meeting_schedule_rules(
+        series_id TEXT NOT NULL REFERENCES meeting_series(id), revision INTEGER NOT NULL,
+        from_sequence INTEGER NOT NULL CHECK(from_sequence>=0), anchor_date TEXT NOT NULL,
+        local_time TEXT NOT NULL, time_zone TEXT NOT NULL,
+        PRIMARY KEY(series_id,revision)
+      );
+      CREATE TABLE meeting_occurrences(
+        id TEXT PRIMARY KEY, series_id TEXT NOT NULL REFERENCES meeting_series(id),
+        sequence_no INTEGER NOT NULL CHECK(sequence_no>=0), revision INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL CHECK(status IN ('planned','rescheduled','cancelled','held')),
+        original_at TEXT NOT NULL, starts_at TEXT NOT NULL, held_at TEXT, rule_revision INTEGER NOT NULL,
+        CHECK((status='held' AND held_at IS NOT NULL) OR (status<>'held' AND held_at IS NULL)),
+        UNIQUE(series_id,sequence_no), FOREIGN KEY(series_id,rule_revision) REFERENCES meeting_schedule_rules(series_id,revision)
+      );
+      CREATE TABLE meeting_schedule_events(
+        id INTEGER PRIMARY KEY, series_id TEXT NOT NULL REFERENCES meeting_series(id),
+        occurrence_id TEXT REFERENCES meeting_occurrences(id), actor_id TEXT REFERENCES users(id),
+        kind TEXT NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
