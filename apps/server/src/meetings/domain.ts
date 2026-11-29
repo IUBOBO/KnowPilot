@@ -1,0 +1,97 @@
+import { randomUUID } from 'node:crypto';
+import { AppError, type AuthUser, type MeetingAccessChange, type MeetingGroup, type MeetingSubject } from '@knowpilot/shared';
+import { withWriteTransaction, type Db } from '../db/index.ts';
+
+function required(value: unknown, max = 128): string {
+  if (typeof value !== 'string' || !value.trim() || value.length > max) throw new AppError('invalid_argument', '请输入有效的名称或编号。');
+  return value.trim();
+}
+function missing(): never { throw new AppError('not_found', '无法访问此组会对象。'); }
+
+function audit(db: Db, actor: string, group: string, action: string, target: object) {
+  db.prepare('INSERT INTO meeting_access_audit(actor_id,group_id,action,target_json,created_at) VALUES (?,?,?,?,?)')
+    .run(actor, group, action, JSON.stringify(target), new Date().toISOString());
+}
+export function createMeetingGroup(db: Db, actor: string, input: unknown): MeetingGroup {
+  const name = required(input, 120);
+  return withWriteTransaction(db, () => {
+    if (db.prepare('SELECT 1 FROM meeting_groups WHERE name=?').get(name)) throw new AppError('invalid_argument', '该组名已存在。', { httpStatus: 409 });
+    const id = randomUUID();
+    db.prepare('INSERT INTO meeting_groups VALUES (?,?)').run(id,name);
+    audit(db,actor,id,'group.create',{ name });
+    return {id,name};
+  });
+}
+
+export function listMeetingGroups(db: Db, user: AuthUser): MeetingGroup[] {
+  const sql = user.role === 'admin' ? 'SELECT id,name FROM meeting_groups ORDER BY name' :
+    'SELECT g.id,g.name FROM meeting_groups g JOIN meeting_memberships m ON m.group_id=g.id WHERE m.user_id=? ORDER BY g.name';
+  return db.prepare(sql).all(...(user.role === 'admin' ? [] : [user.id])) as unknown as MeetingGroup[];
+}
+export function listMeetingSubjects(db: Db, viewerId: string, group: string): MeetingSubject[] {
+  return db.prepare('SELECT group_id AS groupId,student_id AS studentId,relationship FROM meeting_subject_access WHERE viewer_id=? AND group_id=? ORDER BY student_id')
+    .all(viewerId,group) as unknown as MeetingSubject[];
+}
+
+export function assertActiveMeetingMember(db: Db, group: string, userId: string): void {
+  if (!db.prepare("SELECT 1 FROM meeting_memberships m JOIN users u ON u.id=m.user_id WHERE m.group_id=? AND m.user_id=? AND m.active=1 AND u.status='active'").get(group,userId)) missing();
+}
+export function assertSeriesManager(db: Db, group: string, series: string, userId: string): void {
+  assertActiveMeetingMember(db,group,userId);
+  if (!db.prepare('SELECT 1 FROM meeting_series_managers WHERE group_id=? AND series_id=? AND user_id=?').get(group,series,userId)) missing();
+}
+// Called inside the series-creation transaction; a later failure rolls back identity and owner together.
+export function createSeriesScope(db: Db, group: string, series: string, managerId: string): void {
+  assertActiveMeetingMember(db,group,managerId);
+  db.prepare('INSERT INTO meeting_series_scopes(id,group_id) VALUES (?,?)').run(series,group);
+  db.prepare('INSERT INTO meeting_series_managers VALUES (?,?,?)').run(group,series,managerId);
+}
+
+function parseChange(body: Record<string,unknown>): MeetingAccessChange {
+  if (typeof body.enabled !== 'boolean') throw new AppError('invalid_argument','请选择授权或撤销。');
+  const enabled = body.enabled;
+  switch (body.kind) {
+    case 'membership': return { kind: body.kind, enabled, userId: required(body.userId) };
+    case 'mentorship': return { kind: body.kind, enabled, mentorId: required(body.mentorId), studentId: required(body.studentId) };
+    case 'manager': return { kind: body.kind, enabled, seriesId: required(body.seriesId), userId: required(body.userId) };
+    default: throw new AppError('invalid_argument','未知授权类型。');
+  }
+}
+
+export function changeMeetingAccess(db: Db, actor: string, group: string, body: Record<string,unknown>): void {
+  const change = parseChange(body);
+  withWriteTransaction(db, () => {
+    if (!db.prepare('SELECT 1 FROM meeting_groups WHERE id=?').get(group)) missing();
+    switch (change.kind) {
+      case 'membership': {
+        const user = db.prepare('SELECT status FROM users WHERE id=?').get(change.userId);
+        if (!user || (change.enabled && user.status !== 'active')) missing();
+        db.prepare('INSERT INTO meeting_memberships VALUES (?,?,?) ON CONFLICT(group_id,user_id) DO UPDATE SET active=excluded.active')
+          .run(group,change.userId,Number(change.enabled));
+        if (!change.enabled) {
+          db.prepare('DELETE FROM meeting_series_managers WHERE group_id=? AND user_id=?').run(group,change.userId);
+          db.prepare('DELETE FROM meeting_mentor_assignments WHERE group_id=? AND (mentor_id=? OR student_id=?)').run(group,change.userId,change.userId);
+        }
+        break;
+      }
+      case 'mentorship':
+        if (change.enabled) {
+          assertActiveMeetingMember(db,group,change.mentorId);
+          assertActiveMeetingMember(db,group,change.studentId);
+          if (!db.prepare("SELECT 1 FROM users m,users s WHERE m.id=? AND m.role='mentor' AND s.id=? AND s.role='member'").get(change.mentorId,change.studentId)) {
+            throw new AppError('invalid_argument','指导关系需要在组导师和学生。');
+          }
+          db.prepare('INSERT OR IGNORE INTO meeting_mentor_assignments VALUES (?,?,?)').run(group,change.mentorId,change.studentId);
+        } else db.prepare('DELETE FROM meeting_mentor_assignments WHERE group_id=? AND mentor_id=? AND student_id=?').run(group,change.mentorId,change.studentId);
+        break;
+      case 'manager':
+        if (change.enabled) {
+          assertActiveMeetingMember(db,group,change.userId);
+          if (!db.prepare('SELECT 1 FROM meeting_series_scopes WHERE group_id=? AND id=?').get(group,change.seriesId)) missing();
+          db.prepare('INSERT OR IGNORE INTO meeting_series_managers VALUES (?,?,?)').run(group,change.seriesId,change.userId);
+        } else db.prepare('DELETE FROM meeting_series_managers WHERE group_id=? AND series_id=? AND user_id=?').run(group,change.seriesId,change.userId);
+        break;
+    }
+    audit(db,actor,group,'access.' + change.kind,change);
+  });
+}
