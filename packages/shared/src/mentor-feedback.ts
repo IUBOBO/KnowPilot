@@ -7,7 +7,7 @@ export interface FeedbackRevision {
 }
 export interface MentorFeedback {
   id:string; authorId:string; authorName:string; sourceType:'manual'|'material'|'transcript';
-  status:'pending'|'rejected'|'confirmed'; source:FeedbackSource|null; candidate:string|null;
+  status:'pending'|'rejected'|'confirmed'; source:FeedbackSource|null; candidate:string|null; candidateOffset:number|null;
   rejection:string|null; versions:FeedbackRevision[];
 }
 export interface FeedbackView {

@@ -1737,4 +1737,5 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 46, name: 'private-meeting-record-drafts', sql: meetingRecordsSql },
   { version: 47, name: 'confirmed-personal-record-versions', sql: confirmedRecordsSql },
   { version: 48, name: 'attributed-mentor-feedback', sql: feedbackSql },
+  { version: 49, name: 'feedback-quote-offset', sql: 'ALTER TABLE meeting_feedback ADD COLUMN candidate_offset INTEGER;' },
 ];
