@@ -26,7 +26,7 @@ export default function StudentWorkspacePage(){
     <label>我的课题组 <select value={g.id} onChange={e=>setGroup(e.target.value)}>{data.groups.map(x=><option value={x.id} key={x.id}>{x.name}</option>)}</select></label>
     {!g.active&&<p>已离组，本人的历史记录可供回看。</p>}
     <div className="student-overview"><section className="card"><h2>下一场组会</h2>{upcoming[0]?<><strong>{upcoming[0].title}</strong><p>{when(upcoming[0].startsAt,upcoming[0].timeZone)} · {labels[upcoming[0].status]}</p>
-    <Link to={'/meetings/'+upcoming[0].id}>查看组会安排</Link></>:<p>暂无后续安排。</p>}<p>组会准备报告待接入。</p></section>
+    <Link to={'/meetings/'+upcoming[0].id}>查看组会安排</Link></>:<p>暂无后续安排。</p>}{upcoming[0]&&<p><Link to={'/meeting-preparation/'+upcoming[0].id+'/'+data.ownerId}>查看组会准备报告</Link></p>}</section>
     <section className="card"><h2>科研待办</h2><p>待处理 {g.tasks.active} 项，其中阻塞 {g.tasks.blocked} 项；已报告完成 {g.tasks.reported} 项。</p><Link to={'/research-tasks?'+new URLSearchParams({group:g.id,owner:data.ownerId})}>查看我的待办</Link></section></div>
     <section className="card"><h2>会后提交与个人记录</h2>{!work.length?<p>尚无开放提交或已保存的会后记录。</p>:<ul>{work.map(m=><li key={m.id}><div><strong>{m.title} · 第 {m.sequence+1} 场</strong><p>{when(m.startsAt,m.timeZone)} · {state(m)}{!m.canSubmit?' · 只读':''}</p></div>
       <Link to={record(m,data.ownerId)+(m.draftReady?'#personal-record-draft':'')}>{m.draftReady?'核对个人草稿':m.submission==='submitted'?'查看记录与导师反馈':m.canSubmit?'填写会后提交':'回看会后提交'}</Link></li>)}</ul>}</section>

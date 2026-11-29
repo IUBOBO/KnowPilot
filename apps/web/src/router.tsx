@@ -25,6 +25,7 @@ const AsksPage = lazy(() => import('./pages/AsksPage.tsx').then((m) => ({ defaul
 const ChunkPage = lazy(() => import('./pages/ChunkPage.tsx').then((m) => ({ default: m.ChunkPage })));
 const CodePage = lazy(() => import('./pages/CodePage.tsx').then((m) => ({ default: m.CodePage })));
 const MyMeetingRecordPage = lazy(() => import('./pages/MyMeetingRecordPage.tsx'));
+const MeetingPreparationPage=lazy(()=>import('./pages/MeetingPreparationPage.tsx'));
 const ResearchAdvicePage=lazy(()=>import('./pages/ResearchAdvicePage.tsx'));
 const ResearchGrowthPage=lazy(()=>import('./pages/ResearchGrowthPage.tsx'));
 const StudentWorkspacePage = lazy(() => import('./pages/StudentWorkspacePage.tsx'));
@@ -74,6 +75,7 @@ export const router = createBrowserRouter([
       { path: 'me/usage', element: <UsagePage /> },
       { path: 'chunk/:chunkId', element: <ChunkPage /> },
       { path: 'search', element: <SearchPage /> },
+      {path:'meeting-preparation/:occ/:owner',element:<RequirePermission permission="meeting.access"><MeetingPreparationPage/></RequirePermission>},
       { path: 'research-advice', element: <RequirePermission permission="meeting.access"><ResearchAdvicePage/></RequirePermission> },
       { path: 'research-history', element: <RequirePermission permission="meeting.access"><ResearchGrowthPage/></RequirePermission> },
       { path: 'student-workspace',element:<StudentWorkspacePage/> },

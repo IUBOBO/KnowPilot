@@ -16,6 +16,7 @@ export default function ResearchAdvicePage(){
 function Advice({s}:{s:TaskSubject}){
   const {user}=useAuth(),mine=user?.id===s.owner&&s.active,url=base+'/'+encodeURIComponent(s.groupId)+'/'+encodeURIComponent(s.owner);
   const [data,setData]=useState<AdviceResult[]>(),[docs,setDocs]=useState<ListDocumentsResponse['items']>([]),[ids,setIds]=useState<string[]>([]);
+  useEffect(()=>{if(data&&location.hash.startsWith('#advice-'))document.getElementById(location.hash.slice(1))?.scrollIntoView();},[data]);
   const [q,setQ]=useState(''),[cut,setCut]=useState(''),[p,setP]=useState<AdvicePreview>(),[consent,setConsent]=useState(false);
   const [err,setErr]=useState(''),[busy,setBusy]=useState(false),[reload,setReload]=useState(0),lock=useRef(false);
   useEffect(()=>{const ac=new AbortController();
@@ -43,10 +44,10 @@ function Advice({s}:{s:TaskSubject}){
         <button disabled={p.overBudget||!consent||busy||!p.sources.some(s=>s.kind==='history')} onClick={()=>void work(async()=>{setData(await apiPost(url+'/generate',{...p.input,digest:p.digest,model:p.model,destination:p.destination,consent}));invalidate();})}>生成建议</button></>}
     </section>}
     {busy&&<p role="status">正在处理…</p>}{!data&&!err&&<p>正在读取建议…</p>}{data?.length===0&&<p>暂无可见建议。</p>}
-    {data?.map(a=><section className="card" key={a.id}><h2>{a.question}</h2><p>{a.state} · {a.shared?'已共享给授权导师':'私人建议'} · 截止 {a.cutoff}</p>
+    {data?.map(a=><section className="card" key={a.id} id={'advice-'+a.id}><h2>{a.question}</h2><p>{a.state} · {a.shared?'已共享给授权导师':'私人建议'} · 截止 {a.cutoff}</p>
       {a.items.map((i,index)=><article key={index}><p>AI 生成 · 待核对</p><h3>{i.kind} · {i.proposal}</h3><p>{i.basis} · 验证方法 · {i.verify}</p>
       {i.citations.map((c,n)=>{const src=a.sources.find(s=>s.id===c.id)!;return <details key={n}><summary>{src.kind==='history'?'历史依据':'相关文献'} · {src.title}</summary><p>来源原文摘录</p><blockquote>{c.excerpt}</blockquote><small>来源标识 · {src.originalId}</small>
         <p>摘录已匹配；结论是否得到支持需人工核对。</p>{src.href&&<a href={src.href}>查看来源</a>}</details>;})}</article>)}
-      {mine&&<fieldset disabled={busy}><legend>本人标记</legend>{['已采纳','已忽略','待核对'].filter(x=>x!==a.state).map(state=><button key={state} onClick={()=>void work(async()=>setData(await apiPost(url+'/'+a.id+'/decision',{state})))}>{state==='已采纳'?'采纳建议':state==='已忽略'?'忽略建议':'恢复待核对'}</button>)}
+      {mine&&<fieldset disabled={busy}><legend>本人标记</legend>{a.items.length>0&&['已采纳','已忽略','待核对'].filter(x=>x!==a.state).map(state=><button key={state} onClick={()=>void work(async()=>setData(await apiPost(url+'/'+a.id+'/decision',{state})))}>{state==='已采纳'?'采纳建议':state==='已忽略'?'忽略建议':'恢复待核对'}</button>)}
       <button onClick={()=>void work(async()=>setData(await apiPost(url+'/'+a.id+'/decision',{shared:!a.shared})))}>{a.shared?'停止共享':'共享给授权导师'}</button></fieldset>}</section>)}</>;
 }

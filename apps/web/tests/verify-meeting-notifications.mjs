@@ -105,9 +105,9 @@ await withMeetingBrowser(async({db,principal,root,origin})=>{
       await owner.waitForFunction(async(path)=>(await (await fetch(path+'/unread')).json()).unread===2,base);
       await owner.getByRole('button',{name:'刷新列表'}).click();
       await owner.getByRole('heading',{name:'站内提醒 · 2 条未读'}).waitFor();
-      await rows.filter({hasText:'准备下次组会'}).getByRole('link',{name:'查看组会场次'}).click();
-      await owner.getByRole('heading',{name:'组会详情'}).waitFor();
-      assert(owner.url().endsWith('/meetings/'+next.id));
+      await rows.filter({hasText:'准备下次组会'}).getByRole('link',{name:'查看组会准备报告'}).click();
+      await owner.getByRole('heading',{name:'组会准备报告'}).waitFor();
+      assert(owner.url().includes('/meeting-preparation/'+next.id+'/'));
       await owner.getByRole('link',{name:/组会通知/}).click();
       await owner.getByRole('heading',{name:'站内提醒 · 2 条未读'}).waitFor();
     } finally {resume();}
