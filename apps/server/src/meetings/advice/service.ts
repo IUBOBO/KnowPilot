@@ -1,0 +1,59 @@
+import {randomUUID} from 'node:crypto';
+import {AppError,type AdviceEvidence,type AdviceItem,type AdviceResult,type AdviceInput} from '@knowpilot/shared';
+import type {KnowledgeDeps} from '../../knowledge/generate.ts';
+import {withWriteTransaction} from '../../db/index.ts';
+import {resolveModelSettings} from '../../agent/model-config.ts';
+import {runAdvisor} from '../../agent/meeting/history-advisor.ts';
+import {taskScope} from '../tasks/sources.ts';
+import {changed,checkSources,digest,preview,parseInput} from './sources.ts';
+
+const running=new WeakMap<object,Set<string>>();
+function own(deps:KnowledgeDeps,group:string,owner:string,actor:string){
+  const s=taskScope(deps.db,group,owner,actor);
+  if(!s.mine||!s.active)throw new AppError('permission_denied','仅在组的本人可以授权或更改建议。');
+}
+function read(deps:KnowledgeDeps,group:string,owner:string,actor:string):AdviceResult[]{
+  const s=taskScope(deps.db,group,owner,actor);
+  const rows=deps.db.prepare('SELECT * FROM research_advice WHERE group_id=? AND owner_id=? AND (? OR shared=1) ORDER BY created_at DESC,id').all(group,owner,Number(s.mine));
+  return rows.flatMap(r=>{
+    const input=JSON.parse(String(r.input_json)) as AdviceInput,sources=JSON.parse(String(r.sources_json)) as AdviceEvidence[];
+    try{checkSources(deps,group,owner,actor,input,sources);}catch(e){if(e instanceof AppError)return [];throw e;}
+    const items=JSON.parse(String(r.items_json)) as AdviceItem[];
+    const cited=new Set(items.flatMap(i=>i.citations.map(c=>c.id)));
+    const visible=sources.filter(e=>cited.has(e.id)).map(e=>({...e,text:items.flatMap(i=>i.citations).filter(c=>c.id===e.id).map(c=>c.excerpt).join('\n')}));
+    return [{id:String(r.id),question:input.question,cutoff:input.cutoff,shared:r.shared===1,state:r.state as AdviceResult['state'],items,sources:visible}];
+  });
+}
+export function adviceList(deps:KnowledgeDeps,group:string,owner:string,actor:string){
+  return withWriteTransaction(deps.db,()=>read(deps,group,owner,actor));
+}
+export async function generateAdvice(deps:KnowledgeDeps,group:string,owner:string,actor:string,body:Record<string,unknown>){
+  own(deps,group,owner,actor);
+  if(body.consent!==true)throw new AppError('permission_denied','请先预览并明确同意本次发送。');
+  const input=parseInput(body),p=await preview(deps,group,owner,actor,input);
+  if(!p.available||body.digest!==p.digest||body.destination!==p.destination||body.model!==p.model)throw changed();
+  if(!p.sources.some(s=>s.kind==='history'))throw new AppError('invalid_argument','暂无可核验的个人历史。');
+  const active=running.get(deps.db)??new Set();running.set(deps.db,active);
+  if(active.has(p.digest))throw changed();
+  active.add(p.digest);
+  function verify(){
+    own(deps,group,owner,actor);checkSources(deps,group,owner,actor,input,p.sources);
+    const s=resolveModelSettings(deps.db,deps.config);if(!s.available||digest([group,owner,input,p.sources,s.reasonerModel,s.baseUrl])!==p.digest)throw changed();
+  }
+  try{
+    if(!deps.db.prepare('SELECT 1 FROM research_advice WHERE group_id=? AND owner_id=? AND digest=?').get(group,owner,p.digest)){
+      const items=await runAdvisor(deps,owner,p,()=>withWriteTransaction(deps.db,verify));
+      withWriteTransaction(deps.db,()=>{verify();deps.db.prepare('INSERT OR IGNORE INTO research_advice(id,group_id,owner_id,digest,input_json,sources_json,items_json,created_at) VALUES(?,?,?,?,?,?,?,?)')
+        .run(randomUUID(),group,owner,p.digest,JSON.stringify(input),JSON.stringify(p.sources),JSON.stringify(items),new Date().toISOString());});
+    }
+    return adviceList(deps,group,owner,actor);
+  }finally{active.delete(p.digest);}
+}
+export function markAdvice(deps:KnowledgeDeps,group:string,owner:string,actor:string,id:string,body:Record<string,unknown>){
+  return withWriteTransaction(deps.db,()=>{
+    own(deps,group,owner,actor);if(!read(deps,group,owner,actor).some(a=>a.id===id))throw changed();
+    if(typeof body.shared==='boolean')deps.db.prepare('UPDATE research_advice SET shared=? WHERE id=? AND group_id=? AND owner_id=?').run(Number(body.shared),id,group,owner);
+    else if(['待核对','已采纳','已忽略'].includes(String(body.state)))deps.db.prepare('UPDATE research_advice SET state=? WHERE id=? AND group_id=? AND owner_id=?').run(String(body.state),id,group,owner);
+    else throw new AppError('invalid_argument','建议标记无效。');return read(deps,group,owner,actor);
+  });
+}
