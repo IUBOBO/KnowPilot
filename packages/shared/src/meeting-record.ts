@@ -13,7 +13,7 @@ export interface MeetingRecordDraft {
   origin:'agent'|'manual'; items:RecordItem[]; updatedAt:string;
 }
 export interface ConfirmedMeetingVersion {
-  id:string;revision:number;actorId:string;reason:string;createdAt:string;withdrawn:string|null;
+  id:string;revision:number;actorId:string;actorName:string;reason:string;createdAt:string;withdrawn:string|null;
   items:(RecordItem&{unavailable:boolean})[];
 }
 export interface ConfirmedMeetingView {canEdit:boolean;versions:ConfirmedMeetingVersion[]}

@@ -19,11 +19,11 @@ function scope(db:Db,occ:string,owner:string,actor:string){
 }
 function viewInsideTransaction(db:Db,occ:string,owner:string,actor:string){
   const s=scope(db,occ,owner,actor);
-  const rows=db.prepare(`SELECT v.id,v.revision,v.reason,v.actor_id AS actorId,v.created_at AS createdAt,r.reason AS withdrawn
-    FROM meeting_record_versions v LEFT JOIN meeting_record_revocations r ON r.version_id=v.id
+  const rows=db.prepare(`SELECT v.id,v.revision,v.reason,v.actor_id AS actorId,u.display_name AS actorName,v.created_at AS createdAt,r.reason AS withdrawn
+    FROM meeting_record_versions v JOIN users u ON u.id=v.actor_id LEFT JOIN meeting_record_revocations r ON r.version_id=v.id
     WHERE v.occurrence_id=? AND v.owner_id=? AND (? OR r.version_id IS NULL) ORDER BY v.revision DESC`).all(occ,owner,Number(s.mine));
   const project=projection(db,owner,s.group);
-  return {canEdit:s.canEdit,versions:rows.map(r=>({id:String(r.id),revision:Number(r.revision),reason:String(r.reason),actorId:String(r.actorId),
+  return {canEdit:s.canEdit,versions:rows.map(r=>({id:String(r.id),revision:Number(r.revision),reason:String(r.reason),actorId:String(r.actorId),actorName:String(r.actorName),
     createdAt:String(r.createdAt),withdrawn:r.withdrawn===null?null:String(r.withdrawn),items:r.withdrawn?[]:project(String(r.id)).items}))};
 }
 export function confirmedView(db:Db,occ:string,owner:string,actor:string){

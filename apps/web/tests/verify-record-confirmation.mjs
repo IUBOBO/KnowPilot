@@ -29,6 +29,8 @@ await withMeetingBrowser(async({principal,db})=>{
   await a.getByLabel('科研进展内容').fill('补充第二次定标结果。');await a.getByRole('button',{name:'保存记录草稿'}).click();await a.getByText('私人记录草稿已保存。').waitFor();
   await a.getByRole('button',{name:'修订正式记录'}).click();await a.getByLabel('修订原因').fill('补充本轮重复实验。');await a.getByRole('button',{name:'确认保存正式版本'}).click();
   await a.getByText(/第 2 版 · 本人已确认/).waitFor();await a.getByRole('heading',{name:'已确认的个人记录'}).scrollIntoViewIfNeeded();
+  await a.getByText('与第 1 版比较').click();await a.getByText('新增 · 科研进展 · 补充第二次定标结果。').waitFor();
+  await a.getByText('移除 · 科研进展 · 完成首次定标实验。').waitFor();
   await a.screenshot({path:join(out,'record-versions.png'),animations:'disabled'});
   await m.setViewportSize({width:360,height:800});await m.reload();await m.getByText('补充第二次定标结果。',{exact:true}).waitFor();
   await m.getByText(/第 1 版 · 本人已确认/).click();await m.getByText('完成首次定标实验。',{exact:true}).waitFor();
