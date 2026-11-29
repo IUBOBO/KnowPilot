@@ -43,12 +43,13 @@
     },
     {
       "id": "G3",
-      "status": "in_progress",
-      "gate": "cross-meeting tasks and optional progress updates verified"
+      "status": "passed",
+      "gate": "cross-meeting tasks and optional progress updates verified",
+      "evidence": "0f713ad894a3cdf2ff445c72751fd04c7129848c"
     },
     {
       "id": "G4",
-      "status": "not_started",
+      "status": "in_progress",
       "gate": "deterministic history metrics and both role UIs verified"
     },
     {
@@ -152,29 +153,28 @@
     {
       "stable_id": "V3-09",
       "github_issue": 66,
-      "state": "in_progress",
+      "state": "completed",
       "branch": "codex/v3-09",
-      "pr": null,
-      "merge_sha": null,
-      "accepted": false,
+      "pr": 94,
+      "merge_sha": "e86a29bb8168e7648e3dbe3558268189430f7a79",
+      "accepted": true,
       "plan": "docs/plans/v3/V3-09.md"
     },
     {
       "stable_id": "V3-10",
       "github_issue": 67,
-      "state": "in_progress",
+      "state": "completed",
       "branch": "codex/v3-10",
-      "pr": null,
-      "merge_sha": null,
-      "accepted": false,
-      "plan": "docs/plans/v3/V3-10.md",
-      "integration_wait": "V3-09"
+      "pr": 95,
+      "merge_sha": "0f713ad894a3cdf2ff445c72751fd04c7129848c",
+      "accepted": true,
+      "plan": "docs/plans/v3/V3-10.md"
     },
     {
       "stable_id": "V3-11",
       "github_issue": 68,
-      "state": "planned",
-      "branch": null,
+      "state": "in_progress",
+      "branch": "codex/v3-11",
       "pr": null,
       "merge_sha": null,
       "accepted": false,
@@ -183,8 +183,8 @@
     {
       "stable_id": "V3-12",
       "github_issue": 69,
-      "state": "planned",
-      "branch": null,
+      "state": "in_progress",
+      "branch": "codex/v3-12",
       "pr": null,
       "merge_sha": null,
       "accepted": false,
@@ -223,8 +223,8 @@
     {
       "stable_id": "V3-16",
       "github_issue": 73,
-      "state": "planned",
-      "branch": null,
+      "state": "in_progress",
+      "branch": "codex/v3-16",
       "pr": null,
       "merge_sha": null,
       "accepted": false,
