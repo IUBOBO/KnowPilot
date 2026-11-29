@@ -13,14 +13,23 @@ import { feedbackQuote,verifyCycleFeedback } from './cycle-feedback.mjs';
 const quote='Second observation: three samples were repeated and one met the threshold.';
 const manual='请复核下一轮试验条件。';
 let firstEndpoint;
-let turns=0;
+let turns=0,adviceCalls=0;
 function configure(models) {
   models.streamSimple=(model,context)=>{
 
     const prompt=context.messages.find(m=>m.role==='user').content;
     const rows=JSON.parse(typeof prompt==='string'?prompt:prompt.find(p=>p.type==='text').text);
     let spec;
-    if (Array.isArray(rows) && rows.some(r=>r.id==='description')) {
+    if(rows.question==='calibration' && Array.isArray(rows.sources)){
+      adviceCalls++;
+      const citations=['H','E'].map(prefix=>{
+        const source=rows.sources.find(s=>s.id.startsWith(prefix));assert(source);
+        return {id:source.id,excerpt:source.text.slice(0,20)};
+      });
+      spec={name:'propose_research_advice',arguments:{items:['compare','repeat','mentor','evidence'].map((action,i)=>({
+        kind:i%2?'待验证假设':'建议',basis:'历史与文献',action,method:['records','replicate','discussion','literature'][i],citations
+      }))}};
+    } else if (Array.isArray(rows) && rows.some(r=>r.id==='description')) {
       assert(!JSON.stringify(rows).includes('example.invalid'));
       const file=rows.find(r=>r.text===progressMaterial);
       assert(file);
@@ -113,6 +122,27 @@ await runTwoMeetingCycles(async ctx=>{
     assert.equal(block.text.slice(a.offset,a.offset+a.excerpt.length),quote);
     assert.equal(turns,3);
     const version=await confirm();
+    db.prepare("INSERT INTO documents(id,material,title,content_hash,created_at,status,consent_confirmed_by,consent_confirmed_at) VALUES('advice-fixture','paper','合成校准资料','fixture','2025','ready','student-a','2025')").run();
+    db.prepare("INSERT INTO doc_chunks(id,doc_id,ordinal,text,text_seg,page,section_path,token_count) VALUES('advice-block','advice-fixture',0,'calibration reference check','calibration reference check',2,'[]',3)").run();
+    const group=(await (await student.request.get('/api/v1/research-advice')).json()).find(s=>s.owner==='student-a').groupId;
+    const api='/api/v1/research-advice/'+group+'/student-a';
+    const input={question:'calibration',cutoff:new Date(Date.now()+1).toISOString(),documents:['advice-fixture']};
+    const p=await (await student.request.post(api+'/preview',{data:input})).json();
+    const send={...input,model:p.model,destination:p.destination,digest:p.digest,consent:true};
+    assert.equal((await student.request.post(api+'/generate',{data:{...send,consent:false}})).status(),403);
+    assert.equal((await (await ctx.principal('mentor-b')).request.post(api+'/generate',{data:send})).status(),404);
+    assert.equal(adviceCalls,0);assert(!p.overBudget);
+    const res=await student.request.post(api+'/generate',{data:send});assert.equal(res.status(),200);
+    const [saved]=await res.json();assert.equal(new Set(saved.items.map(i=>i.proposal)).size,4);assert.equal(adviceCalls,1);
+    for(const item of saved.items)for(const c of item.citations)assert(p.sources.find(s=>s.id===c.id).text.includes(c.excerpt));
+    const shared=async()=>await (await mentor.request.get(api)).json();
+    assert.deepEqual(await shared(),[]);
+    const decision=api+'/'+saved.id+'/decision';
+    assert.equal((await student.request.post(decision,{data:{state:'已采纳'}})).status(),200);
+    assert.equal((await student.request.post(decision,{data:{shared:true}})).status(),200);
+    assert.equal((await shared())[0].state,'已采纳');
+    assert.equal((await student.request.post(decision,{data:{shared:false}})).status(),200);
+    assert.deepEqual(await shared(),[]);
     assert.equal(version.items[0].anchor.page,2);assert.equal(version.items[1].anchor.kind,'history');
     const original=()=>db.prepare('SELECT id,items_json FROM meeting_record_versions ORDER BY id').all();
     const bytes=original();
