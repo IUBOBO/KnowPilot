@@ -52,6 +52,7 @@ await withMeetingBrowser(async({db,config,principal})=>{
   await enter();await a.getByRole('link',{name:'查看或更新进展'}).click();await a.getByLabel('进展描述').fill('自愿更新第二轮进展。');await a.getByRole('button',{name:'提交进展'}).click();
   await a.locator('article').getByText('自愿更新第二轮进展。',{exact:true}).waitFor();
   await enter();await a.getByText(/第 2 周期 · 已更新 1 次/).waitFor();await a.getByRole('link',{name:'查看我的待办'}).click();await a.getByRole('heading',{name:'student-a的任务'}).waitFor();
+  await enter();await a.getByRole('link',{name:'查看个人成长档案'}).click();await a.getByRole('heading',{name:'个人成长档案'}).waitFor();await a.waitForFunction(()=>document.querySelector('.research-growth select')?.selectedOptions[0]?.textContent?.includes('student-a'));assert.equal(new URL(a.url()).searchParams.get('group'),g);
   await enter();const history=a.getByRole('link',{name:'组内科研讨论 · 第 1 场 · 已确认第 1 版'});
   await history.focus();await a.keyboard.press('Enter');await a.getByText('本人记录第 1 轮。',{exact:true}).first().waitFor();
   await a.route('**/api/v1/student-workspace',route=>route.abort('connectionreset'));await enter();await a.getByRole('button',{name:'重新加载工作区'}).waitFor();await a.unroute('**/api/v1/student-workspace');await a.getByRole('button',{name:'重新加载工作区'}).click();

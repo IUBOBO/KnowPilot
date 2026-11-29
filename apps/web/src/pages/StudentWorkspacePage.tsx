@@ -32,6 +32,6 @@ export default function StudentWorkspacePage(){
       <Link to={record(m,data.ownerId)+(m.draftReady?'#personal-record-draft':'')}>{m.draftReady?'核对个人草稿':m.submission==='submitted'?'查看记录与导师反馈':m.canSubmit?'填写会后提交':'回看会后提交'}</Link></li>)}</ul>}</section>
     <section className="card"><h2>周期科研进展</h2>{!g.series.length?<p>暂无组会系列。</p>:<ul>{g.series.map(s=><li key={s.id}><div><strong>{s.title}</strong><p>{s.cycle?'第 '+(s.cycle.sequence+1)+' 周期 · '+(s.updates?'已更新 '+s.updates+' 次':'尚未更新'):'首轮周期尚未开始'}{s.updatedAt?' · 最近更新 '+new Date(s.updatedAt).toLocaleString():''}</p></div>
       {s.cycle&&<Link to={'/research-progress?'+new URLSearchParams({series:s.id,owner:data.ownerId,sequence:String(s.cycle.sequence)})}>{g.active?'查看或更新进展':'回看周期进展'}</Link>}</li>)}</ul>}</section>
-    <section className="card"><h2>个人历史</h2>{work.some(m=>m.version)?<ul>{work.filter(m=>m.version).map(m=><li key={m.id}><Link to={record(m,data.ownerId)+'#record-'+m.versionId}>{m.title} · 第 {m.sequence+1} 场 · 已确认第 {m.version} 版</Link></li>)}</ul>:<p>暂无已确认的个人记录。</p>}</section>
+    <section className="card"><h2>个人历史</h2><Link to={'/research-history?'+new URLSearchParams({group:g.id,owner:data.ownerId})}>查看个人成长档案</Link>{work.some(m=>m.version)?<ul>{work.filter(m=>m.version).map(m=><li key={m.id}><Link to={record(m,data.ownerId)+'#record-'+m.versionId}>{m.title} · 第 {m.sequence+1} 场 · 已确认第 {m.version} 版</Link></li>)}</ul>:<p>暂无已确认的个人记录。</p>}</section>
     </>}</section>;
 }
