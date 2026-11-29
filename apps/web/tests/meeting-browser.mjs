@@ -14,7 +14,7 @@ import { openDb } from '../../server/src/db/index.ts';
 import { cycles, participants } from '../../server/src/eval/meeting/fixtures.ts';
 
 // Isolated sessions and the same DB persist for the entire two-cycle scenario.
-export async function withMeetingBrowser(scenario) {
+export async function withMeetingBrowser(scenario, { sessionDays = 1 } = {}) {
   const runner = process.env.KP_UI_PLAYWRIGHT;
   assert(runner, 'Set KP_UI_PLAYWRIGHT to playwright/index.mjs');
   const { chromium } = await import(pathToFileURL(resolve(runner)).href);
@@ -24,7 +24,7 @@ export async function withMeetingBrowser(scenario) {
   const config = {
     ...loadConfig(), repoRoot: root, dbPath, uploadDir: join(root, 'uploads'), dataRoot: join(root, 'datasets'),
     deepseekApiKey: undefined, modelBaseUrl: undefined, hfHome: join(root, 'hf'), embedModelDir: join(root, 'no-model'),
-    codeRoots: [], ocrEnabled: false, rerankEnabled: false, rewriteEnabled: false, cookieSecure: false,
+    codeRoots: [], ocrEnabled: false, rerankEnabled: false, rewriteEnabled: false, cookieSecure: false, sessionIdleDays: sessionDays,
   };
   const models = createLabModels();
   models.streamSimple = () => { throw Error('External models disabled in quality fixture'); };
@@ -36,7 +36,7 @@ export async function withMeetingBrowser(scenario) {
     const insert = db.prepare("INSERT INTO users(id,username,display_name,role,password_hash,created_at,updated_at) VALUES(?,?,?,?,'fixture-disabled',?,?)");
     for (const [id, role] of participants) {
       insert.run(id, id, id, role, now.toISOString(), now.toISOString());
-      tokens.set(id, createSession(db, { userId: id, now, idleDays: 1, maxDays: 1, ip: null, userAgent: null }).token);
+      tokens.set(id, createSession(db, { userId: id, now, idleDays: sessionDays, maxDays: sessionDays, ip: null, userAgent: null }).token);
     }
     const app = createApp({ db, config, models, schemaVersion: migration.toVersion, startedAt: Date.now() });
     api = serve({ hostname: '127.0.0.1', port: 0, fetch: app.fetch });
