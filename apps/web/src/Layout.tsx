@@ -113,6 +113,8 @@ function palettePages(
   );
 }
 
+const MEETING_NAV_TITLE = '科研组会';
+
 /**
  * 用户端导航。
  *
@@ -131,18 +133,23 @@ const USER_NAV: readonly NavGroup[] = [
       { to: '/asks', label: '问答记录', icon: 'history' },
       // 论文 / 知识点 / 经验与解题 / 流程与技术 / 实验室制度 全在这一页，
       // 用页面顶部的标签页切换（见 DocumentsPage 的清单与 router 的重定向）。
-      { to: '/research-advice', label: '科研优化建议', icon: 'users', permission: 'meeting.access' },
-      { to: '/research-history', label: '个人成长档案', icon: 'users', permission: 'meeting.access' },
-      { to: '/research-progress', label: '周期科研进展', icon: 'users', permission: 'meeting.access' },
-      { to: '/research-tasks', label: '科研待办', icon: 'users', permission: 'meeting.access' },
-      { to: '/meetings', label: '科研组会', icon: 'users', permission: 'meeting.access' },
-      { to: '/meeting-notifications', label: '组会通知', icon: 'capture', permission: 'meeting.access' },
       { to: '/docs', label: '知识库', icon: 'docs' },
       { to: '/search', label: '统一检索', icon: 'search' },
       // 紧跟在知识库之后：读进去（知识库）与写回来（知识沉淀）是同一件事的两头，
       // 而沉淀出来的知识确认之后就落在知识库里。图标用 capture（收件盘）——
       // 它一直画好了没人用，语义正合"把散落的事收进来"。
       { to: '/knowledge', label: '知识沉淀', icon: 'capture' },
+    ],
+  },
+  {
+    title: MEETING_NAV_TITLE,
+    items: [
+      { to: '/meetings', label: '组会安排', icon: 'users', permission: 'meeting.access' },
+      { to: '/research-progress', label: '周期科研进展', icon: 'history', permission: 'meeting.access' },
+      { to: '/research-tasks', label: '科研待办', icon: 'sop', permission: 'meeting.access' },
+      { to: '/research-history', label: '个人成长档案', icon: 'docs', permission: 'meeting.access' },
+      { to: '/research-advice', label: '科研优化建议', icon: 'experience', permission: 'meeting.access' },
+      { to: '/meeting-notifications', label: '组会通知', icon: 'capture', permission: 'meeting.access' },
     ],
   },
   {
@@ -177,12 +184,6 @@ const USER_NAV: readonly NavGroup[] = [
   // 和管理端那张全库用量表不是一回事。
   { title: '个人', items: [{ to: '/me/usage', label: '我的用量', icon: 'usage' }] },
 ];
-
-const MENTOR_NAV: NavGroup = {
-  title: '科研指导',
-  items: [{ to: '/mentor-workspace', label: '导师工作台', icon: 'users', permission: 'meeting.access' }],
-};
-const MENTOR_USER_NAV = [USER_NAV[0]!, MENTOR_NAV, ...USER_NAV.slice(1)];
 
 const ADMIN_NAV: readonly NavGroup[] = [
   {
@@ -437,13 +438,15 @@ function ThemeToggle() {
 
 export function Layout() {
   const { can, user } = useAuth();
-  let userNav: readonly NavGroup[] = USER_NAV;
-  if (user?.role === 'mentor') userNav = MENTOR_USER_NAV;
+  let workspaceEntry: NavEntry | undefined;
   if (user?.role === 'member') {
-    userNav = USER_NAV.map(group => group.title === ''
-      ? { ...group, items: [...group.items, { to: '/student-workspace', label: '我的科研工作区', icon: 'users', permission: 'meeting.access' }] }
-      : group);
+    workspaceEntry = { to: '/student-workspace', label: '我的科研工作区', icon: 'users', permission: 'meeting.access' };
+  } else if (user?.role === 'mentor') {
+    workspaceEntry = { to: '/mentor-workspace', label: '导师工作台', icon: 'users', permission: 'meeting.access' };
   }
+  const userNav = workspaceEntry === undefined ? USER_NAV : USER_NAV.map((group) =>
+    group.title === MEETING_NAV_TITLE ? { ...group, items: [workspaceEntry, ...group.items] } : group,
+  );
   const { button: documentJobsButton } = useDocumentUploads();
   const { pathname, state } = useLocation();
   const showAsk = pathname === '/ask' || pathname === '/ask/';
