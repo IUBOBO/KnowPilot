@@ -54,8 +54,48 @@ try {
   async function fits(page) {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), '页面超出视口');
   }
+  async function checkMeetingNavigation(page) {
+    const sidebar = page.locator('.sidebar');
+    await sidebar.getByRole('link', { name: '首页', exact: true }).click();
+    await page.getByRole('heading', { name: '今天的工作台' }).waitFor();
+    const shell = await sidebar.elementHandle();
+    const headingStyle = () => page.locator('main h1').evaluate((el) => {
+      const style = getComputedStyle(el);
+      return [style.fontFamily, style.fontSize, style.fontWeight, style.color];
+    });
+    const siteHeading = await headingStyle();
+    const meeting = sidebar.getByRole('button', { name: '科研组会', exact: true });
+    const menuItems = () => sidebar.getByRole('link').allTextContents();
+    const openItems = await menuItems();
+    await meeting.click();
+    const otherItems = await menuItems();
+    assert.deepEqual(openItems.filter((item) => !otherItems.includes(item)), ['个人成长档案', '科研优化建议']);
+    await meeting.click();
+    const ledger = sidebar.getByRole('button', { name: '投稿与期刊', exact: true });
+    await ledger.click();
+    try {
+      for (const label of ['科研优化建议', '个人成长档案']) {
+        await sidebar.getByRole('link', { name: label, exact: true }).click();
+        await page.getByRole('heading', { name: label, exact: true }).waitFor();
+        assert.equal(new URL(page.url()).origin, origin);
+        assert.equal(page.context().pages().length, 1);
+        assert(await shell.evaluate((el) => el === document.querySelector('.sidebar')), '应沿用首页的站内导航');
+        assert.equal(await ledger.getAttribute('aria-expanded'), 'false', '站内切换保留原侧栏折叠状态');
+        assert.deepEqual(await headingStyle(), siteHeading, '组会页面沿用全站标题字体、字号、字重和颜色');
+        assert(await page.locator('#recent-rail').isVisible(), '桌面保留与全站一致的最近动态栏');
+        assert.equal(await page.getByText('既有组会记录与工作区', { exact: true }).count(), 0);
+        for (const href of ['/meetings', '/student-workspace', '/mentor-workspace', '/research-progress', '/research-tasks', '/meeting-notifications']) {
+          assert.equal(await page.locator('a[href="' + href + '"]').count(), 0, '旧组会入口已移除：' + href);
+        }
+      }
+    } finally {
+      await shell.dispose();
+    }
+  }
   const teacher = await login('mentor'),
     student = await login('lin');
+  await checkMeetingNavigation(student);
+  console.log('PASS 从原站科研组会切换两项功能，沿用首页侧栏、字号、右栏与登录会话');
   await teacher.getByText(quote, { exact: true }).first().waitFor();
   await shot(teacher, '01-档案概览');
   await fits(teacher);

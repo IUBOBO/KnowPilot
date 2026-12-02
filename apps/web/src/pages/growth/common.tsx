@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import type { GrowthPerson } from '@knowpilot/shared';
 import { apiGet, isAbort, toApiError } from '../../api.ts';
 import { NavIcon, type NavIconName } from '../../nav-icons.tsx';
@@ -53,6 +54,12 @@ export function Notice({ message, retry }: { message?: string | undefined; retry
     </p>
   ) : null;
 }
+export function SourceLink({ href, children }: { href: string; children: ReactNode }) {
+  if (href.startsWith('/') && !href.startsWith('//') && !href.startsWith('/api/')) {
+    return <Link to={href}>{children}</Link>;
+  }
+  return <a href={href}>{children}</a>;
+}
 export function Card({
   title,
   icon,
@@ -65,7 +72,7 @@ export function Card({
   className?: string;
 }) {
   return (
-    <section className={'gr-card ' + className}>
+    <section className={'card gr-card ' + className}>
       <h2>
         <NavIcon name={icon} />
         {title}
@@ -86,18 +93,21 @@ export function PersonPicker({
   const p = people.find((p) => p.id === value);
   return (
     <div className="gr-person">
-      <select aria-label="选择学生" value={value} onChange={(e) => onChange(e.target.value)}>
-        {!value && <option value="">选择可访问的学生</option>}
-        {people.map((x) => (
-          <option key={x.id} value={x.id}>
-            {x.name}
-            {people.some((y) => y.id !== x.id && y.name === x.name)
-              ? ' · ' + (x.studentNo ?? x.id.slice(-6))
-              : ''}
-          </option>
-        ))}
-      </select>
-      <span>
+      <label className="field">
+        <span>选择学生</span>
+        <select value={value} onChange={(e) => onChange(e.target.value)}>
+          {!value && <option value="">选择可访问的学生</option>}
+          {people.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.name}
+              {people.some((y) => y.id !== x.id && y.name === x.name)
+                ? ' · ' + (x.studentNo ?? x.id.slice(-6))
+                : ''}
+            </option>
+          ))}
+        </select>
+      </label>
+      <span className="dim">
         {[p?.grade ? p.grade + '级' + (p.degree ?? '') : '', p?.direction].filter(Boolean).join(' · ')}
       </span>
     </div>

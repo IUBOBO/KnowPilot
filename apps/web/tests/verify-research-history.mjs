@@ -9,10 +9,7 @@ await withMeetingBrowser(async({principal,db,config})=>{
   const f=seedHistory({db,config,models:createLabModels()});
   const out=resolve(process.env.KP_UI_ARTIFACTS??'tmp/research-history');await mkdir(out,{recursive:true});
   const owner=await principal(f.owner),page='/research-history?group='+f.group+'&owner='+f.owner;
-  await owner.goto('/meetings');
-  await owner.getByRole('link',{name:'个人成长档案'}).click();
-  await owner.getByText('既有组会记录与工作区',{exact:true}).click();
-  await owner.getByRole('link',{name:'原有科研历史与指标'}).click();
+  await owner.goto(page);
   const chooser=owner.getByLabel('课题组与成员');await chooser.selectOption({label:'时序实验组 · student-a'});
   await owner.getByRole('heading',{name:'客观指标'}).waitFor();
   const coverage=owner.locator('.growth-metrics>details').filter({has:owner.locator('summary').getByText('个人记录覆盖',{exact:false})}).first();

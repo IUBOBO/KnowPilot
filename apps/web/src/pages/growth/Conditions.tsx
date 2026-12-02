@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { GrowthRecordView, GrowthWork, ProgramRule, ThesisDirection } from '@knowpilot/shared';
 import { apiGet, apiPost, apiPostForm } from '../../api.ts';
 import { Modal } from '../../components/Modal.tsx';
-import { Card, mentor, Notice, personUrl, useAction } from './common.tsx';
+import { Card, mentor, Notice, personUrl, SourceLink, useAction } from './common.tsx';
 const emptyRule = (): ProgramRule => ({ stage: '发表', count: 1, maxRank: null, proof: false });
 export function Conditions({ view, refresh }: { view: GrowthRecordView; refresh: () => void }) {
   const c = view.conditions,
@@ -34,7 +34,7 @@ export function Conditions({ view, refresh }: { view: GrowthRecordView; refresh:
           <>
             <small>方案依据 · {program.reference}</small>
             <div className="gr-table-wrap">
-              <table>
+              <table className="table">
                 <thead>
                   <tr>
                     <th>要求</th>
@@ -60,7 +60,7 @@ export function Conditions({ view, refresh }: { view: GrowthRecordView; refresh:
                       <td>
                         <span
                           className={
-                            'gr-badge ' + (r.state === '已满足' ? 'ok' : r.state === '未满足' ? 'no' : 'wait')
+                            'pill ' + (r.state === '已满足' ? 'ok' : r.state === '未满足' ? 'err' : 'warn')
                           }
                         >
                           {r.state}
@@ -68,9 +68,9 @@ export function Conditions({ view, refresh }: { view: GrowthRecordView; refresh:
                       </td>
                       <td>
                         {r.works.map((w) => (
-                          <a key={w.id} href={w.href}>
+                          <SourceLink key={w.id} href={w.href}>
                             {w.title}
-                          </a>
+                          </SourceLink>
                         ))}
                       </td>
                     </tr>
@@ -85,7 +85,7 @@ export function Conditions({ view, refresh }: { view: GrowthRecordView; refresh:
           <summary>成果顺位与证明材料（{c.works.length}）</summary>
           {c.works.map((w) => (
             <div className="gr-work" key={w.kind + w.id}>
-              <a href={w.href}>{w.title}</a>
+              <SourceLink href={w.href}>{w.title}</SourceLink>
               <p>
                 {w.status} · {w.rank ? '顺位 ' + w.rank : '顺位待核实'} ·{' '}
                 {w.proof ? <a href={w.proof.href}>{w.proof.name}</a> : '尚无证明'}
@@ -96,7 +96,7 @@ export function Conditions({ view, refresh }: { view: GrowthRecordView; refresh:
           {!c.works.length && <p>暂无通过人员主档绑定的可见成果。</p>}
         </details>
         <button
-          className="gr-text"
+          className="link-btn"
           onClick={() => {
             set('link');
             setMatches(undefined);
@@ -118,9 +118,9 @@ export function Conditions({ view, refresh }: { view: GrowthRecordView; refresh:
         </dl>
         <div className="gr-sources">
           {c.direction.sources.map((s) => (
-            <a key={s.href} href={s.href}>
+            <SourceLink key={s.href} href={s.href}>
               {s.title}
-            </a>
+            </SourceLink>
           ))}
         </div>
         <div className="gr-controls">
@@ -156,6 +156,7 @@ export function Conditions({ view, refresh }: { view: GrowthRecordView; refresh:
             <label>
               成果标题关键词
               <input
+                type="search"
                 value={search}
                 onChange={(e) => {
                   setSearch(e.target.value);
@@ -310,7 +311,7 @@ function ProgramForm({ view, close, done }: { view: GrowthRecordView; close: () 
               ].map(([k, label]) => (
                 <label key={k}>
                   {label}
-                  <input required name={k} />
+                  <input type="text" required name={k} />
                 </label>
               ))}
             </div>

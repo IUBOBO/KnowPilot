@@ -1,16 +1,15 @@
 import { lazy, Suspense, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import type { GrowthPerson, GrowthRecordView } from '@knowpilot/shared';
 import { NavIcon } from '../../nav-icons.tsx';
 import { useAuth } from '../../auth.tsx';
 import { apiPost } from '../../api.ts';
 import { Modal } from '../../components/Modal.tsx';
-import { MeetingNotificationBadge } from '../../components/MeetingNotificationBadge.tsx';
 import { ImportDialog } from './ImportDialog.tsx';
 import { History } from './History.tsx';
 import { Conditions } from './Conditions.tsx';
 import { Advice } from './Advice.tsx';
-import { base, Card, day, mentor, Notice, PersonPicker, personUrl, useAction, useRead } from './common.tsx';
+import { base, Card, day, mentor, Notice, PersonPicker, personUrl, SourceLink, useAction, useRead } from './common.tsx';
 import './growth.css';
 const LegacyProfile = lazy(() => import('../ResearchGrowthPage.tsx'));
 const LegacyAdvice = lazy(() => import('../ResearchAdvicePage.tsx'));
@@ -37,11 +36,11 @@ function GrowthPage({ advice }: { advice: boolean }) {
     : (options.find((p) => p.access === 'self') ?? options[0]);
   const title = advice ? '科研优化建议' : '个人成长档案';
   return (
-    <section className={'gr-workspace' + (advice ? ' gr-advice-page' : '')}>
-      <header className="gr-head">
+    <section className="gr-workspace">
+      <header className="page-head">
         <h1>{title}</h1>
         {!advice && people.length > 0 && (
-          <button className="gr-primary" disabled={!selected} onClick={() => openImport(true)}>
+          <button className="btn-primary gr-import-action" disabled={!selected} onClick={() => openImport(true)}>
             <NavIcon name="upload" />
             导入组会意见
           </button>
@@ -93,32 +92,7 @@ function GrowthPage({ advice }: { advice: boolean }) {
           }}
         />
       )}
-      <LegacyLinks advice={advice} />
     </section>
-  );
-}
-function LegacyLinks({ advice }: { advice: boolean }) {
-  const { user } = useAuth();
-  return (
-    <details className="gr-legacy">
-      <summary>既有组会记录与工作区</summary>
-      <nav>
-        <Link to={advice ? '/research-advice?legacy=1' : '/research-history?legacy=1'}>
-          {advice ? '原有建议与文献分析' : '原有科研历史与指标'}
-        </Link>
-        {user?.role !== 'admin' && (
-          <Link to={user?.role === 'mentor' ? '/mentor-workspace' : '/student-workspace'}>
-            {user?.role === 'mentor' ? '导师工作台' : '我的科研工作区'}
-          </Link>
-        )}
-        <Link to="/meetings">组会安排</Link>
-        <Link to="/research-progress">周期进展</Link>
-        <Link to="/research-tasks">科研待办</Link>
-        <Link to="/meeting-notifications">
-          组会通知 <MeetingNotificationBadge />
-        </Link>
-      </nav>
-    </details>
   );
 }
 function Profile({
@@ -142,13 +116,13 @@ function Profile({
   }
   return (
     <>
-      <nav aria-label="档案视图" className="gr-tabs">
+      <nav aria-label="档案视图" className="tabs">
         {[
           ['overview', '档案概览'],
           ['history', '变化记录'],
           ['conditions', '成果与毕业条件'],
         ].map(([k, label]) => (
-          <button key={k} aria-current={tab === k ? 'page' : undefined} onClick={() => go(k!)}>
+          <button key={k} className={tab === k ? 'tab active' : 'tab'} aria-current={tab === k ? 'page' : undefined} onClick={() => go(k!)}>
             {label}
           </button>
         ))}
@@ -172,20 +146,12 @@ function Profile({
       {v && (
         <div className="gr-tools">
           {v.past.length > 0 && (
-            <button className="gr-text" onClick={() => go('history')}>
+            <button className="link-btn" onClick={() => go('history')}>
               查看既有组会记录（{v.past.length}）
             </button>
           )}
-          {v.legacy.map((s) => (
-            <Link
-              key={s.groupId}
-              to={'/research-history?' + new URLSearchParams({ group: s.groupId, owner: s.owner })}
-            >
-              {s.groupName} · 历史指标
-            </Link>
-          ))}
           {mentor(person) && (
-            <button className="gr-text" onClick={() => setDelegating(true)}>
+            <button className="link-btn" onClick={() => setDelegating(true)}>
               指定代记人
             </button>
           )}
@@ -214,11 +180,10 @@ function Overview({ view, go }: { view: GrowthRecordView; go: (tab: string, id?:
           <div className="gr-quote">
             <b>{historical.title}</b>
             <p>{historical.detail}</p>
-            {historical.href && <a href={historical.href}>查看原始反馈 ›</a>}
+            {historical.href && <SourceLink href={historical.href}>查看原始反馈</SourceLink>}
           </div>
         ) : v ? (
           <blockquote className="gr-quote">
-            <span aria-hidden="true">“</span>
             <p>{v.quote}</p>
             <footer>
               —— {v.by}
@@ -257,7 +222,7 @@ function Overview({ view, go }: { view: GrowthRecordView; go: (tab: string, id?:
             );
           })}
         </div>
-        <button className="gr-link gr-right" onClick={() => go('conditions')}>
+        <button className="link-btn gr-right" onClick={() => go('conditions')}>
           查看核对明细 ›
         </button>
       </Card>
@@ -267,7 +232,7 @@ function Overview({ view, go }: { view: GrowthRecordView; go: (tab: string, id?:
             <li key={e.id}>
               <div>
                 <b>{day(e.date)}</b>
-                <button className="gr-link" onClick={() => go('history', e.id)}>
+                <button className="link-btn" onClick={() => go('history', e.id)}>
                   查看记录 ›
                 </button>
               </div>
@@ -283,7 +248,7 @@ function Overview({ view, go }: { view: GrowthRecordView; go: (tab: string, id?:
               <p>
                 {view.past[0]!.title} · {day(view.past[0]!.at)}
               </p>
-              <button className="gr-link" onClick={() => go('history')}>
+              <button className="link-btn" onClick={() => go('history')}>
                 查看历史变化 ›
               </button>
             </>
@@ -292,7 +257,7 @@ function Overview({ view, go }: { view: GrowthRecordView; go: (tab: string, id?:
           ))}
       </Card>
       <Card title="大论文方向" icon="theses">
-        <button className="gr-direction-link" onClick={() => go('conditions')}>
+        <button className="link-btn" onClick={() => go('conditions')}>
           {c.direction.title}
         </button>
       </Card>

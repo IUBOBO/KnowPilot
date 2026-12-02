@@ -124,8 +124,6 @@ h1 { color: var(--ink); font-size: clamp(1.65rem, 1.2rem + 0.8vw, 1.95rem); font
 .ask-page-slot:not([hidden]) { display: contents; }
 .nav-ask-status { margin-inline-start: auto; color: var(--accent-ink); font-size: .6875rem; white-space: nowrap; }
 .nav-notification-count { margin-inline-start: auto; color: var(--accent-ink); font-size: .75rem; font-weight: 650; }
-.legacy-meeting-shortcuts { display: flex; justify-content: flex-end; margin-block-end: .5rem; }
-.legacy-meeting-shortcuts a { padding-block: .25rem; color: var(--accent-ink); font-size: .875rem; }
 .topbar-ask-status { color: var(--accent-ink); white-space: nowrap; font-size: .75rem; }
 .ask-current-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin: 18px 0 10px; }
 .ask-current-head h2 { flex: 1 1 18rem; min-width: 0; margin: 0; color: var(--ink); font-size: 1.125rem; overflow-wrap: anywhere; }

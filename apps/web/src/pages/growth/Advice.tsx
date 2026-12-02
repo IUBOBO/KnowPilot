@@ -57,7 +57,7 @@ export function Advice({ person }: { person: GrowthPerson }) {
     <>
       <Notice message={read.error ?? a.error} retry={read.reload} />
       {!data && !read.error && <p role="status">正在读取科研建议…</p>}
-      {data && !current && <p className="gr-empty">归档首条组会意见后，可在这里查看建议和对应原文。</p>}
+      {data && !current && <p className="card">归档首条组会意见后，可在这里查看建议和对应原文。</p>}
       {data && current && (
         <>
           <div className="gr-version">
@@ -115,7 +115,7 @@ export function Advice({ person }: { person: GrowthPerson }) {
               </div>
               <div className="gr-controls gr-end">
                 {person.access === 'self' && current.current && (
-                  <button className="gr-primary" disabled={a.busy} onClick={() => adopt(index)}>
+                  <button className="btn-primary" disabled={a.busy} onClick={() => adopt(index)}>
                     {current.adopted.includes(index) ? '取消采纳' : '采纳建议'}
                   </button>
                 )}
@@ -126,12 +126,11 @@ export function Advice({ person }: { person: GrowthPerson }) {
             <>
               {current.sources.map((s) => (
                 <div className="gr-quote-bar" key={s.id}>
-                  <span aria-hidden="true">“</span>
                   <p>
                     <b>{s.source === '导师亲录' || s.source === '导师确认' ? '导师原话' : s.source}：</b> “
                     {s.text}”
                   </p>
-                  <Link to={sourceLink(person.id, s)}>查看原文 ↗</Link>
+                  <Link to={sourceLink(person.id, s)}>查看原文</Link>
                 </div>
               ))}
               {current.info && <p role="status">{current.info}</p>}
@@ -140,28 +139,29 @@ export function Advice({ person }: { person: GrowthPerson }) {
               )}
               {current.state === 'ready' && current.items.length > 0 && (
                 <>
-                  <h2>执行建议</h2>
-                  <ol className="gr-actions">
-                    {current.items.map((s, i) => (
-                      <li key={i}>
-                        <b className="gr-num">{String(i + 1).padStart(2, '0')}</b>
-                        <strong>{s.title}</strong>
-                        <span>预期产出 · {s.output}</span>
-                        <button onClick={() => select(current.version, i)}>
-                          {current.adopted.includes(i) ? '已采纳 · 查看' : '展开建议'} ﹀
-                        </button>
-                      </li>
-                    ))}
-                  </ol>
+                  <Card title="执行建议" icon="sop">
+                    <ol className="gr-actions">
+                      {current.items.map((s, i) => (
+                        <li key={i}>
+                          <b className="pill">{String(i + 1).padStart(2, '0')}</b>
+                          <strong>{s.title}</strong>
+                          <span>预期产出 · {s.output}</span>
+                          <button onClick={() => select(current.version, i)}>
+                            {current.adopted.includes(i) ? '已采纳 · 查看' : '展开建议'} ﹀
+                          </button>
+                        </li>
+                      ))}
+                    </ol>
+                  </Card>
                   {current.items.some((s) => s.supplement) && (
-                    <Card title="可选补充" icon="experience" className="gr-extra">
+                    <Card title="可选补充" icon="experience">
                       <p className="gr-muted">根据本次意见提出，供自行选择。</p>
                       {current.items.map((s, i) => s.supplement && <p key={i}>{s.supplement}</p>)}
                     </Card>
                   )}
                   {person.access === 'self' && (
                     <button
-                      className="gr-text"
+                      className="link-btn"
                       disabled={a.busy}
                       onClick={() => act('decision', { shared: !current.shared })}
                     >
@@ -171,7 +171,7 @@ export function Advice({ person }: { person: GrowthPerson }) {
                 </>
               )}
               {current.current && ['awaiting', 'failed'].includes(current.state) && (
-                <div className="gr-permission">
+                <div className="card">
                   {!data.target.available ? (
                     <p>模型尚未配置，档案和原文可继续查看。</p>
                   ) : data.mayAuthorize ? (

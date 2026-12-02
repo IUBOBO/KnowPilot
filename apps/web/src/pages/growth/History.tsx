@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { GrowthEntry, GrowthRecordView } from '@knowpilot/shared';
 import { apiPost, apiPostForm } from '../../api.ts';
 import { Modal } from '../../components/Modal.tsx';
-import { day, mentor, Notice, personUrl, useAction } from './common.tsx';
+import { day, mentor, Notice, personUrl, SourceLink, useAction } from './common.tsx';
 interface Props {
   view: GrowthRecordView;
   entryId: string | null;
@@ -16,7 +16,7 @@ export function History({ view, entryId, revision, show, refresh }: Props) {
     prev = view.entries.slice(i + 1).find((x) => !x.versions[0]!.withdrawn);
   return (
     <>
-      <section className="gr-card">
+      <section className="card gr-card">
         <h2>历次变化</h2>
         {!view.entries.length && <p>暂无变化记录。</p>}
         <ol className="gr-timeline">
@@ -32,7 +32,7 @@ export function History({ view, entryId, revision, show, refresh }: Props) {
         </ol>
       </section>
       {view.past.length > 0 && (
-        <section className="gr-card">
+        <section className="card gr-card">
           <h2>既有组会时间线</h2>
           {view.past.map((e) => (
             <details key={e.id}>
@@ -40,7 +40,7 @@ export function History({ view, entryId, revision, show, refresh }: Props) {
                 {e.at.slice(0, 10)} · {e.title}
               </summary>
               <p>{e.detail}</p>
-              {e.href && <a href={e.href}>打开原始记录</a>}
+              {e.href && <SourceLink href={e.href}>打开原始记录</SourceLink>}
             </details>
           ))}
         </section>
@@ -134,7 +134,7 @@ function EntryDrawer({
                   <p key={f.id}>
                     <a href={f.href}>{f.name}</a>{' '}
                     <button
-                      className="gr-text"
+                      className="link-btn"
                       disabled={a.busy}
                       onClick={() =>
                         void a.run(async () => {

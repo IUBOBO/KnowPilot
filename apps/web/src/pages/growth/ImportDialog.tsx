@@ -63,7 +63,7 @@ export function ImportDialog({
             取消
           </button>
           {preview ? (
-            <button
+            <button className="btn-primary"
               disabled={action.busy || pending > 0 || !selected.length}
               onClick={() =>
                 void action.run(async () => {
@@ -83,7 +83,7 @@ export function ImportDialog({
               确认归档
             </button>
           ) : (
-            <button disabled={action.busy || !text.trim()} onClick={() => void action.run(previewRows)}>
+            <button className="btn-primary" disabled={action.busy || !text.trim()} onClick={() => void action.run(previewRows)}>
               预览归档
             </button>
           )}
@@ -91,10 +91,11 @@ export function ImportDialog({
       }
     >
       <div className="gr-modal">
-        <div className="gr-switch">
+        <div className="tabs">
           {(bulk ? ['batch', 'personal'] : ['personal']).map((m) => (
             <button
               disabled={action.busy}
+              className={mode === m ? 'tab active' : 'tab'}
               aria-pressed={mode === m}
               key={m}
               onClick={() => {
@@ -183,7 +184,7 @@ export function ImportDialog({
             {preview?.rows.map((r, i) => (
               <div key={i} className="gr-match">
                 <strong>{r.name || '姓名待更正'}</strong>
-                <span className="gr-badge">
+                <span className={r.candidates.length === 1 ? "pill ok" : "pill warn"}>
                   {r.candidates.length === 1 ? '已匹配' : r.candidates.length ? '有重名' : '未匹配'}
                 </span>
                 <p>{r.quote}</p>
