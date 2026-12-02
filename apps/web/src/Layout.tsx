@@ -113,7 +113,12 @@ function palettePages(
   );
 }
 
-const MEETING_NAV_TITLE = '科研组会';
+const MEETING_NAV_TITLE = '科研成长';
+const legacyMeetingTitles:Record<string,string>={
+  meetings:'组会安排','student-workspace':'我的科研工作区','mentor-workspace':'导师工作台',
+  'research-progress':'周期科研进展','research-tasks':'科研待办','meeting-notifications':'组会通知',
+  'meeting-preparation':'组会准备',
+};
 
 /**
  * 用户端导航。
@@ -144,12 +149,8 @@ const USER_NAV: readonly NavGroup[] = [
   {
     title: MEETING_NAV_TITLE,
     items: [
-      { to: '/meetings', label: '组会安排', icon: 'users', permission: 'meeting.access' },
-      { to: '/research-progress', label: '周期科研进展', icon: 'history', permission: 'meeting.access' },
-      { to: '/research-tasks', label: '科研待办', icon: 'sop', permission: 'meeting.access' },
       { to: '/research-history', label: '个人成长档案', icon: 'docs', permission: 'meeting.access' },
       { to: '/research-advice', label: '科研优化建议', icon: 'experience', permission: 'meeting.access' },
-      { to: '/meeting-notifications', label: '组会通知', icon: 'capture', permission: 'meeting.access' },
     ],
   },
   {
@@ -299,7 +300,6 @@ function NavSection({
                 >
                   <NavIcon name={item.icon} />
                   {item.label}
-                  {item.to === '/meeting-notifications' && <MeetingNotificationBadge />}
                   {item.to === '/ask' && askActivity !== 'idle' && (
                     <span className="nav-ask-status" role="status">{ASK_ACTIVITY_LABELS[askActivity]}</span>
                   )}
@@ -438,17 +438,9 @@ function ThemeToggle() {
 
 export function Layout() {
   const { can, user } = useAuth();
-  let workspaceEntry: NavEntry | undefined;
-  if (user?.role === 'member') {
-    workspaceEntry = { to: '/student-workspace', label: '我的科研工作区', icon: 'users', permission: 'meeting.access' };
-  } else if (user?.role === 'mentor') {
-    workspaceEntry = { to: '/mentor-workspace', label: '导师工作台', icon: 'users', permission: 'meeting.access' };
-  }
-  const userNav = workspaceEntry === undefined ? USER_NAV : USER_NAV.map((group) =>
-    group.title === MEETING_NAV_TITLE ? { ...group, items: [workspaceEntry, ...group.items] } : group,
-  );
+  const userNav = USER_NAV;
   const { button: documentJobsButton } = useDocumentUploads();
-  const { pathname, state } = useLocation();
+  const { pathname, search, state } = useLocation();
   const showAsk = pathname === '/ask' || pathname === '/ask/';
   const [askVisited, setAskVisited] = useState(showAsk);
   const [askActivity, setAskActivity] = useState<AskActivity>('idle');
@@ -477,7 +469,11 @@ export function Layout() {
    * 只比相等会让子页面上右栏忽然冒出来 —— 那种"点进去就变样"是最难查的界面回归。
    */
   const isAdminPath = pathname === '/admin' || pathname.startsWith('/admin/');
-  const showRail = !isAdminPath && pathname !== '/knowledge/notes';
+  const archiveRoute = pathname === '/research-history' || pathname === '/research-advice';
+  const query = new URLSearchParams(search);
+  const growthPage = archiveRoute && !query.has('group') && !query.has('legacy');
+  const oldMeetingPage = Object.hasOwn(legacyMeetingTitles, pathname.split('/')[1] ?? '') || (archiveRoute && !growthPage);
+  const showRail = !isAdminPath && pathname !== '/knowledge/notes' && !growthPage;
   const railTitle = can('ledger.deletions.read') ? '最近消息' : '最近入库';
   const [railOpen, setRailOpen] = useState(false);
   const railToggleRef = useRef<HTMLButtonElement>(null);
@@ -495,7 +491,7 @@ export function Layout() {
       : [...userNav, ...ADMIN_NAV]
           .flatMap((group) => group.items)
           .filter((item) => matchesPath(item, pathname))
-          .sort((a, b) => b.to.length - a.to.length)[0]?.label ?? '首页';
+          .sort((a, b) => b.to.length - a.to.length)[0]?.label ?? legacyMeetingTitles[pathname.split('/')[1]??''] ?? '首页';
 
   useEffect(() => setRailOpen(false), [pathname]);
   useEffect(() => {
@@ -532,6 +528,12 @@ export function Layout() {
    * 一处持有、往下传，就不存在这个可能。
    */
   const [collapsed, setCollapsed] = useState<readonly string[]>(readCollapsed);
+  const [growthCollapsed, setGrowthCollapsed] = useState<readonly string[]>(['知识与问答','科研台账','数据集','个人']);
+  const growthNav = USER_NAV.filter(g=>g.title!=='人员与成果').map(g=>g.title==='投稿与期刊'
+    ? {title:'科研台账',items:[...g.items,...(USER_NAV.find(x=>x.title==='人员与成果')?.items??[])]}:g);
+  function toggleGrowthGroup(title:string){
+    setGrowthCollapsed(current=>current.includes(title)?current.filter(t=>t!==title):[...current,title]);
+  }
 
   function toggleGroup(groupTitle: string) {
     setCollapsed((prev) => {
@@ -544,7 +546,7 @@ export function Layout() {
   }
 
   return (
-    <div className="layout">
+    <div className={growthPage ? 'layout layout-growth' : 'layout'}>
       <aside className="sidebar">
         <div className="brand-row">
           {/* alt="" 是刻意的：图标紧挨着品牌名，名字已经把信息说完了，
@@ -560,10 +562,10 @@ export function Layout() {
         </div>
         <NavSection
           title=""
-          groups={userNav}
+          groups={growthPage ? growthNav : userNav}
           can={can}
-          collapsed={collapsed}
-          onToggleGroup={toggleGroup}
+          collapsed={growthPage ? growthCollapsed : collapsed}
+          onToggleGroup={growthPage ? toggleGrowthGroup : toggleGroup}
           askActivity={visibleAskActivity}
         />
         <NavSection
@@ -581,6 +583,7 @@ export function Layout() {
         <header className="app-topbar">
           <div className="topbar-breadcrumb" aria-label="当前位置">
             {pathname !== '/' && <span>首页 <span aria-hidden="true">›</span> </span>}
+            {growthPage && <span>科研成长 <span aria-hidden="true">›</span> </span>}
             <strong>{currentPage}</strong>
           </div>
           <div className="topbar-actions">
@@ -608,6 +611,11 @@ export function Layout() {
         </header>
         <div className={`content${showRail ? '' : ' content-no-rail'}${railOpen ? ' rail-open' : ''}`}>
           <main className="main" data-route={pathname}>
+            {oldMeetingPage && can('meeting.access') && (
+              <nav className="legacy-meeting-shortcuts" aria-label="组会工作区快捷入口">
+                <Link to="/meeting-notifications">组会通知 <MeetingNotificationBadge /></Link>
+              </nav>
+            )}
             {(askVisited || showAsk) && user !== null && (
               <div className="ask-page-slot" hidden={!showAsk}>
                 <Suspense fallback={<p className="dim" role="status">正在加载问答…</p>}>

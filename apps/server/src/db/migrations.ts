@@ -11,6 +11,7 @@
  */
 
 import { confirmedRecordsSql } from '../meetings/records/confirmed-schema.ts';
+import { growthArchiveSql } from '../growth/schema.ts';
 import { meetingNotificationsSql } from '../meetings/notifications/schema.ts';
 import { preparationSql } from '../meetings/preparation/schema.ts';
 import { adviceSql } from '../meetings/advice/schema.ts';
@@ -1750,4 +1751,5 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 53, name: 'durable-meeting-notifications', sql: meetingNotificationsSql },
   { version: 54, name: 'private-research-advice', sql: adviceSql },
   {version:55,name:'meeting-preparation-versions',sql:preparationSql},
+  {version:56,name:'student-growth-archive',sql:growthArchiveSql},
 ];

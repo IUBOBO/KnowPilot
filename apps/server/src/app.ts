@@ -262,6 +262,7 @@ import { LoginRateLimiter } from './auth/rate-limit.ts';
 import { assertSubmissionOpen, listInstances, instanceDetail, editInstance } from './meetings/instances.ts';
 import { preparationView,updatePreparation } from './meetings/preparation/service.ts';
 import { registerAdviceRoutes } from './meetings/advice/routes.ts';
+import { registerGrowthRoutes } from './growth/routes.ts';
 import { registerHistoryRoutes } from './meetings/history/routes.ts';
 import { studentWorkspace } from './meetings/student-workspace.ts';
 import { registerMentorWorkspaceRoutes } from './meetings/mentor-workspace/routes.ts';
@@ -4269,6 +4270,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   app.get('/api/v1/meetings/:occ/preparation/:owner',c=>{c.header('Cache-Control','private, no-store');return c.json(preparationView(deps,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id));});
   app.post('/api/v1/meetings/:occ/preparation/:owner',async c=>c.json(await updatePreparation(deps,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id,await readJsonObject(c))));
   registerAdviceRoutes(app,deps,readJsonObject);
+  registerGrowthRoutes(app,deps,readJsonObject);
   registerHistoryRoutes(app,deps.db,readJsonObject);
   registerMentorWorkspaceRoutes(app, deps.db);
   registerTaskRoutes(app, deps.db, readJsonObject);

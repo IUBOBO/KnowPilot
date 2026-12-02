@@ -16,6 +16,7 @@
  *   永远不会等于前两个字面量，所以这个联合类型不会有歧义，读起来也最省事。
  */
 import { advicePermissions } from '../meetings/advice/routes.ts';
+import { growthPermissions } from '../growth/routes.ts';
 import { historyPermissions } from '../meetings/history/routes.ts';
 import { mentorWorkspacePermissions } from '../meetings/mentor-workspace/routes.ts';
 import { progressPermissions } from '../meetings/progress/routes.ts';
@@ -43,6 +44,7 @@ export const ROUTE_PERMISSIONS: readonly RoutePermission[] = [
   ...historyPermissions,
   ...mentorWorkspacePermissions,
   ...advicePermissions,
+  ...growthPermissions,
   {method:'GET',path:'/api/v1/meetings/:occ/preparation/:owner',rule:'meeting.access'},
   {method:'POST',path:'/api/v1/meetings/:occ/preparation/:owner',rule:'meeting.access'},
   ...progressPermissions,

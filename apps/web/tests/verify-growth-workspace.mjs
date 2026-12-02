@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdtemp, mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { serve } from '@hono/node-server';
+import { preview } from 'vite';
+import { createApp } from '../../server/src/app.ts';
+import { openDb } from '../../server/src/db/index.ts';
+import { startGrowthWorker } from '../../server/src/growth/advice.ts';
+import { fixtureDeps, seedGrowth, quote } from '../../../scripts/fixtures/growth/fixture.mjs';
+
+const { chromium } = await import(pathToFileURL(resolve(process.env.KP_UI_PLAYWRIGHT)).href);
+const root = await mkdtemp(join(tmpdir(), 'knowpilot-growth-browser-')),
+  shots = process.env.GROWTH_SCREENSHOTS ?? join(root, 'images');
+await mkdir(shots, { recursive: true });
+const { db, migration } = openDb(join(root, 'ui.sqlite')),
+  d = fixtureDeps(db, root),
+  pw = 'Growth-Synthetic-UI-2026';
+await seedGrowth(d, pw);
+const stop = startGrowthWorker(d);
+let api, web, browser;
+try {
+  api = serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: createApp({ ...d, schemaVersion: migration.toVersion, startedAt: Date.now() }).fetch,
+  });
+  if (!api.listening) await once(api, 'listening');
+  const target = 'http://127.0.0.1:' + api.address().port;
+  web = await preview({
+    root: fileURLToPath(new URL('../', import.meta.url)),
+    preview: { host: '127.0.0.1', port: 0, proxy: { '/api': target, '/health': target } },
+  });
+  const origin = 'http://127.0.0.1:' + web.httpServer.address().port;
+  browser = await chromium.launch({ headless: true, executablePath: process.env.KP_UI_BROWSER || undefined });
+  const errors = [];
+  async function login(name) {
+    const ctx = await browser.newContext({ baseURL: origin, viewport: { width: 1536, height: 1024 } });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(8500);
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/research-history?person=lin');
+    await page.getByPlaceholder('请输入用户名').fill(name);
+    await page.getByPlaceholder('请输入密码').fill(pw);
+    await page.locator('button[type=submit]').click();
+    await page.getByRole('heading', { name: '个人成长档案', exact: true }).waitFor();
+    return page;
+  }
+  async function shot(page, name) {
+    await page.screenshot({ path: join(shots, name + '.png'), animations: 'disabled' });
+  }
+  async function fits(page) {
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), '页面超出视口');
+  }
+  const teacher = await login('mentor'),
+    student = await login('lin');
+  await teacher.getByText(quote, { exact: true }).first().waitFor();
+  await shot(teacher, '01-档案概览');
+  await fits(teacher);
+  console.log('PASS 双角色真实登录、档案首页与稳定人员绑定');
+  await teacher.getByRole('button', { name: '导入组会意见' }).click();
+  const modal = teacher.getByRole('dialog');
+  await modal
+    .getByLabel('组会原文', { exact: true })
+    .fill('补正文献表。——林澄\n整理基线参数。——陈宁\n待核实。——未登记同学');
+  await modal.getByRole('button', { name: '预览归档' }).click();
+  await modal.getByText('有重名', { exact: true }).waitFor();
+  assert(await modal.getByRole('button', { name: '确认归档' }).isDisabled());
+  await shot(teacher, '02-批量导入');
+  await teacher.keyboard.press('Escape');
+  assert.equal(await teacher.getByRole('dialog').count(), 0);
+  await teacher.getByRole('button', { name: '查看记录' }).first().click();
+  await modal.getByRole('heading', { name: '本次变化' }).waitFor();
+  await modal.getByRole('link', { name: '分季节误差表.csv' }).waitFor();
+  await shot(teacher, '03-变化与证据');
+  await teacher.keyboard.press('Escape');
+  await teacher.getByRole('button', { name: '成果与毕业条件' }).click();
+  assert.equal(await teacher.getByText('未满足', { exact: true }).count(), 2);
+  await shot(teacher, '04-成果条件');
+  const ledgerHref = await teacher
+    .getByRole('link', { name: '多季节遥感反演的误差表征', exact: true })
+    .first()
+    .getAttribute('href');
+  await teacher.goto(ledgerHref);
+  await teacher.locator('#submission-demo-paper').waitFor();
+  await student.goto('/research-advice?person=lin');
+  await student.getByText('汇总四季误差指标', { exact: true }).waitFor();
+  await shot(student, '05-科研建议');
+  await student.getByRole('button', { name: '展开建议' }).first().click();
+  await student.locator('mark').waitFor();
+  assert.equal(await student.locator('mark').textContent(), '补充分季节验证');
+  await shot(student, '06-建议原文');
+  await student.getByRole('button', { name: '采纳建议', exact: true }).click();
+  await student.getByRole('button', { name: '取消采纳' }).waitFor();
+  await student.reload();
+  await student.getByRole('button', { name: '取消采纳' }).waitFor();
+  await student.getByRole('link', { name: '查看组会原文' }).click();
+  await student.getByRole('dialog').getByRole('heading', { name: '本次变化' }).waitFor();
+  await student.getByLabel('学生回应').fill('新增验证记录，已核对样本。');
+  await student
+    .getByRole('dialog')
+    .locator('input[type=file]')
+    .setInputFiles({ name: '合成结果.txt', mimeType: 'text/plain', buffer: Buffer.from('合成样本') });
+  await student.getByRole('button', { name: '保存进展' }).click();
+  await student.getByRole('link', { name: '合成结果.txt' }).waitFor();
+  const download = student.waitForEvent('download');
+  await student.getByRole('link', { name: '合成结果.txt' }).click();
+  assert.equal((await download).suggestedFilename(), '合成结果.txt');
+  await student.keyboard.press('Escape');
+  console.log('PASS 引文定位、采纳持久化、学生回应、证据上传和下载');
+  await teacher.goto('/research-history?person=lin');
+  await teacher.getByRole('button', { name: '导入组会意见' }).click();
+  await modal
+    .getByLabel('读取文本文件')
+    .setInputFiles(
+      fileURLToPath(
+        new URL(
+          '../../../scripts/fixtures/growth/' + encodeURIComponent('组会意见-批量.txt'),
+          import.meta.url,
+        ),
+      ),
+    );
+  await modal.getByRole('button', { name: '预览归档' }).click();
+  await modal.getByLabel('第 2 条归属').selectOption('chen24');
+  await modal.getByLabel('第 3 条归属').selectOption('exclude');
+  await modal.getByRole('checkbox').check();
+  await modal.getByRole('button', { name: '确认归档' }).click();
+  await teacher.getByText('已归档，涉及 2 名学生。').waitFor();
+  await teacher.getByRole('link', { name: '科研优化建议', exact: true }).click();
+  await teacher.getByText('落实本次意见', { exact: true }).waitFor();
+  console.log('PASS 批量文件导入、重名选择、排除未匹配条目、归档后自动生成');
+  await student.goto('/research-history?person=lin');
+  await student.getByRole('button', { name: '导入组会意见' }).click();
+  await student.getByLabel('组会原文', { exact: true }).fill('请复核个人阶段结果。');
+  await student.getByRole('button', { name: '预览归档' }).click();
+  await student.getByRole('button', { name: '确认归档' }).click();
+  await student.getByText('已归档，涉及 1 名学生。').waitFor();
+  await student.setViewportSize({ width: 360, height: 800 });
+  await fits(student);
+  await student.getByRole('button', { name: '成果与毕业条件' }).click();
+  await fits(student);
+  await shot(student, '07-窄屏条件');
+  await student.goto('/research-history?person=lin');
+  await student.getByRole('button', { name: '导入组会意见' }).click();
+  await fits(student);
+  await student.keyboard.press('Escape');
+  await student.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+  await shot(student, '08-窄屏暗色');
+  assert.deepEqual(errors, []);
+  console.log('PASS 个人录入、360px、暗色及键盘关闭，全程无浏览器脚本错误。截图 ' + shots);
+} finally {
+  await browser?.close();
+  await stop();
+  if (web) await new Promise((r) => web.httpServer.close(r));
+  if (api) {
+    api.closeAllConnections();
+    await new Promise((r) => api.close(r));
+  }
+  db.close();
+}

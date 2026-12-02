@@ -31,6 +31,8 @@ await withMeetingBrowser(async({db,principal,root,origin})=>{
     return route.abort();
   });
   await owner.goto('/');
+  await owner.getByRole('link',{name:'个人成长档案',exact:true}).click();
+  await owner.getByText('既有组会记录与工作区',{exact:true}).click();
   await owner.getByRole('link',{name:'组会通知',exact:true}).click();
   await owner.getByText('暂无组会提醒。').waitFor();
   await owner.getByRole('heading',{name:'通知渠道'}).waitFor();

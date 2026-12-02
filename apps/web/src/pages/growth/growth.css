@@ -1,0 +1,703 @@
+/* UI references 01–06: neutral type, teal actions and blue source links. */
+.layout-growth,
+.gr-modal,
+.gr-drawer,
+.gr-form,
+.dialog:has(.gr-modal, .gr-drawer, .gr-form) {
+  --gr-page: #f7f8fa;
+  --gr-ink: #0e141c;
+  --gr-body: #343b48;
+  --gr-muted: #52616b;
+  --gr-border: #ccd5dc;
+  --gr-card: #fff;
+  --gr-green: #007d80;
+  --gr-tint: #ecf5f6;
+  --gr-link: #144ac9;
+  --gr-soft: #f5f7f9;
+  --gr-active: #d4eeeb;
+  font-family: 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif;
+}
+[data-theme='dark']
+  :is(.layout-growth, .gr-modal, .gr-drawer, .gr-form, .dialog:has(.gr-modal, .gr-drawer, .gr-form)) {
+  --gr-page: #162025;
+  --gr-ink: #f1f5f7;
+  --gr-body: #d6e1e5;
+  --gr-muted: #afc1c9;
+  --gr-border: #46565e;
+  --gr-card: #202c32;
+  --gr-green: #79d8d0;
+  --gr-tint: #213c3f;
+  --gr-link: #a3c5ff;
+  --gr-soft: #29373d;
+  --gr-active: #244749;
+}
+.layout-growth .content {
+  padding: 0;
+}
+.layout-growth .main {
+  background: var(--gr-page);
+  padding: clamp(18px, 2vw, 32px) clamp(14px, 1.6vw, 25px) 32px clamp(18px, 2vw, 32px);
+  max-width: none;
+}
+.layout-growth .app-shell {
+  background: var(--gr-page);
+}
+.layout-growth .sidebar {
+  background: var(--gr-tint);
+}
+.layout-growth .brand-sub {
+  display: none;
+}
+.layout-growth .brand {
+  color: var(--gr-ink);
+  font-size: clamp(22px, 2.1vw, 34px);
+}
+.layout-growth .nav-item.active {
+  background: var(--gr-active);
+  color: var(--gr-green);
+}
+.gr-workspace {
+  color: var(--gr-body);
+  font-size: clamp(16px, 1.4vw, 22px);
+  line-height: 1.6;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.gr-workspace *,
+.gr-modal *,
+.gr-form * {
+  box-sizing: border-box;
+}
+.gr-workspace :is(h1, h2, h3),
+.gr-modal h3,
+.gr-drawer h3 {
+  color: var(--gr-ink);
+  line-height: 1.32;
+  letter-spacing: 0;
+}
+.gr-workspace h1 {
+  font-size: clamp(31px, 3vw, 46px);
+  font-weight: 700;
+  margin: 0;
+}
+.gr-workspace h2 {
+  font-size: clamp(22px, 1.87vw, 29px);
+  font-weight: 700;
+  margin: 0 0 0.75em;
+}
+.gr-workspace h3,
+.gr-modal h3,
+.gr-drawer h3 {
+  font-size: clamp(18px, 1.55vw, 24px);
+  margin: 0.4em 0 0.8em;
+}
+.gr-workspace :is(a, .gr-link),
+.gr-drawer a {
+  color: var(--gr-link);
+  text-decoration: none;
+}
+.gr-workspace :is(a, .gr-link):hover,
+.gr-drawer a:hover {
+  text-decoration: underline;
+}
+.gr-workspace :is(button, select),
+.gr-modal :is(button, select, input, textarea),
+.gr-drawer :is(button, textarea, input),
+.gr-form :is(button, input, textarea, select) {
+  font: inherit;
+  max-width: 100%;
+  min-width: 0;
+}
+.gr-workspace button,
+.gr-workspace select,
+.gr-modal button,
+.gr-form button,
+.gr-drawer button {
+  color: var(--gr-green);
+  background: var(--gr-card);
+  border: 1px solid var(--gr-border);
+  border-radius: 9px;
+  padding: 0.45em 0.9em;
+  box-shadow: none;
+}
+.gr-workspace button:hover,
+.gr-modal button:hover,
+.gr-drawer button:hover,
+.gr-form button:hover {
+  background: var(--gr-tint);
+}
+.gr-workspace button.gr-primary,
+.dialog:has(.gr-modal) .dialog-actions button:last-child,
+.gr-form button[type='submit'] {
+  background: #06858c;
+  border-color: #06858c;
+  color: #fff;
+  font-weight: 650;
+}
+.gr-workspace button:disabled,
+.dialog:has(.gr-modal) .dialog-actions button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.gr-head,
+.gr-person,
+.gr-row,
+.gr-version,
+.gr-meta,
+.gr-controls,
+.gr-check,
+.gr-switch,
+.gr-tools,
+.gr-sources {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.gr-head {
+  justify-content: space-between;
+  margin: 0.2em 0 0.8em;
+}
+.gr-head .gr-primary,
+.gr-card h2,
+.gr-metrics b {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+}
+.gr-head .gr-primary {
+  padding: 0.6em 1.15em;
+  font-size: 1.12em;
+}
+.gr-workspace svg {
+  width: 1.15em;
+  height: 1.15em;
+  flex-shrink: 0;
+}
+.gr-person {
+  margin-bottom: 1.2em;
+}
+.gr-person select {
+  color: var(--gr-ink);
+  font-weight: 650;
+  max-width: 10em;
+  width: 7.2em;
+}
+.gr-person span:not(:empty) {
+  border-left: 2px solid var(--gr-border);
+  padding-left: 1em;
+}
+.gr-tabs {
+  display: flex;
+  gap: clamp(2px, 1.2vw, 18px);
+  margin-bottom: clamp(20px, 2.5vw, 40px);
+  border-bottom: 2px solid var(--gr-border);
+}
+.gr-tabs button {
+  border: 0;
+  border-bottom: 4px solid transparent;
+  border-radius: 0;
+  padding: 0.7em 1.1em;
+  background: transparent;
+  color: var(--gr-body);
+  margin-bottom: -2px;
+}
+.gr-tabs button[aria-current='page'] {
+  color: var(--gr-green);
+  border-color: var(--gr-green);
+  font-weight: 700;
+}
+.gr-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: clamp(14px, 1.5vw, 24px);
+}
+.gr-card,
+.gr-advice-page,
+.gr-drawer section,
+.gr-drawer form,
+.gr-permission,
+.gr-empty {
+  border: 1px solid var(--gr-border);
+  border-radius: 14px;
+  background: var(--gr-card);
+  padding: clamp(16px, 1.65vw, 26px);
+  min-width: 0;
+}
+.gr-card h2 svg {
+  color: var(--gr-muted);
+}
+.gr-quote,
+.gr-quote-bar,
+.gr-extra {
+  background: var(--gr-tint);
+  border-radius: 10px;
+}
+.gr-quote {
+  position: relative;
+  margin: 1.1em 0 0.3em;
+  padding: 1.4em 1.2em 0.9em 3.35em;
+  color: var(--gr-ink);
+  min-height: 8em;
+  border: 0;
+}
+.gr-quote > span,
+.gr-quote-bar > span {
+  color: #41999e;
+  font:
+    700 2.8em/1 Georgia,
+    serif;
+}
+.gr-quote > span {
+  position: absolute;
+  left: 0.42em;
+  top: 0.24em;
+}
+.gr-quote p,
+.gr-quote-bar p {
+  margin: 0.2em 0;
+  font-size: 1.14em;
+  white-space: pre-wrap;
+}
+.gr-quote footer {
+  text-align: right;
+  margin-top: 1.4em;
+}
+.gr-metrics,
+.gr-actions li,
+.gr-work,
+.gr-form fieldset {
+  border: 1px solid var(--gr-border);
+  border-radius: 9px;
+  min-width: 0;
+}
+.gr-metrics > div {
+  display: flex;
+  gap: 0.5em;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.72em 0.9em;
+  flex-wrap: wrap;
+}
+.gr-metrics > div + div {
+  border-top: 1px solid var(--gr-border);
+}
+.gr-workspace :is(.gr-link, .gr-text, .gr-direction-link) {
+  padding: 0.15em 0;
+  border: 0;
+  background: transparent;
+  font-size: inherit;
+}
+.gr-workspace .gr-right {
+  display: block;
+  margin: 0.75em 0 0 auto;
+}
+.gr-workspace .gr-direction-link {
+  color: var(--gr-ink);
+  text-align: left;
+  display: block;
+  border-top: 1px solid var(--gr-border);
+  border-radius: 0;
+  padding-top: 1em;
+  width: 100%;
+}
+.gr-timeline,
+.gr-actions,
+.gr-steps {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.gr-timeline li {
+  position: relative;
+  padding: 0 0 0.7em 1.55em;
+  margin-left: 0.38em;
+  border-left: 2px solid var(--gr-border);
+}
+.gr-timeline li:last-child {
+  border-left-color: transparent;
+}
+.gr-timeline li::before {
+  content: '';
+  width: 0.63em;
+  height: 0.63em;
+  background: #369b9c;
+  border-radius: 50%;
+  position: absolute;
+  top: 0.5em;
+  left: -0.36em;
+}
+.gr-timeline li > div,
+.gr-row,
+.gr-version {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6em;
+}
+.gr-timeline p,
+.gr-card p,
+.gr-drawer p {
+  margin: 0.35em 0;
+  white-space: pre-wrap;
+}
+.gr-timeline li + li {
+  padding-top: 0.45em;
+}
+.gr-timeline li + li::before {
+  top: 0.95em;
+}
+.gr-workspace .gr-history-row {
+  background: var(--gr-tint);
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.gr-tools,
+.gr-legacy {
+  font-size: 0.79em;
+  color: var(--gr-muted);
+  margin-top: 1.25em;
+}
+.gr-legacy summary,
+.gr-workspace summary,
+.gr-drawer summary {
+  cursor: pointer;
+}
+.gr-legacy nav,
+.gr-sources {
+  display: flex;
+  gap: 1em;
+  flex-wrap: wrap;
+  padding: 0.6em 0;
+}
+.gr-modal,
+.gr-form,
+.gr-drawer {
+  color: var(--gr-body);
+  line-height: 1.65;
+  font-size: clamp(15px, 1.25vw, 20px);
+  overflow-wrap: anywhere;
+}
+.dialog:has(.gr-modal) {
+  width: min(1180px, 94vw);
+  max-width: 94vw;
+}
+.dialog:has(.gr-drawer) {
+  width: min(740px, 95vw);
+}
+.dialog:has(.gr-modal, .gr-drawer, .gr-form) {
+  background: var(--gr-card);
+  color: var(--gr-ink);
+}
+.dialog:has(.gr-modal, .gr-drawer) .dialog-title {
+  font-size: clamp(25px, 2.3vw, 36px);
+}
+.gr-count {
+  margin-right: auto;
+}
+.gr-meta,
+.gr-switch,
+.gr-controls,
+.gr-tools,
+.gr-permission {
+  margin: 0.8em 0;
+}
+.gr-switch button[aria-pressed='true'] {
+  background: var(--gr-active);
+  color: var(--gr-green);
+  border-bottom: 3px solid var(--gr-green);
+}
+.gr-import-grid,
+.gr-pair,
+.gr-evidence {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.gr-import-grid > section,
+.gr-drawer section,
+.gr-work,
+.gr-form fieldset {
+  padding: 1em;
+  border: 1px solid var(--gr-border);
+  border-radius: 10px;
+}
+.gr-import-grid textarea {
+  min-height: 10em;
+  width: 100%;
+  resize: vertical;
+}
+.gr-form label,
+.gr-drawer label,
+.gr-file,
+.gr-meta label {
+  display: grid;
+  gap: 0.3em;
+  margin: 0.4em 0 0.75em;
+}
+.gr-form input,
+.gr-form select,
+.gr-form textarea,
+.gr-drawer textarea,
+.gr-modal :is(input, select, textarea) {
+  padding: 0.55em;
+  border: 1px solid var(--gr-border);
+  border-radius: 7px;
+  background: var(--gr-card);
+  color: var(--gr-body);
+}
+.gr-form textarea,
+.gr-drawer textarea {
+  width: 100%;
+  min-height: 5em;
+}
+.gr-check,
+.gr-form .gr-check {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  white-space: normal;
+  margin: 0.7em 0;
+}
+.gr-check input {
+  width: auto;
+  flex: none;
+}
+.gr-match {
+  padding: 0.65em;
+  border-bottom: 1px solid var(--gr-border);
+}
+.gr-match select {
+  width: 100%;
+}
+.gr-badge,
+.gr-num {
+  display: inline-block;
+  border-radius: 7px;
+  background: var(--gr-active);
+  color: var(--gr-green);
+  padding: 0.1em 0.5em;
+  font-weight: 650;
+}
+.gr-match .gr-badge {
+  margin-left: 1em;
+}
+.gr-badge.no {
+  background: #fbe6e4;
+  color: #97302c;
+}
+.gr-badge.wait {
+  background: #fff0cc;
+  color: #805116;
+}
+.gr-error {
+  color: var(--danger, #ad312e);
+}
+.gr-ok {
+  color: var(--gr-green);
+}
+.gr-muted,
+.gr-workspace small,
+.gr-drawer small,
+.gr-version {
+  color: var(--gr-muted);
+  font-size: 0.84em;
+}
+.gr-drawer > section,
+.gr-drawer > details,
+.gr-drawer form {
+  margin-bottom: 1em;
+}
+.gr-drawer section h3,
+.gr-form h3 {
+  margin-top: 0;
+}
+.gr-conditions > .gr-card + .gr-card {
+  margin-top: 1em;
+}
+.gr-table-wrap {
+  overflow-x: auto;
+}
+.gr-table-wrap table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.93em;
+}
+.gr-table-wrap :is(td, th) {
+  border: 1px solid var(--gr-border);
+  padding: 0.65em;
+  text-align: left;
+}
+.gr-table-wrap th {
+  color: var(--gr-ink);
+}
+.gr-table-wrap thead {
+  background: var(--gr-soft);
+}
+.gr-table-wrap td a,
+.gr-table-wrap small {
+  display: block;
+}
+.gr-thesis {
+  background: var(--gr-tint);
+}
+.gr-thesis h3 {
+  color: var(--gr-green);
+  font-size: 1.45em;
+}
+.gr-thesis dl > div {
+  margin: 0.6em 0;
+}
+.gr-thesis dt {
+  font-weight: 650;
+}
+.gr-thesis dd {
+  margin: 0;
+  white-space: pre-line;
+}
+.gr-advice-page {
+  padding: clamp(18px, 2.2vw, 36px);
+}
+.gr-quote-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.75em;
+  padding: 0.8em 1.1em;
+  margin: 1em 0 1.4em;
+}
+.gr-quote-bar a {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.gr-actions li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.1fr) auto;
+  align-items: center;
+  gap: 0.9em;
+  padding: 0.8em;
+  margin-bottom: 0.75em;
+}
+.gr-actions li > span {
+  font-size: 0.9em;
+  border-left: 1px solid var(--gr-border);
+  padding-left: 0.9em;
+}
+.gr-extra {
+  margin-top: 1.5em;
+}
+.gr-evidence {
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  margin-top: 1em;
+}
+.gr-evidence .gr-card {
+  margin-bottom: 0.8em;
+}
+.gr-original {
+  white-space: pre-wrap;
+}
+.gr-original mark {
+  background: #ffe977;
+  color: #171610;
+  padding: 0.1em 0;
+}
+.gr-end {
+  justify-content: flex-end;
+}
+.gr-steps {
+  counter-reset: step;
+}
+.gr-steps li {
+  display: flex;
+  align-items: center;
+  gap: 0.75em;
+  margin: 0.6em 0;
+  counter-increment: step;
+}
+.gr-steps li::before {
+  content: counter(step);
+  color: var(--gr-green);
+  background: var(--gr-active);
+  border-radius: 50%;
+  padding: 0.12em 0.6em;
+  font-weight: 700;
+}
+@media (min-width: 1051px) {
+  .layout-growth .sidebar {
+    width: clamp(225px, 17.8vw, 274px);
+    flex-basis: clamp(225px, 17.8vw, 274px);
+  }
+  .layout-growth .sidebar :is(.nav-item, .nav-group-toggle) {
+    font-size: clamp(15px, 1.27vw, 20px);
+    padding-block: 0.55em;
+  }
+  .layout-growth .topbar-breadcrumb {
+    font-size: clamp(16px, 1.35vw, 21px);
+  }
+}
+@media (max-width: 760px) {
+  .layout-growth .main {
+    padding: 18px 10px 28px;
+  }
+  .gr-table-wrap table {
+    min-width: 32rem;
+  }
+  .gr-workspace .gr-tabs {
+    overflow-x: auto;
+    justify-content: flex-start;
+  }
+  .gr-workspace .gr-tabs button {
+    white-space: nowrap;
+    flex: none;
+  }
+  .gr-overview,
+  .gr-evidence,
+  .gr-import-grid,
+  .gr-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gr-actions li {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .gr-actions li > span {
+    grid-column: 2;
+    border: 0;
+    padding: 0;
+  }
+  .gr-actions li > button {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .gr-tabs button {
+    padding: 0.6em 0.3em;
+    font-size: 0.91em;
+  }
+  .gr-tabs {
+    justify-content: space-between;
+  }
+  .gr-quote-bar {
+    flex-wrap: wrap;
+  }
+  .gr-quote-bar p {
+    flex: 1;
+    min-width: 8em;
+  }
+  .gr-main,
+  .gr-workspace,
+  .gr-card {
+    min-width: 0;
+  }
+  .gr-person {
+    gap: 0.5em;
+  }
+  .gr-quote {
+    padding-left: 2em;
+  }
+  .gr-quote > span {
+    left: 0.12em;
+  }
+  .dialog:has(.gr-modal) .dialog-actions {
+    flex-wrap: wrap;
+  }
+}

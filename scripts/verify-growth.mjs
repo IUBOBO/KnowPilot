@@ -1,0 +1,376 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mkdtempSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { backup, DatabaseSync } from 'node:sqlite';
+import { createHash } from 'node:crypto';
+import { openDb } from '../apps/server/src/db/index.ts';
+import { MIGRATIONS } from '../apps/server/src/db/migrations.ts';
+import { createApp } from '../apps/server/src/app.ts';
+import { createSession, SESSION_COOKIE } from '../apps/server/src/auth/session.ts';
+import { runNextGrowthJob } from '../apps/server/src/growth/advice.ts';
+import { fixtureDeps, seedGrowth, quote } from './fixtures/growth/fixture.mjs';
+
+test('v55 → v56，备份可恢复，旧资料保留', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'kp-growth-upgrade-')),
+    file = join(root, 'old.sqlite'),
+    prior = new DatabaseSync(file);
+  prior.exec(
+    'CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,checksum TEXT NOT NULL,applied_at TEXT NOT NULL)',
+  );
+  for (const m of MIGRATIONS.filter((m) => m.version <= 55)) {
+    prior.exec(m.sql);
+    prior
+      .prepare('INSERT INTO schema_migrations VALUES(?,?,?,?)')
+      .run(
+        m.version,
+        m.name,
+        createHash('sha256').update(m.sql.replace(/\s+/g, ' ').trim()).digest('hex'),
+        'fixture',
+      );
+  }
+  prior
+    .prepare(
+      "INSERT INTO documents(id,material,title,content_hash,created_at) VALUES('retained','paper','原有测试论文','test','2026')",
+    )
+    .run();
+  const copy = join(root, 'restore.sqlite');
+  await backup(prior, copy);
+  prior.close();
+  for (const path of [file, copy]) {
+    const { db, migration } = openDb(path);
+    assert.equal(migration.fromVersion, 55);
+    assert.equal(migration.toVersion, 56);
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+    assert.equal(db.prepare('SELECT title FROM documents').get().title, '原有测试论文');
+    db.close();
+  }
+});
+test('科研成长 Hono、SQLite 与 Pi Agent', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'kp-growth-api-')),
+    { db, migration } = openDb(join(root, 'test.sqlite'));
+  t.after(() => db.close());
+  let transform = () => {};
+  const d = fixtureDeps(db, root, (items) => transform(items)),
+    ids = await seedGrowth(d, 'Synthetic-Test-Only-2026');
+  const app = createApp({ ...d, schemaVersion: migration.toVersion, startedAt: Date.now() });
+  const tokens = Object.fromEntries(
+    Object.entries(ids).map(([key, userId]) => [
+      key,
+      createSession(db, { userId, now: new Date(), idleDays: 1, maxDays: 1, ip: null, userAgent: null })
+        .token,
+    ]),
+  );
+  async function req(user, path, body) {
+    const headers = new Headers();
+    if (user) headers.set('cookie', SESSION_COOKIE + '=' + tokens[user]);
+    if (body !== undefined && !(body instanceof FormData)) headers.set('content-type', 'application/json');
+    const res = await app.request('/api/v1/growth' + path, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers,
+      body: body instanceof FormData ? body : JSON.stringify(body),
+    });
+    return {
+      res,
+      status: res.status,
+      data: res.headers.get('content-type')?.includes('json') ? await res.json() : await res.text(),
+    };
+  }
+  const p = '/people/lin',
+    av = async () => (await req('lin', p + '/advice')).data;
+  async function imp(user, payload, choices, consent = false) {
+    const preview = await req(user, '/preview', payload);
+    assert.equal(preview.status, 200);
+    return req(user, '/import', {
+      ...payload,
+      choices,
+      digest: preview.data.digest,
+      ...preview.data.target,
+      consent,
+    });
+  }
+  await t.test('身份、未建小组、代记范围与重名', async () => {
+    assert.equal((await req(null, '/people')).status, 401);
+    assert.equal((await req('mentor', '/people')).data.length, 3);
+    assert.deepEqual(
+      (await req('lin', '/people')).data.map((p) => p.id),
+      ['lin'],
+    );
+    assert.equal((await req('external', p)).status, 404);
+    assert.equal((await req('admin-fixture', p)).status, 404);
+    assert.equal((await req('admin-fixture', p + '/advice')).status, 404);
+    assert.equal((await req('recorder', p)).status, 404);
+    assert.equal((await req('recorder', p + '/recorders')).status, 404);
+    assert.equal(
+      (await req('lin', '/preview', { mode: 'batch', date: '2026-12-01', text: '意见——陈宁' })).status,
+      403,
+    );
+    const form = {
+      mode: 'batch',
+      date: '2026-12-01',
+      text: '补正文献表。——林澄\n对照参数表。——陈宁\n请复核。——无此人',
+    };
+    const { data: v } = await req('mentor', '/preview', form);
+    assert.deepEqual(
+      v.rows.map((x) => x.candidates.length),
+      [1, 2, 0],
+    );
+    assert.equal(
+      (await req('mentor', '/import', { ...form, digest: v.digest, choices: ['lin', 'lin', null] })).status,
+      400,
+    );
+    const before = (await req('mentor', p)).data.version;
+    assert.equal(
+      (await req('mentor', '/import', { ...form, digest: 'expired', choices: ['lin', 'chen24', null] }))
+        .status,
+      409,
+    );
+    assert.equal((await req('mentor', p)).data.version, before);
+    const answers = await Promise.all(
+      [0, 1].map(() =>
+        req('mentor', '/import', { ...form, digest: v.digest, choices: ['lin', 'chen24', null] }),
+      ),
+    );
+    assert(answers.every((a) => a.status === 200));
+    assert.equal(answers.filter((a) => a.data.replayed).length, 1);
+    assert.equal((await req('mentor', p)).data.version, before + 1);
+    assert.equal((await req('mentor', '/people/chen25')).data.version, 0);
+    assert.equal(
+      (
+        await imp(
+          'recorder',
+          { mode: 'personal', person: 'lin', date: '2026-12-02', text: '代为记录导师意见。' },
+          ['lin'],
+        )
+      ).status,
+      200,
+    );
+    const entry = (await req('lin', p)).data.entries[0];
+    assert.equal(entry.versions[0].source, '他人代记');
+    await req('mentor', p + '/recorders', { userId: ids.recorder, enabled: false });
+    assert.equal(
+      (
+        await req('recorder', '/preview', {
+          mode: 'personal',
+          person: 'lin',
+          date: '2026-12-02',
+          text: '不可再代记',
+        })
+      ).status,
+      404,
+    );
+    assert.equal(
+      (await req('mentor', p + '/entries/' + entry.id, { action: 'confirm', revision: 1 })).status,
+      200,
+    );
+    assert.equal(
+      (await req('mentor', p + '/entries/' + entry.id, { action: 'revise', revision: 1, quote: '过期修改' }))
+        .status,
+      409,
+    );
+    assert.equal((await req('lin', p)).data.entries[0].versions[0].source, '导师确认');
+  });
+  await t.test('成果阶段、顺位、证据、同名及方案切换', async () => {
+    const read = async () => (await req('lin', p)).data.conditions,
+      first = await read();
+    assert.equal(first.works.length, 2);
+    assert.deepEqual(
+      first.results.map((r) => r.state),
+      ['未满足', '未满足'],
+    );
+    assert.equal((await req('mentor', '/people/chen24')).data.conditions.works.length, 0);
+    const version = {
+      institution: '测试方案',
+      cohort: '2024',
+      degree: '硕士',
+      edition: '2',
+      reference: '合成条款',
+      rules: [
+        { stage: '录用', count: 1, maxRank: 1, proof: true },
+        { stage: '实审', count: 1, maxRank: null, proof: true },
+      ],
+    };
+    assert.equal((await req('lin', p + '/program', version)).status, 403);
+    assert.equal((await req('mentor', p + '/program', version)).status, 200);
+    assert.deepEqual(
+      (await read()).results.map((r) => r.state),
+      ['已满足', '材料不足'],
+    );
+    const f = new FormData();
+    f.set('kind', '专利');
+    f.set('work', 'demo-patent');
+    f.set('rank', '2');
+    f.set('file', new File(['合成证明'], '证明.txt'));
+    assert.equal((await req('lin', p + '/proof', f)).status, 200);
+    const result = await read();
+    assert.equal(result.results[1].state, '已满足');
+    const proof = result.works.find((w) => w.kind === '专利').proof;
+    assert.equal((await req('chen25', p + '/files/' + proof.id)).status, 404);
+    assert.equal((await req('lin', p + '/files/' + proof.id)).data, '合成证明');
+    assert.equal((await req('lin', p + '/files/' + proof.id + '/withdraw', {})).status, 200);
+    assert.equal((await read()).results[1].state, '材料不足');
+    assert.equal((await req('mentor', p + '/program', { id: first.selected })).status, 200);
+    const direction = (await read()).direction;
+    assert.equal(
+      (await req('lin', p + '/direction', { ...direction, title: '师生修订的论文主线', revision: 0 })).status,
+      200,
+    );
+    assert.equal((await req('mentor', p + '/direction', { ...direction, revision: 0 })).status, 409);
+    assert.equal((await read()).edits.length, 1);
+  });
+  await t.test('有效授权、真实引文、采纳、共享撤销与原文修订', async () => {
+    const form = { mode: 'personal', person: 'lin', date: '2026-12-03', text: quote };
+    const result = await imp('mentor', form, ['lin'], true);
+    assert.equal(result.status, 200);
+    const version = result.data.versions.lin,
+      job = p + '/advice/' + version;
+    assert.equal((await av()).versions[0].state, 'queued');
+    assert.equal(await runNextGrowthJob(d), true);
+    const advice = (await av()).versions[0];
+    assert.equal(advice.items.length, 2);
+    assert(
+      advice.items.every((i) =>
+        advice.sources.some((s) => s.id === i.sourceId && s.text.includes(i.excerpt)),
+      ),
+    );
+    assert.equal((await req('lin', job + '/decision', { index: 0, adopted: true })).status, 200);
+    assert.deepEqual((await av()).versions[0].adopted, [0]);
+    await req('lin', job + '/decision', { shared: false });
+    assert.equal((await req('mentor', p + '/advice')).data.versions[0].items.length, 0);
+    const id = advice.sources[0].entry;
+    await req('mentor', p + '/entries/' + id, { revision: 1, action: 'revise', quote: '重新核对冬季误差。' });
+    assert.equal((await av()).versions.find((x) => x.version === version).items.length, 0);
+    const latest = (await req('lin', p)).data.entries.find((e) => e.id === id);
+    assert.equal(latest.versions.length, 2);
+    assert.equal(latest.versions[0].raw, quote);
+    const v = await av();
+    assert.equal(
+      (
+        await req('lin', p + '/advice/' + v.versions[0].version + '/generate', {
+          digest: v.digest,
+          consent: false,
+        })
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await req('lin', p + '/advice/' + v.versions[0].version + '/generate', {
+          digest: 'stale',
+          consent: true,
+        })
+      ).status,
+      409,
+    );
+    await req('mentor', p + '/entries/' + id, { revision: 2, action: 'withdraw' });
+    assert(
+      (await req('lin', p)).data.entries
+        .find((e) => e.id === id)
+        .versions.every((x) => x.raw === '' && x.quote === ''),
+    );
+  });
+  await t.test('预算、无法核验的输出、单次重试、过期任务与模型变更', async () => {
+    const input = { mode: 'personal', person: 'lin', date: '2026-12-04', text: '对照原始季节误差。' };
+    transform = (items) => {
+      items[0].excerpt = '原文没有这句';
+    };
+    const r = await imp('lin', input, ['lin'], true);
+    assert.equal(r.status, 200);
+    await runNextGrowthJob(d);
+    assert.equal((await av()).versions[0].state, 'failed');
+    assert.equal((await av()).versions[0].items.length, 0);
+    transform = () => {};
+    const latest = await av(),
+      v = latest.versions[0].version,
+      generate = p + '/advice/' + v + '/generate';
+    await req('lin', generate, { digest: latest.digest, consent: true });
+    await req('lin', generate, { digest: latest.digest, consent: true });
+    await runNextGrowthJob(d);
+    assert.equal(await runNextGrowthJob(d), false);
+    assert.equal((await av()).versions[0].state, 'ready');
+    await imp('lin', { ...input, text: '对照样本数。' }, ['lin'], true);
+    d.config.modelBaseUrl = 'http://127.0.0.1:1/changed';
+    await runNextGrowthJob(d);
+    assert.equal((await av()).versions[0].state, 'failed');
+    d.config.modelBaseUrl = 'http://127.0.0.1:1';
+    await imp('lin', { ...input, text: '请回看样本。' }, ['lin'], true);
+    transform = () => {
+      db.prepare("UPDATE growth_advice SET state='outdated',lease=NULL WHERE state='running'").run();
+    };
+    await runNextGrowthJob(d);
+    assert.equal((await av()).versions[0].state, 'outdated');
+    assert.equal((await av()).versions[0].items.length, 0);
+    transform = () => {};
+    await imp('lin', { ...input, text: '长'.repeat(3500) }, ['lin'], true);
+    assert.equal((await av()).versions[0].state, 'failed');
+    assert.match((await av()).versions[0].info, /预算/);
+    d.config.deepseekApiKey = undefined;
+    assert.equal((await imp('lin', { ...input, text: '没有模型也要保存。' }, ['lin'])).status, 200);
+    assert.equal((await av()).target.available, false);
+    assert.equal((await av()).versions[0].state, 'awaiting');
+  });
+  await t.test('共同署名须核实，撤回证明后取消关联', async () => {
+    const id = '/people/chen24',
+      query = await req('mentor', id + '/works?q=' + encodeURIComponent('多季节'));
+    assert.equal(query.data[0].id, 'demo-paper');
+    const credit = new FormData();
+    credit.set('kind', '论文');
+    credit.set('work', 'demo-paper');
+    credit.set('rank', '2');
+    credit.set('linkTitle', query.data[0].title);
+    assert.equal((await req('mentor', id + '/proof', credit)).status, 404);
+    credit.set('file', new File(['合成署名顺位'], '署名证明.txt'));
+    assert.equal((await req('mentor', id + '/proof', credit)).status, 200);
+    assert.equal((await req('mentor', id + '/proof', credit)).status, 200);
+    const works = (await req('mentor', id)).data.conditions.works;
+    assert.equal(works.length, 1);
+    assert.equal(works[0].rank, 2);
+    assert.equal((await req('mentor', '/people/chen25')).data.conditions.works.length, 0);
+    await req('mentor', id + '/files/' + works[0].proof.id + '/withdraw', {});
+    assert.equal((await req('mentor', id)).data.conditions.works.length, 0);
+  });
+  await t.test('批次中途出现写入错误时完整回滚，恢复后可重试', async () => {
+    const input = { mode: 'batch', date: '2026-12-06', text: '请补齐图例。——林澄\n请核对图例。——陈宁' };
+    const counts = () =>
+      ['growth_entries', 'growth_versions', 'growth_batches', 'growth_advice'].map(
+        (table) => db.prepare('SELECT count(*) AS n FROM ' + table).get().n,
+      );
+    const before = counts();
+    db.exec(
+      "CREATE TEMP TRIGGER fixture_interrupt BEFORE INSERT ON growth_entries WHEN NEW.person_id='chen25' BEGIN SELECT RAISE(ABORT,'fixture interruption'); END",
+    );
+    try {
+      assert.equal((await imp('mentor', input, ['lin', 'chen25'])).status, 500);
+      assert.deepEqual(counts(), before);
+    } finally {
+      db.exec('DROP TRIGGER fixture_interrupt');
+    }
+    const r = await imp('mentor', input, ['lin', 'chen25']);
+    assert.equal(r.status, 200);
+    assert.equal(r.data.replayed, false);
+  });
+  await t.test('服务重启领取超时任务，新进程提交后重复执行无效', async () => {
+    d.config.deepseekApiKey = 'synthetic-local-only';
+    const first = await imp(
+      'lin',
+      { mode: 'personal', person: 'lin', date: '2026-12-05', text: '请复核图表单位。' },
+      ['lin'],
+      true,
+    );
+    assert.equal(first.status, 200);
+    db.prepare(
+      "UPDATE growth_advice SET state='running',lease='abandoned',expires=0 WHERE state='queued'",
+    ).run();
+    const fresh = openDb(join(root, 'test.sqlite')).db;
+    try {
+      const restarted = fixtureDeps(fresh, root);
+      assert.equal(await runNextGrowthJob(restarted), true);
+      assert.equal(await runNextGrowthJob(d), false);
+      assert.equal((await av()).versions[0].items.length, 1);
+    } finally {
+      fresh.close();
+    }
+  });
+});

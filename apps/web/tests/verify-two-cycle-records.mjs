@@ -91,6 +91,7 @@ await runTwoMeetingCycles(async ctx=>{
   try {
     await student.waitForFunction(async({base,id})=>(await (await fetch(base)).json()).items.some(i=>i.kind==='record'&&i.occurrenceId===id),{base,id});
     record=(await (await student.request.get(base)).json()).items.find(i=>i.kind==='record'&&i.occurrenceId===id);
+    await student.goto('/research-history');await student.getByText('既有组会记录与工作区',{exact:true}).click();
     await student.getByRole('link',{name:/组会通知/}).click();
     const row=student.locator('.notification-list li').filter({hasText:'确认个人组会记录'}).filter({has:student.locator('a[href*="'+id+'"]')});
     await row.getByRole('button',{name:/标为已读/}).click();

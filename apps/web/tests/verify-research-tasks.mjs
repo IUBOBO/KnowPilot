@@ -25,7 +25,8 @@ await withMeetingBrowser(async({db,config,principal})=>{
   saveManual(deps,occ,'student-a',{sourceVersion,revision:0,items:[{field:'mentorCandidate',text:'继续核对校准条件。'}]});
   const version=confirmRecord(db,occ,'student-a','student-a',{sourceVersion,draftRevision:1,revision:0,requestId:'fixture-task-confirm',reason:''}).versions[0].id;
   decideFeedback(deps,{occ,version,owner:'student-a',actor:'mentor-a'},{action:'manual',text:'复核两轮校准测量条件。',requestId:'task-check'});
-  const a=await principal('student-a');await a.goto('/meetings');await a.getByRole('link',{name:'科研待办'}).click();
+  const a=await principal('student-a');await a.goto('/research-history');
+  await a.getByText('既有组会记录与工作区',{exact:true}).click();await a.getByRole('link',{name:'科研待办'}).click();
   await a.getByLabel('选择来源').selectOption({label:'正式导师反馈 · 第 1 版 · 复核两轮校准测量条件。'});
   await a.getByLabel('任务名称').fill('复核校准条件');await a.getByRole('button',{name:'确认创建待办'}).click();
   const t=a.locator('article').filter({has:a.getByRole('heading',{name:'复核校准条件'})});await t.waitFor();
