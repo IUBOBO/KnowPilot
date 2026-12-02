@@ -1,4 +1,7 @@
-export type GrowthSource = '导师亲录' | '他人代记' | '学生转述' | '导师确认';
+export type GrowthSource =
+  | '导师亲录' | '他人代记' | '学生转述' | '导师确认'
+  | '管理员代录导师意见' | '管理员代录学生转述' | '管理员复核';
+export type GrowthEntrySide = 'mentor' | 'student';
 export interface GrowthPerson {
   id: string;
   name: string;
@@ -6,7 +9,13 @@ export interface GrowthPerson {
   grade: string | null;
   degree: string | null;
   direction: string | null;
-  access: 'self' | 'mentor' | 'recorder';
+  access: 'self' | 'mentor' | 'recorder' | 'admin';
+}
+export function canManageGrowthArchive(p: GrowthPerson) {
+  return p.access === 'mentor' || p.access === 'admin';
+}
+export function canActForGrowthStudent(p: GrowthPerson) {
+  return p.access === 'self' || p.access === 'admin';
 }
 export interface GrowthMatch {
   raw: string;

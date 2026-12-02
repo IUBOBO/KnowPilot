@@ -73,14 +73,19 @@ export function registerGrowthRoutes(
       subject = personFor(db, u, person(c)),
       entries = readEntries(db, subject.id);
     const owner = db.prepare('SELECT user_id FROM people WHERE id=?').get(subject.id)?.user_id;
-    const legacy = owner ? listTaskSubjects(db, u.id).filter((s) => s.owner === owner) : [];
+    // Admin access is confined to the archive projection. Older workspaces retain
+    // their own access rules, so their action URLs aren't offered through this view.
+    const adminArchive = subject.access === 'admin';
+    const historyViewer = adminArchive && typeof owner === 'string' ? owner : u.id;
+    const legacy = owner ? listTaskSubjects(db, historyViewer).filter((s) => s.owner === owner) : [];
     const past = legacy
       .flatMap((s) => {
-        const h = researchHistory(db, s.groupId, s.owner, u.id);
+        const h = researchHistory(db, s.groupId, s.owner, historyViewer);
         const events = new Map(h.sources.map((e) => [e.id, e]));
         return h.timeline.flatMap((key) => {
           const e = events.get(key);
-          return e && ['feedback', 'record', 'progress'].includes(e.kind) ? [e] : [];
+          if (!e || !['feedback', 'record', 'progress'].includes(e.kind)) return [];
+          return [adminArchive ? { ...e, href: null } : e];
         });
       })
       .sort((a, b) => b.at.localeCompare(a.at));

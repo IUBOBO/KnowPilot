@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import type { GrowthAdviceView, GrowthCitation, GrowthPerson } from '@knowpilot/shared';
+import { canActForGrowthStudent, type GrowthAdviceView, type GrowthCitation, type GrowthPerson } from '@knowpilot/shared';
 import { apiPost } from '../../api.ts';
 import { Card, day, Notice, personUrl, useAction, useRead } from './common.tsx';
 const labels = {
@@ -114,7 +114,7 @@ export function Advice({ person }: { person: GrowthPerson }) {
                 </Card>
               </div>
               <div className="gr-controls gr-end">
-                {person.access === 'self' && current.current && (
+                {canActForGrowthStudent(person) && current.current && (
                   <button className="btn-primary" disabled={a.busy} onClick={() => adopt(index)}>
                     {current.adopted.includes(index) ? '取消采纳' : '采纳建议'}
                   </button>
@@ -159,7 +159,7 @@ export function Advice({ person }: { person: GrowthPerson }) {
                       {current.items.map((s, i) => s.supplement && <p key={i}>{s.supplement}</p>)}
                     </Card>
                   )}
-                  {person.access === 'self' && (
+                  {canActForGrowthStudent(person) && (
                     <button
                       className="link-btn"
                       disabled={a.busy}
@@ -192,7 +192,7 @@ export function Advice({ person }: { person: GrowthPerson }) {
                       </button>
                     </>
                   ) : (
-                    <p>请学生本人或这条意见的录入导师核对并授权。</p>
+                    <p>请学生本人或拥有本次材料发送权限的录入者核对并授权。</p>
                   )}
                 </div>
               )}

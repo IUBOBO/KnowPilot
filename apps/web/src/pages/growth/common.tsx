@@ -6,7 +6,6 @@ import { NavIcon, type NavIconName } from '../../nav-icons.tsx';
 export const base = '/api/v1/growth';
 export const personUrl = (id: string) => base + '/people/' + encodeURIComponent(id);
 export const day = (date: string) => date.slice(5, 10).split('-').map(Number).join('月') + '日';
-export const mentor = (p: GrowthPerson) => p.access === 'mentor';
 export function useRead<T>(url: string, revision = 0) {
   const [state, set] = useState<{ url: string; data?: T; error?: string }>();
   const [nonce, reload] = useState(0);

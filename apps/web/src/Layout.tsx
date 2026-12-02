@@ -44,6 +44,7 @@ interface NavGroup {
 
 /** 折叠状态存哪儿。与主题同一个惯例：带版本号的键，读写都包 try。 */
 const NAV_COLLAPSE_KEY = 'knowpilot.nav.collapsed.v1';
+const GUIDANCE_NAV_TITLE = '科研指导与成长';
 
 /**
  * 【为什么默认是"全部展开"，而不是记住上次之后就默认折叠】
@@ -55,7 +56,10 @@ function readCollapsed(): readonly string[] {
     const raw = localStorage.getItem(NAV_COLLAPSE_KEY);
     if (raw === null) return [];
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((t): t is string => typeof t === 'string') : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((title): title is string => typeof title === 'string')
+      .map((title) => title === '科研组会' ? GUIDANCE_NAV_TITLE : title);
   } catch {
     // localStorage 在隐私模式 / 禁用 Cookie 时会**抛异常**而不是返回 null（见 theme.ts）。
     return [];
@@ -112,7 +116,6 @@ function palettePages(
   );
 }
 
-const MEETING_NAV_TITLE = '科研组会';
 const legacyMeetingTitles:Record<string,string>={
   meetings:'组会安排','student-workspace':'我的科研工作区','mentor-workspace':'导师工作台',
   'research-progress':'周期科研进展','research-tasks':'科研待办','meeting-notifications':'组会通知',
@@ -146,7 +149,7 @@ const USER_NAV: readonly NavGroup[] = [
     ],
   },
   {
-    title: MEETING_NAV_TITLE,
+    title: GUIDANCE_NAV_TITLE,
     items: [
       { to: '/research-history', label: '个人成长档案', icon: 'docs', permission: 'meeting.access' },
       { to: '/research-advice', label: '科研优化建议', icon: 'experience', permission: 'meeting.access' },

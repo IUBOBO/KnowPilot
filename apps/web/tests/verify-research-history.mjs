@@ -43,5 +43,16 @@ await withMeetingBrowser(async({principal,db,config})=>{
   await mentor.getByLabel('开始日期（UTC）').fill('2023-01-01');await mentor.getByLabel('结束日期（含当日）').fill('2023-01-02');
   await mentor.getByRole('button',{name:'应用日期范围'}).click();await mentor.getByText('该时段暂无可见事件。').waitFor();
   const peer=await principal('peer-a');await peer.goto(page);await peer.getByText('请选择有权查看的成员').waitFor({state:'attached'});assert.equal(await peer.getByText('时序校准双周组会 · 已确认记录',{exact:true}).count(),0);
+  const now = new Date().toISOString();
+  db.prepare('INSERT INTO people(id,name,user_id,created_at,updated_at) VALUES(?,?,?,?,?)')
+    .run('legacy-test', '历史档案学生', f.owner, now, now);
+  const admin = await principal('admin');
+  const archive = '/api/v1/growth/people/legacy-test';
+  const available = await admin.request.get(archive);
+  assert.equal(available.status(),200);
+  const {past} = await available.json();
+  for (const kind of ['feedback','record','progress']) assert(past.some((event) => event.kind === kind));
+  assert(past.every((event) => event.href === null), '档案可读不向管理员提供旧系统代理操作');
+  assert.equal((await peer.request.get(archive)).status(),404);
   console.log('PASS Edge desktop and 360px: reachable history, record source, date filters, explicit problem linkage, classified links, mentor read-only, peer denied.');
 });

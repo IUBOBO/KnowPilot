@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { canManageGrowthArchive, canActForGrowthStudent } from '@knowpilot/shared';
 import type {
   AuthUser,
   GrowthCitation,
   GrowthEntry,
+  GrowthEntrySide,
   GrowthMatch,
   GrowthPerson,
   GrowthPreview,
@@ -12,7 +14,7 @@ import type {
 import { type Db, withWriteTransaction } from '../db/index.ts';
 import type { KnowledgeDeps } from '../knowledge/generate.ts';
 import { digest } from '../meetings/advice/sources.ts';
-import { absent, conflict, denied, field, invalid, isMentor, peopleFor, personFor } from './access.ts';
+import { absent, conflict, denied, field, invalid, peopleFor, personFor } from './access.ts';
 import { modelTarget } from './target.ts';
 
 type Body = Record<string, unknown>;
@@ -104,7 +106,17 @@ export function bump(db: Db, id: string, entries: string[]) {
   );
   return version;
 }
+function adminEntrySide(actor: AuthUser, value: unknown): GrowthEntrySide | null {
+  if (actor.role !== 'admin') {
+    if (value !== undefined) denied();
+    return null;
+  }
+  if (value === undefined) return 'mentor';
+  if (value !== 'student' && value !== 'mentor') invalid('请选择代录导师意见或学生转述。');
+  return value;
+}
 function importData(deps: KnowledgeDeps, actor: AuthUser, b: Body) {
+  const entrySide = adminEntrySide(actor, b.entrySide);
   const text = field(b.text, '组会原文', 32000),
     date = field(b.date, '组会日期', 10);
   if (
@@ -141,18 +153,21 @@ function importData(deps: KnowledgeDeps, actor: AuthUser, b: Body) {
   });
   return {
     date,
+    entrySide,
     people,
     rows,
     target: modelTarget(deps),
-    inputDigest: digest([actor.id, date, b.mode, individual ? b.person : null, text]),
+    inputDigest: digest([actor.id, date, b.mode, individual ? b.person : null, text, ...(entrySide ? [entrySide] : [])]),
   };
 }
 export function previewImport(d: KnowledgeDeps, u: AuthUser, b: Body): GrowthPreview {
   const x = importData(d, u, b);
   return { rows: x.rows, digest: digest([x.inputDigest, x.rows]), target: x.target };
 }
-const sourceOf = (p: GrowthPerson): GrowthSource =>
-  p.access === 'mentor' ? '导师亲录' : p.access === 'self' ? '学生转述' : '他人代记';
+function sourceOf(p: GrowthPerson, side: GrowthEntrySide | null): GrowthSource {
+  if (side) return side === 'mentor' ? '管理员代录导师意见' : '管理员代录学生转述';
+  return p.access === 'mentor' ? '导师亲录' : p.access === 'self' ? '学生转述' : '他人代记';
+}
 export function confirmImport(
   d: KnowledgeDeps,
   u: AuthUser,
@@ -191,7 +206,7 @@ export function confirmImport(
       d.db.prepare('INSERT INTO growth_entries VALUES(?,?,?)').run(entry, p.id, x.date);
       d.db
         .prepare('INSERT INTO growth_versions VALUES(?,1,?,?,?,?,?,0)')
-        .run(entry, row.raw, row.quote, sourceOf(p), u.id, now);
+        .run(entry, row.raw, row.quote, sourceOf(p, x.entrySide), u.id, now);
       const ids = affected.get(p.id) ?? [];
       ids.push(entry);
       affected.set(p.id, ids);
@@ -200,7 +215,7 @@ export function confirmImport(
     for (const [id, ids] of affected) {
       const v = bump(d.db, id, ids);
       versions[id] = v;
-      if (send && selected.some((p) => p?.id === id && (p.access === 'self' || p.access === 'mentor')))
+      if (send && selected.some((p) => p?.id === id && p.access !== 'recorder'))
         authorize(id, v);
     }
     d.db.prepare('INSERT INTO growth_batches VALUES(?,?,?)').run(u.id, key, JSON.stringify(versions));
@@ -210,7 +225,7 @@ export function confirmImport(
 export function changeEntry(db: Db, u: AuthUser, id: string, entry: string, b: Body) {
   return withWriteTransaction(db, () => {
     const p = personFor(db, u, id);
-    if (!isMentor(p)) denied();
+    if (!canManageGrowthArchive(p)) denied();
     const v = db
       .prepare(
         'SELECT v.* FROM growth_versions v JOIN growth_entries e ON e.id=v.entry_id WHERE e.person_id=? AND e.id=? ORDER BY revision DESC LIMIT 1',
@@ -220,7 +235,7 @@ export function changeEntry(db: Db, u: AuthUser, id: string, entry: string, b: B
     if (v.revision !== b.revision || v.withdrawn) conflict('意见已修订或撤回，请刷新。');
     if (!['withdraw', 'revise', 'confirm'].includes(String(b.action))) invalid('未知意见操作。');
     const quote = b.action === 'revise' ? field(b.quote, '修订意见', 4000) : String(v.quote);
-    const source = b.action === 'withdraw' ? v.source : '导师确认';
+    const source = b.action === 'withdraw' ? v.source : p.access === 'admin' ? '管理员复核' : '导师确认';
     db.prepare('INSERT INTO growth_versions VALUES(?,?,?,?,?,?,?,?)').run(
       entry,
       Number(v.revision) + 1,
@@ -254,7 +269,7 @@ export function saveFile(db: Db, person: string, response: string | null, file: 
 }
 export function respond(db: Db, u: AuthUser, id: string, entry: string, text: unknown, file: Upload | null) {
   return withWriteTransaction(db, () => {
-    if (personFor(db, u, id).access !== 'self') denied();
+    if (!canActForGrowthStudent(personFor(db, u, id))) denied();
     if (!citations(db, id, [entry]).length) absent();
     const note = typeof text === 'string' ? text.trim() : '';
     if ((!note && !file) || note.length > 4000) invalid('请填写进展或选择材料。');
@@ -280,7 +295,7 @@ export function resolveFile(db: Db, u: AuthUser, id: string, file: string, withd
     .get(id, file);
   if (!f) absent();
   if (withdraw) {
-    if (p.access !== 'self' && !isMentor(p)) denied();
+    if (!canActForGrowthStudent(p) && !canManageGrowthArchive(p)) denied();
     db.prepare('UPDATE growth_files SET withdrawn=1 WHERE id=?').run(file);
   }
   return f;

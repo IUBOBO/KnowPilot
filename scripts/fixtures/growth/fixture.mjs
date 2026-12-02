@@ -118,7 +118,7 @@ export async function seedGrowth(d, password) {
     ['chen25', 'member', '陈宁', null],
     ['recorder', 'member', '许记录', null],
     ['external', 'mentor', '其他组导师', '第二实验室'],
-    ['admin-fixture', 'admin', '无指导关系管理员', null],
+    ['admin', 'admin', '验收管理员', null],
   ]) {
     ids[username] = await insertUser(db, username, { password, role, displayName: name, groupId: lab }, now);
   }

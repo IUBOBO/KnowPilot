@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { GrowthPerson, GrowthPreview } from '@knowpilot/shared';
+import { canActForGrowthStudent, canManageGrowthArchive, type GrowthEntrySide, type GrowthPerson, type GrowthPreview } from '@knowpilot/shared';
 import { Modal } from '../../components/Modal.tsx';
 import { apiPost } from '../../api.ts';
 import { base, Notice, useAction } from './common.tsx';
@@ -27,7 +27,9 @@ export function ImportDialog({
       if (!action.busy) close();
     };
   const [recipient, setRecipient] = useState(person.id);
-  const payload = { mode, person: recipient, date, text };
+  const [entrySide, setEntrySide] = useState<GrowthEntrySide>('mentor');
+  const admin = person.access === 'admin';
+  const payload = { mode, person: recipient, date, text, ...(admin ? { entrySide } : {}) };
   function edit() {
     setPreview(undefined);
     setConsent(false);
@@ -43,7 +45,7 @@ export function ImportDialog({
     selected = choices.filter(Boolean);
   const maySend =
     selected.length > 0 &&
-    selected.every((id) => people.some((p) => p.id === id && (p.access === 'mentor' || p.access === 'self')));
+    selected.every((id) => people.some((p) => p.id === id && (canManageGrowthArchive(p) || canActForGrowthStudent(p))));
   return (
     <Modal
       open
@@ -108,6 +110,22 @@ export function ImportDialog({
           ))}
         </div>
         <div className="gr-meta">
+          {admin && (
+            <label>
+              内容来源
+              <select
+                value={entrySide}
+                disabled={action.busy}
+                onChange={(e) => {
+                  setEntrySide(e.target.value === 'student' ? 'student' : 'mentor');
+                  edit();
+                }}
+              >
+                <option value="mentor">导师意见（管理员代录）</option>
+                <option value="student">学生转述（管理员代录）</option>
+              </select>
+            </label>
+          )}
           <label>
             组会日期
             <input

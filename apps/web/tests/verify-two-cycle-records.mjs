@@ -116,6 +116,16 @@ await runTwoMeetingCycles(async ctx=>{
     await panel.getByRole('button',{name:'保存记录草稿'}).click();
     await panel.getByText('私人记录草稿已保存。').waitFor();
     assert.equal(turns,0);firstEndpoint=endpoint;assert.equal((await confirm()).items[0].text,manual);
+    db.prepare(`INSERT INTO people(id,name,user_id,created_at,updated_at)
+      VALUES('cycle-person','周期验收学生','student-a',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`).run();
+    const archivePath='/api/v1/growth/people/cycle-person';
+    const admin=await ctx.principal('admin');
+    const response=await admin.request.get(archivePath);
+    assert.equal(response.status(),200);
+    const archive=await response.json();
+    assert(archive.past.some(e=>e.kind==='record' && e.detail.includes(manual)));
+    assert(archive.past.every(e=>e.href===null));
+    assert.equal((await (await ctx.principal('peer-a')).request.get(archivePath)).status(),404);
     nextPreparation=await prepareNextMeeting(ctx);
   }else{
     await panel.getByRole('checkbox').check();
@@ -166,6 +176,9 @@ await runTwoMeetingCycles(async ctx=>{
     assert.equal(masked[0].unavailable,true);assert.equal(masked[0].anchor,null);
     assert(!JSON.stringify(masked).includes(quote));assert.equal(masked[1].text,manual);
     assert.equal((await student.request.post(firstEndpoint+'/withdraw',{data:{reason:'合成撤回',revision:1}})).status(),200);
+    const afterWithdrawal=await (await ctx.principal('admin')).request.get('/api/v1/growth/people/cycle-person');
+    assert.equal(afterWithdrawal.status(),200);
+    assert(!(await afterWithdrawal.json()).past.some(e=>e.kind==='record' && e.detail.includes(manual)));
     const both=(await versions())[0].items;
     assert(both.every(i=>i.unavailable && i.anchor===null));
     assert(!JSON.stringify(both).includes(manual));assert.deepEqual(original(),bytes);

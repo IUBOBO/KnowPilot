@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import type { GrowthRecordView, GrowthWork, ProgramRule, ThesisDirection } from '@knowpilot/shared';
+import { canManageGrowthArchive, type GrowthRecordView, type GrowthWork, type ProgramRule, type ThesisDirection } from '@knowpilot/shared';
 import { apiGet, apiPost, apiPostForm } from '../../api.ts';
 import { Modal } from '../../components/Modal.tsx';
-import { Card, mentor, Notice, personUrl, SourceLink, useAction } from './common.tsx';
+import { Card, Notice, personUrl, SourceLink, useAction } from './common.tsx';
 const emptyRule = (): ProgramRule => ({ stage: '发表', count: 1, maxRank: null, proof: false });
 export function Conditions({ view, refresh }: { view: GrowthRecordView; refresh: () => void }) {
   const c = view.conditions,
@@ -28,7 +28,7 @@ export function Conditions({ view, refresh }: { view: GrowthRecordView; refresh:
               ? [program.institution, program.cohort + '级', program.degree, program.edition].join(' · ')
               : '正式培养方案待配置'}
           </p>
-          {mentor(view.person) && <button onClick={() => set('program')}>配置培养方案</button>}
+          {canManageGrowthArchive(view.person) && <button onClick={() => set('program')}>配置培养方案</button>}
         </div>
         {program && (
           <>

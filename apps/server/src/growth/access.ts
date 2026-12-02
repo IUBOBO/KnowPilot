@@ -1,4 +1,4 @@
-import { AppError, hasPermission, type AuthUser, type GrowthPerson } from '@knowpilot/shared';
+import { AppError, canManageGrowthArchive, hasPermission, type AuthUser, type GrowthPerson } from '@knowpilot/shared';
 import { findUserById, toAuthUser } from '../auth/users.ts';
 import type { Db } from '../db/index.ts';
 
@@ -31,12 +31,13 @@ export function peopleFor(db: Db, actor: AuthUser, id: string | null = null): Gr
     .prepare(
       `WITH candidates AS (
     SELECT p.*, CASE
+      WHEN $role='admin' THEN 'admin'
       WHEN p.user_id=$actor THEN 'self'
       WHEN $role='mentor' AND (EXISTS(SELECT 1 FROM meeting_subject_access a WHERE a.student_id=p.user_id AND a.viewer_id=$actor AND a.relationship='mentor')
         OR (coalesce(p.group_id,u.group_id) IS $lab AND NOT EXISTS(SELECT 1 FROM meeting_memberships m WHERE m.user_id=p.user_id))) THEN 'mentor'
       WHEN EXISTS(SELECT 1 FROM growth_recorders r WHERE r.person_id=p.id AND r.user_id=$actor) THEN 'recorder' END AS access
     FROM people p LEFT JOIN users u ON u.id=p.user_id
-    WHERE ($id IS NULL OR p.id=$id) AND (p.user_id IS NULL OR (u.role='member' AND u.status='active')))
+    WHERE ($id IS NULL OR p.id=$id) AND (p.user_id IS NULL OR (u.role='member' AND (u.status='active' OR $role='admin'))))
     SELECT id,name,access,CASE WHEN $sensitive OR user_id=$actor THEN student_no END AS studentNo,
       coalesce((SELECT g.cohort FROM growth_archives a JOIN growth_programs g ON g.id=a.program_id WHERE a.person_id=c.id AND c.access<>'recorder'),
         CASE WHEN student_no GLOB '[0-9][0-9][0-9][0-9]*' THEN substr(student_no,3,2) END) AS grade,
@@ -57,18 +58,20 @@ export function personFor(db: Db, actor: AuthUser, id: string, allowRecord = fal
   if (!p || (!allowRecord && p.access === 'recorder')) absent();
   return p;
 }
-export function isMentor(p: GrowthPerson) {
-  return p.access === 'mentor';
-}
 export function recorderOptions(db: Db, actor: AuthUser, id: string) {
-  if (!isMentor(personFor(db, actor, id))) denied();
+  if (!canManageGrowthArchive(personFor(db, actor, id))) denied();
+  // An administrator may manage a student in another lab. Their recorder options
+  // must still be scoped to that student's lab, just like a mentor's normal list.
+  const lab = actor.role === 'admin'
+    ? db.prepare('SELECT coalesce(p.group_id,u.group_id) AS lab FROM people p LEFT JOIN users u ON u.id=p.user_id WHERE p.id=?').get(id)!.lab
+    : actor.groupId;
   return db
     .prepare(
       `SELECT u.id,u.display_name AS name,u.username,EXISTS(SELECT 1 FROM growth_recorders r WHERE r.person_id=? AND r.user_id=u.id) AS assigned
     FROM users u WHERE u.status='active' AND u.role='member' AND u.id IS NOT (SELECT user_id FROM people WHERE id=?)
     AND u.group_id IS ? ORDER BY u.display_name,u.username`,
     )
-    .all(id, id, actor.groupId);
+    .all(id, id, lab ?? null);
 }
 export function setRecorder(db: Db, actor: AuthUser, id: string, body: Record<string, unknown>) {
   if (

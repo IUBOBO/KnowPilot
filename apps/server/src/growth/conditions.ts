@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  canManageGrowthArchive,
   hasPermission,
   SUBMISSION_STATUS_LABELS,
   type SubmissionStatus,
@@ -14,7 +15,7 @@ import {
 } from '@knowpilot/shared';
 import { type Db, withWriteTransaction } from '../db/index.ts';
 import { scopePredicate, submissionScope } from '../auth/scope.ts';
-import { absent, conflict, denied, field, invalid, isMentor, personFor } from './access.ts';
+import { absent, conflict, denied, field, invalid, personFor } from './access.ts';
 import { fileUrl, readEntries, saveFile, type Upload } from './records.ts';
 
 export function worksFor(db: Db, u: AuthUser, id: string, search?: string): GrowthWork[] {
@@ -112,7 +113,7 @@ function programs(db: Db): GrowthProgram[] {
 }
 export function setProgram(db: Db, u: AuthUser, id: string, b: Record<string, unknown>) {
   return withWriteTransaction(db, () => {
-    if (!isMentor(personFor(db, u, id))) denied();
+    if (!canManageGrowthArchive(personFor(db, u, id))) denied();
     let key = b.id;
     if (key === undefined) {
       const fields = ['institution', 'degree', 'cohort', 'edition', 'reference'].map((k) =>
@@ -169,7 +170,7 @@ export function setProof(
 ) {
   return withWriteTransaction(db, () => {
     const p = personFor(db, u, id);
-    if (!isMentor(p) && p.access !== 'self') denied();
+    if (!canManageGrowthArchive(p) && p.access !== 'self') denied();
     if (!worksFor(db, u, id).some((w) => w.id === work && w.kind === kind)) {
       if (
         !linkTitle ||

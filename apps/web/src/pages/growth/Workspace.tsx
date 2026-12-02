@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import type { GrowthPerson, GrowthRecordView } from '@knowpilot/shared';
+import { canManageGrowthArchive, type GrowthPerson, type GrowthRecordView } from '@knowpilot/shared';
 import { NavIcon } from '../../nav-icons.tsx';
 import { useAuth } from '../../auth.tsx';
 import { apiPost } from '../../api.ts';
@@ -9,7 +9,7 @@ import { ImportDialog } from './ImportDialog.tsx';
 import { History } from './History.tsx';
 import { Conditions } from './Conditions.tsx';
 import { Advice } from './Advice.tsx';
-import { base, Card, day, mentor, Notice, PersonPicker, personUrl, SourceLink, useAction, useRead } from './common.tsx';
+import { base, Card, day, Notice, PersonPicker, personUrl, SourceLink, useAction, useRead } from './common.tsx';
 import './growth.css';
 const LegacyProfile = lazy(() => import('../ResearchGrowthPage.tsx'));
 const LegacyAdvice = lazy(() => import('../ResearchAdvicePage.tsx'));
@@ -63,7 +63,7 @@ function GrowthPage({ advice }: { advice: boolean }) {
           {options.length
             ? '当前学生档案不可访问，请重新选择。'
             : user?.role === 'admin'
-              ? '该账号没有可访问的学生档案。'
+              ? '暂无学生档案。请先在「人员主档」登记学生。'
               : '暂无可访问档案。请核对人员主档的账号绑定及现有指导关系。'}
         </p>
       )}
@@ -150,7 +150,7 @@ function Profile({
               查看既有组会记录（{v.past.length}）
             </button>
           )}
-          {mentor(person) && (
+          {canManageGrowthArchive(person) && (
             <button className="link-btn" onClick={() => setDelegating(true)}>
               指定代记人
             </button>

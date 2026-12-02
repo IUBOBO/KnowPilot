@@ -36,16 +36,20 @@ try {
   const origin = 'http://127.0.0.1:' + web.httpServer.address().port;
   browser = await chromium.launch({ headless: true, executablePath: process.env.KP_UI_BROWSER || undefined });
   const errors = [];
-  async function login(name) {
+  async function login(name, entry = '/research-history?person=lin') {
     const ctx = await browser.newContext({ baseURL: origin, viewport: { width: 1536, height: 1024 } });
     const page = await ctx.newPage();
     page.setDefaultTimeout(8500);
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto('/research-history?person=lin');
+    await page.goto(entry);
     await page.getByPlaceholder('请输入用户名').fill(name);
     await page.getByPlaceholder('请输入密码').fill(pw);
     await page.locator('button[type=submit]').click();
-    await page.getByRole('heading', { name: '个人成长档案', exact: true }).waitFor();
+    try {
+      await page.getByRole('heading', { name: entry === '/' ? '今天的工作台' : '个人成长档案', exact: true }).waitFor();
+    } catch (err) {
+      throw Error('登录后未到预期页面 ' + page.url() + '：' + (await page.locator('main, body > #root').last().innerText()).slice(0, 300), { cause: err });
+    }
     return page;
   }
   async function shot(page, name) {
@@ -64,7 +68,7 @@ try {
       return [style.fontFamily, style.fontSize, style.fontWeight, style.color];
     });
     const siteHeading = await headingStyle();
-    const meeting = sidebar.getByRole('button', { name: '科研组会', exact: true });
+    const meeting = sidebar.getByRole('button', { name: '科研指导与成长', exact: true });
     const menuItems = () => sidebar.getByRole('link').allTextContents();
     const openItems = await menuItems();
     await meeting.click();
@@ -92,10 +96,69 @@ try {
       await shell.dispose();
     }
   }
+  async function checkAdminWorkspace(admin, student, teacher) {
+    const sidebar = admin.locator('.sidebar');
+    await sidebar.getByRole('button', { name: '科研指导与成长', exact: true }).waitFor();
+    await student.locator('.sidebar').getByRole('link', { name: '科研优化建议' }).click();
+    await student.getByRole('button', { name: '停止共享给导师' }).click();
+    await student.getByRole('button', { name: '共享给导师', exact: true }).waitFor();
+    const advicePath = '/api/v1/growth/people/lin/advice';
+    const read = async (page, path) => {
+      const res = await page.request.get(path);
+      assert.equal(res.status(), 200);
+      return res.json();
+    };
+    assert.deepEqual((await read(teacher, advicePath)).versions[0].items, []);
+    await sidebar.getByRole('link', { name: '科研优化建议' }).click();
+    await admin.getByLabel('选择学生').selectOption('lin');
+    await admin.getByRole('button', { name: '展开建议' }).first().click();
+    await admin.getByRole('button', { name: '采纳建议', exact: true }).click();
+    await admin.getByRole('button', { name: '取消采纳' }).waitFor();
+    assert.deepEqual((await read(student, advicePath)).versions[0].adopted, [0]);
+    assert.equal((await read(student, advicePath)).versions[0].shared, false);
+    await admin.getByRole('button', { name: '取消采纳' }).click();
+    await admin.getByRole('button', { name: '采纳建议', exact: true }).waitFor();
+    await student.getByRole('button', { name: '共享给导师', exact: true }).click();
+    await student.getByRole('button', { name: '停止共享给导师' }).waitFor();
+
+    await sidebar.getByRole('link', { name: '个人成长档案' }).click();
+    await admin.getByLabel('选择学生').selectOption('chen25');
+    const dialog = admin.getByRole('dialog');
+    for (const [side, text] of [['mentor', '需复核对照样本。'], ['student', '学生记录了对照实验。']]) {
+      await admin.getByRole('button', { name: '导入组会意见' }).click();
+      await dialog.getByRole('button', { name: '个人导入' }).click();
+      assert.equal(await dialog.getByLabel('归档学生').inputValue(), 'chen25');
+      await dialog.getByLabel('内容来源').selectOption(side);
+      await dialog.getByLabel('组会原文', { exact: true }).fill(text);
+      await dialog.getByRole('button', { name: '预览归档' }).click();
+      await dialog.getByRole('button', { name: '确认归档' }).click();
+      await dialog.waitFor({ state: 'hidden' });
+    }
+    await admin.getByRole('button', { name: '变化记录' }).click();
+    const row = admin.locator('main li').filter({ hasText: '学生记录了对照实验。' });
+    await row.getByRole('button').click();
+    await dialog.getByText(/管理员代录学生转述.*验收管理员/).first().waitFor();
+    await dialog.getByLabel('学生回应').fill('已收到两轮测量结果。');
+    await dialog.getByRole('button', { name: '保存进展' }).click();
+    await dialog.getByText('已收到两轮测量结果。', { exact: true }).waitFor();
+    await dialog.getByRole('button', { name: '修订意见' }).click();
+    await dialog.getByLabel('修订意见').fill('新增检查第三轮测量结果。');
+    await dialog.getByRole('button', { name: '保存修订' }).click();
+    await dialog.getByText(/管理员复核.*验收管理员/).first().waitFor();
+    await shot(admin, '09-管理员意见与回应');
+    const profile = await read(admin, '/api/v1/growth/people/chen25');
+    assert(profile.entries.some((e) => e.versions[0].source === '管理员代录导师意见'));
+    assert(profile.entries.some((e) => e.responses.some((r) => r.by === '验收管理员')));
+    assert.equal((await student.request.get('/api/v1/growth/people/chen25')).status(), 404);
+    await dialog.getByRole('button', { name: '关闭', exact: true }).last().click();
+    await admin.context().close();
+  }
   const teacher = await login('mentor'),
     student = await login('lin');
   await checkMeetingNavigation(student);
-  console.log('PASS 从原站科研组会切换两项功能，沿用首页侧栏、字号、右栏与登录会话');
+  console.log('PASS 从原站科研指导与成长切换两项功能，沿用首页侧栏、字号、右栏与登录会话');
+  await checkAdminWorkspace(await login('admin', '/'), student, teacher);
+  console.log('PASS 管理员从原站选人查看私有建议、采纳、代录两侧意见及追加进展，其他学生和导师可见范围保持独立');
   await teacher.getByText(quote, { exact: true }).first().waitFor();
   await shot(teacher, '01-档案概览');
   await fits(teacher);

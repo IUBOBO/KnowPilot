@@ -3,6 +3,8 @@ import { Type } from '@earendil-works/pi-ai';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import {
   AppError,
+  canActForGrowthStudent,
+  canManageGrowthArchive,
   type AuthUser,
   type GrowthAdvice,
   type GrowthAdviceView,
@@ -37,12 +39,11 @@ const grantDigest = (id: string, v: number, s: GrowthCitation[], t: ModelTarget)
 function maySend(d: KnowledgeDeps, u: AuthUser, id: string, s: GrowthCitation[]) {
   const p = personFor(d.db, u, id, true);
   if (p.access === 'self') return true;
-  if (p.access !== 'mentor') return false;
-  return s.every((x) =>
-    d.db
-      .prepare('SELECT 1 FROM growth_versions WHERE entry_id=? AND revision=? AND actor=?')
-      .get(x.entry, x.revision, u.id),
-  );
+  if (!canManageGrowthArchive(p)) return false;
+  // Reviewing somebody else's note grants no permission to send it to a model.
+  const ownedRevision = d.db.prepare('SELECT 1 FROM growth_versions WHERE entry_id=? AND revision=? AND actor=?');
+  return s.every((x) => ownedRevision.get(x.entry, x.revision, u.id)
+    && (p.access !== 'admin' || ownedRevision.get(x.entry, 1, u.id)));
 }
 export function adviceView(d: KnowledgeDeps, u: AuthUser, id: string): GrowthAdviceView {
   const p = personFor(d.db, u, id),
@@ -54,8 +55,7 @@ export function adviceView(d: KnowledgeDeps, u: AuthUser, id: string): GrowthAdv
     const src = sourceRows(d, id, String(r.refs)),
       refs = JSON.parse(String(r.refs)) as Ref[];
     const accessible = src.length === refs.length && src.length > 0;
-    const own = p.access === 'self';
-    const show = accessible && (own || r.shared === 1);
+    const show = accessible && (canActForGrowthStudent(p) || r.shared === 1);
     const state = accessible ? (r.state as GrowthJobState) : 'outdated';
     return {
       version: Number(r.version),
@@ -112,7 +112,7 @@ export function mark(d: KnowledgeDeps, u: AuthUser, id: string, v: number, b: Re
       a = adviceView(d, u, id).versions.find((a) => a.version === v);
     if (!a || a.state !== 'ready') absent();
     if (typeof b.shared === 'boolean') {
-      if (p.access !== 'self') denied();
+      if (!canActForGrowthStudent(p)) denied();
       d.db
         .prepare('UPDATE growth_advice SET shared=? WHERE person_id=? AND version=?')
         .run(Number(b.shared), id, v);
@@ -120,7 +120,7 @@ export function mark(d: KnowledgeDeps, u: AuthUser, id: string, v: number, b: Re
     }
     if (
       !a.current ||
-      p.access !== 'self' ||
+      !canActForGrowthStudent(p) ||
       !Number.isInteger(b.index) ||
       !a.items[Number(b.index)] ||
       typeof b.adopted !== 'boolean'

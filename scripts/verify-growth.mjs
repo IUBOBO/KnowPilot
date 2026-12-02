@@ -99,8 +99,8 @@ test('科研成长 Hono、SQLite 与 Pi Agent', async (t) => {
       ['lin'],
     );
     assert.equal((await req('external', p)).status, 404);
-    assert.equal((await req('admin-fixture', p)).status, 404);
-    assert.equal((await req('admin-fixture', p + '/advice')).status, 404);
+    assert.equal((await req('admin', p)).data.person.access, 'admin');
+    assert.equal((await req('admin', p + '/advice')).status, 200);
     assert.equal((await req('recorder', p)).status, 404);
     assert.equal((await req('recorder', p + '/recorders')).status, 404);
     assert.equal(
@@ -172,6 +172,79 @@ test('科研成长 Hono、SQLite 与 Pi Agent', async (t) => {
     );
     assert.equal((await req('lin', p)).data.entries[0].versions[0].source, '导师确认');
   });
+  await t.test('管理员跨组代录两侧意见与进展，真实署名、私有建议和普通角色隔离', async () => {
+    const stamp = new Date().toISOString();
+    const putPerson = db.prepare('INSERT INTO people(id,name,group_id,user_id,created_at,updated_at) VALUES(?,?,?,?,?,?)');
+    putPerson.run('unbound', '外组未绑账号学生', '第二实验室', null, stamp, stamp);
+    putPerson.run('staff', '导师主档', null, ids.mentor, stamp, stamp);
+    db.prepare("INSERT INTO users(id,username,display_name,role,password_hash,status,created_at,updated_at) VALUES('retired-test','disabled-member','毕业学生','member','fixture-disabled','disabled',?,?)")
+      .run(stamp, stamp);
+    putPerson.run('graduate', '毕业学生', '第二实验室', 'retired-test', stamp, stamp);
+    const externalStudent = '/people/unbound';
+    assert.equal((await req('admin', externalStudent)).data.person.access, 'admin');
+    assert.equal((await req('mentor', externalStudent)).status, 404);
+    assert.equal((await req('lin', externalStudent)).status, 404);
+    const roster = (await req('admin', '/people')).data;
+    assert(roster.some((s) => s.id === 'unbound'));
+    assert(roster.some((s) => s.id === 'graduate'));
+    assert(!roster.some((s) => s.id === 'staff'));
+    assert.equal((await req('external', '/people/graduate')).status, 404);
+
+    const form = { mode: 'personal', person: 'unbound', date: '2026-12-02', text: '记录对照实验的误差。' };
+    const teacherSide = { ...form, entrySide: 'mentor' };
+    const studentSide = { ...form, entrySide: 'student' };
+    const left = (await req('admin', '/preview', teacherSide)).data;
+    const right = (await req('admin', '/preview', studentSide)).data;
+    assert.notEqual(left.digest, right.digest);
+    assert.equal((await req('admin', '/import', { ...studentSide, choices: ['unbound'], digest: left.digest })).status, 409);
+    assert([400, 403].includes((await req('external', '/preview', teacherSide)).status));
+    assert.equal((await imp('admin', teacherSide, ['unbound'])).status, 200);
+    assert.equal((await imp('admin', studentSide, ['unbound'], true)).status, 200);
+    const profile = (await req('admin', externalStudent)).data;
+    assert.deepEqual(profile.entries.map((e) => e.versions[0].source).sort(),
+      ['管理员代录导师意见', '管理员代录学生转述'].sort());
+    assert(profile.entries.every((e) => e.versions[0].by === '验收管理员'));
+    assert.equal(await runNextGrowthJob(d), true);
+    const latest = (await req('admin', externalStudent + '/advice')).data.versions[0];
+    assert.equal(latest.state, 'ready');
+    const decision = externalStudent + '/advice/' + latest.version + '/decision';
+    assert.equal((await req('admin', decision, { shared: false })).status, 200);
+    const privateAdvice = (await req('admin', externalStudent + '/advice')).data.versions[0];
+    assert.equal(privateAdvice.shared, false);
+    assert(privateAdvice.items.length > 0);
+    assert.deepEqual((await req('external', externalStudent + '/advice')).data.versions[0].items, []);
+    assert.equal((await req('external', decision, { index: 0, adopted: true })).status, 403);
+    assert.equal((await req('admin', decision, { index: 0, adopted: true })).status, 200);
+    assert.deepEqual((await req('admin', externalStudent + '/advice')).data.versions[0].adopted, [0]);
+
+    const entry = profile.entries.find((e) => e.versions[0].source === '管理员代录学生转述');
+    const target = externalStudent + '/entries/' + entry.id;
+    const response = new FormData();
+    response.set('text', '已复核两份实验记录。');
+    response.set('file', new File(['隔离测试证据'], '实验记录.txt'));
+    assert.equal((await req('external', target + '/responses', response)).status, 403);
+    assert.equal((await req('admin', target + '/responses', response)).status, 200);
+    assert.equal((await req('admin', target, { revision: 1, action: 'confirm' })).status, 200);
+    const changed = (await req('admin', externalStudent)).data.entries.find((e) => e.id === entry.id);
+    assert.equal(changed.versions[0].source, '管理员复核');
+    assert.equal(changed.versions[0].by, '验收管理员');
+    assert.equal(changed.responses[0].by, '验收管理员');
+    const file = externalStudent + '/files/' + changed.responses[0].files[0].id;
+    assert.equal((await req('admin', file)).data, '隔离测试证据');
+    assert.equal((await req('lin', file)).status, 404);
+    const original = { ...form, text: '导师记下的另一组实验数据。' };
+    assert.equal((await imp('external', original, ['unbound'])).status, 200);
+    const originalEntry = (await req('admin', externalStudent)).data.entries.find(
+      (e) => e.versions[0].quote === original.text,
+    );
+    const reviewed = await req('admin', externalStudent + '/entries/' + originalEntry.id, { revision: 1, action: 'confirm' });
+    assert.equal(reviewed.status, 200);
+    const reviewedAdvice = (await req('admin', externalStudent + '/advice')).data;
+    assert.equal(reviewedAdvice.mayAuthorize, false, '复核他人录入的原文不赋予对外发送权');
+    assert.equal((await req('admin', externalStudent + '/advice/' + reviewed.data.version + '/generate',
+      { digest: reviewedAdvice.digest, consent: true })).status, 403);
+    assert.equal(await runNextGrowthJob(d), false);
+  });
   await t.test('成果阶段、顺位、证据、同名及方案切换', async () => {
     const read = async () => (await req('lin', p)).data.conditions,
       first = await read();
@@ -239,6 +312,10 @@ test('科研成长 Hono、SQLite 与 Pi Agent', async (t) => {
     assert.deepEqual((await av()).versions[0].adopted, [0]);
     await req('lin', job + '/decision', { shared: false });
     assert.equal((await req('mentor', p + '/advice')).data.versions[0].items.length, 0);
+    const adminView = (await req('admin', p + '/advice')).data;
+    assert.equal(adminView.versions[0].items.length, advice.items.length);
+    assert.equal(adminView.mayAuthorize, false, '读取其他人私有材料不授予向外部模型发送材料的权限');
+    assert.equal((await req('chen25', p + '/advice')).status, 404);
     const id = advice.sources[0].entry;
     await req('mentor', p + '/entries/' + id, { revision: 1, action: 'revise', quote: '重新核对冬季误差。' });
     assert.equal((await av()).versions.find((x) => x.version === version).items.length, 0);

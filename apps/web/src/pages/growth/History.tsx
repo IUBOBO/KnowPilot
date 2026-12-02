@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import type { GrowthEntry, GrowthRecordView } from '@knowpilot/shared';
+import { canActForGrowthStudent, canManageGrowthArchive, type GrowthEntry, type GrowthRecordView } from '@knowpilot/shared';
 import { apiPost, apiPostForm } from '../../api.ts';
 import { Modal } from '../../components/Modal.tsx';
-import { day, mentor, Notice, personUrl, SourceLink, useAction } from './common.tsx';
+import { day, Notice, personUrl, SourceLink, useAction } from './common.tsx';
 interface Props {
   view: GrowthRecordView;
   entryId: string | null;
@@ -117,7 +117,7 @@ function EntryDrawer({
                   <div key={r.id}>
                     <p>{r.text || '补充了材料'}</p>
                     <small>
-                      {r.by} · {r.at.slice(0, 10)}
+                      实际填写人 · {r.by} · {r.at.slice(0, 10)}
                     </small>
                   </div>
                 ))
@@ -149,7 +149,7 @@ function EntryDrawer({
                 ))}
             </section>
             <section>
-              <h3>导师调整</h3>
+              <h3>{selected.source.startsWith('管理员') ? '组会意见' : '导师调整'}</h3>
               <p>{selected.quote}</p>
               <small>
                 {selected.source} · {selected.by} · {selected.at.slice(0, 10)}
@@ -167,7 +167,7 @@ function EntryDrawer({
                 </article>
               ))}
             </details>
-            {mentor(p) && (
+            {canManageGrowthArchive(p) && (
               <div className="gr-controls">
                 <button
                   onClick={() => {
@@ -177,9 +177,9 @@ function EntryDrawer({
                 >
                   修订意见
                 </button>
-                {p.access === 'mentor' && v.source !== '导师亲录' && v.source !== '导师确认' && (
+                {v.source !== '导师亲录' && v.source !== '导师确认' && !(p.access === 'admin' && v.source === '管理员复核') && (
                   <button disabled={a.busy} onClick={() => mutate('confirm')}>
-                    导师确认
+                    {p.access === 'admin' ? '管理员复核' : '导师确认'}
                   </button>
                 )}
                 <button onClick={() => setEdit('withdraw')}>撤回意见</button>
@@ -203,7 +203,7 @@ function EntryDrawer({
                 <button onClick={() => setEdit('')}>取消</button>
               </p>
             )}
-            {p.access === 'self' && (
+            {canActForGrowthStudent(p) && (
               <form
                 onSubmit={(ev) => {
                   ev.preventDefault();
@@ -220,7 +220,7 @@ function EntryDrawer({
                   });
                 }}
               >
-                <h3>追加进展</h3>
+                <h3>{p.access === 'admin' ? '代填学生进展' : '追加进展'}</h3>
                 <label>
                   学生回应
                   <textarea value={reply} maxLength={4000} onChange={(x) => setReply(x.target.value)} />
