@@ -56,7 +56,7 @@ function focusablesIn(root: HTMLElement | null): HTMLElement[] {
   if (root === null) return [];
   return [
     ...root.querySelectorAll<HTMLElement>(
-      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      'button:not([disabled]), [href], input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
     ),
   ];
 }
@@ -87,7 +87,7 @@ export function Modal({
     // 焦点停在第一个输入上，比停在"取消"或弹窗本身省一次 Tab。
     // 找不到输入才退回第一个可聚焦元素，再退回弹窗本体（tabIndex=-1）。
     const root = dialogRef.current;
-    const firstInput = root?.querySelector<HTMLElement>('input:not([disabled]), textarea:not([disabled]), select:not([disabled])');
+    const firstInput = root?.querySelector<HTMLElement>('input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled])');
     (initialFocusTo?.current ?? firstInput ?? focusablesIn(root)[0] ?? root)?.focus();
     return () => {
       // 触发按钮可能已经随列表一起消失了（提交成功后那个块就没了），
@@ -102,6 +102,8 @@ export function Modal({
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        // An expanded combobox uses the first Escape to dismiss its own suggestions.
+        if (event.target instanceof HTMLElement && event.target.matches('[role="combobox"][aria-expanded="true"]')) return;
         event.preventDefault();
         onClose();
         return;

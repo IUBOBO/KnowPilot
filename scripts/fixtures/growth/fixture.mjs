@@ -80,7 +80,7 @@ export function fixtureDeps(db, root, onCall) {
             ],
       )
       .slice(0, 6);
-    onCall?.(items);
+    onCall?.(items, sources);
     const stream = createAssistantMessageEventStream();
     const msg = {
       role: 'assistant',

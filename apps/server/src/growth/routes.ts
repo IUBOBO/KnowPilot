@@ -14,6 +14,7 @@ import {
   readEntries,
   resolveFile,
   respond,
+  withdrawResponse,
   smallFile,
 } from './records.ts';
 import { conditions, saveDirection, setProgram, setProof, worksFor } from './conditions.ts';
@@ -31,6 +32,7 @@ const post = [
   root + '/import',
   rec,
   rec + '/responses',
+  rec + '/responses/:response/withdraw',
   file + '/withdraw',
   p + '/program',
   p + '/proof',
@@ -71,7 +73,7 @@ export function registerGrowthRoutes(
   app.get(p, (c) => {
     const u = user(c),
       subject = personFor(db, u, person(c)),
-      entries = readEntries(db, subject.id);
+      entries = readEntries(db, subject.id, { user: u, access: subject.access });
     const owner = db.prepare('SELECT user_id FROM people WHERE id=?').get(subject.id)?.user_id;
     // Admin access is confined to the archive projection. Older workspaces retain
     // their own access rules, so their action URLs aren't offered through this view.
@@ -118,6 +120,10 @@ export function registerGrowthRoutes(
         await smallFile(data.get('file')),
       ),
     );
+  });
+  app.post(rec + '/responses/:response/withdraw', (c) => {
+    withdrawResponse(db, user(c), person(c), c.req.param('entry')!, c.req.param('response')!);
+    return c.json({ ok: true });
   });
   function accessibleFile(c: Context<Env>, withdraw: boolean) {
     const u = user(c),

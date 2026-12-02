@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link, useBlocker, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ASK_DOCUMENT_SCOPE_LIMIT, NOTE_BODY_LIMIT, NOTE_RUN_MODES, NOTE_TAG_CHARS, NOTE_TAG_LIMIT, NOTE_TITLE_LIMIT, evidenceMarker,
   type Citation, type EvidenceOpenRequest, type NoteRunMode, type ResearchNote, type ResearchNoteSummary, type SearchAskHandoffV1,
@@ -162,21 +162,20 @@ function NoteEditor({ id, draft, refreshList, clearDraft, onDeleted }: {
 
   if (error !== null) return <ErrorNotice error={error} onRetry={() => setAttempt((n) => n + 1)} />;
   if (note === null) return <p role="status">正在打开笔记…</p>;
-  return <NoteForm key={attempt} note={note} url={url} draft={draft}
+  return <NoteForm note={note} url={url} draft={draft}
     onSaved={(item, appended) => {
       setNote(item);
       refreshList();
       if (appended) clearDraft();
     }}
-    onReload={() => setAttempt((n) => n + 1)} onDeleted={onDeleted} />;
+    onDeleted={onDeleted} />;
 }
 
-function NoteForm({ note, url, draft, onSaved, onReload, onDeleted }: {
+function NoteForm({ note, url, draft, onSaved, onDeleted }: {
   note: ResearchNote;
   url: string;
   draft: NoteDraft | undefined;
   onSaved: (item: ResearchNote, appended: boolean) => void;
-  onReload: () => void;
   onDeleted: () => void;
 }) {
   const { user } = useAuth();
@@ -189,6 +188,19 @@ function NoteForm({ note, url, draft, onSaved, onReload, onDeleted }: {
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [notice, setNotice] = useState('');
+  const [remote, setRemote] = useState<ResearchNote | null>(null);
+  const [baseRevision, setBaseRevision] = useState(note.revision);
+  const [failedAction, setFailedAction] = useState<'save' | 'delete'>('save');
+  const leaving = useRef(false);
+  const dirty = title !== note.title || body !== note.body || tags !== note.tags.join('，') || append !== undefined;
+  const blocker = useBlocker(({currentLocation, nextLocation}) => dirty && !leaving.current &&
+    (currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search));
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
   const catalog = note.runs.flatMap((run) => run.sources.flatMap((source) => {
     if (source.status !== 'available') return [];
     const request: EvidenceOpenRequest = {
@@ -218,22 +230,24 @@ function NoteForm({ note, url, draft, onSaved, onReload, onDeleted }: {
     setNotice('已加入本次答复。保存后将关联对应问答。');
   }
 
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function save(event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
     const labels = [...new Set(tags.split(/[,，]/u).map((tag) => tag.trim()).filter(Boolean))];
     if (labels.length > NOTE_TAG_LIMIT || labels.some((label) => label.length > NOTE_TAG_CHARS)) {
       setNotice('最多 12 个标签，每个标签最多 32 字。');
       return;
     }
-    if (busy) return;
+    if (busy || remote || !title.trim()) return;
+    setFailedAction('save');
     setBusy(true);
     setNotice('');
     setError(null);
     try {
-      const next = await apiPatch<ResearchNote>(url, { revision: note.revision, title, body, tags: labels,
+      const next = await apiPatch<ResearchNote>(url, { revision: baseRevision, title, body, tags: labels,
         ...(append === undefined ? {} : { appendRuns: [append.run] }) });
       const appended = append !== undefined;
       setTitle(next.title);
+      setBaseRevision(next.revision);
       setBody(next.body);
       setTags(next.tags.join('，'));
       setAppend(undefined);
@@ -241,16 +255,22 @@ function NoteForm({ note, url, draft, onSaved, onReload, onDeleted }: {
       onSaved(next, appended);
     } catch (err) {
       setError(toApiError(err));
+      if (toApiError(err).status === 409) {
+        try { setRemote(await apiGet<ResearchNote>(url, undefined, { cache: 'no-store' })); }
+        catch (readError) { setError(toApiError(readError)); }
+      }
     } finally {
       setBusy(false);
     }
   }
 
   async function remove() {
+    setFailedAction('delete');
     setBusy(true);
     setError(null);
     try {
       await apiDelete(url + '?revision=' + note.revision);
+      leaving.current = true;
       onDeleted();
     } catch (err) {
       setError(toApiError(err));
@@ -280,12 +300,19 @@ function NoteForm({ note, url, draft, onSaved, onReload, onDeleted }: {
         <input type="text" readOnly={busy} value={tags} onChange={(e) => setTags(e.target.value)} placeholder="用逗号分隔" />
       </label>
       <div className="note-buttons">
-        <button type="submit" className="btn-primary" aria-disabled={busy} disabled={title.trim() === ''}>保存笔记</button>
+        <button type="submit" className="btn-primary" disabled={busy || remote !== null || title.trim() === ''}>保存笔记</button>
         <button type="button" disabled={busy} onClick={() => setDeleting(true)}>删除笔记</button>
       </div>
     </form>
     {notice !== '' && <p role="status">{notice}</p>}
-    {error !== null && <ErrorNotice error={error} onRetry={onReload} />}
+    {remote && <section aria-label="保存冲突"><h3>笔记已有更新，你的编辑仍保留在上方</h3>
+      <details open><summary>查看服务器版（第 {remote.revision} 版）</summary>
+        <strong>{remote.title}</strong><p>{remote.body}</p><small>{remote.tags.join('，')}</small></details>
+      <button type="button" onClick={() => { setBaseRevision(remote.revision); setRemote(null); setError(null); setNotice('请核对本地文字，再保存合并后的笔记。'); }}>继续编辑并合并</button>
+    </section>}
+    {error !== null && !remote && <ErrorNotice error={error} onRetry={() => failedAction === 'save' ? void save() : setDeleting(true)} />}
+    <ConfirmDialog open={blocker.state === 'blocked'} title="放弃未保存的笔记修改？" confirmLabel="放弃并离开" cancelLabel="继续编辑" busy={false} busyLabel="离开中" danger
+      onConfirm={() => blocker.proceed?.()} onCancel={() => blocker.reset?.()}><p>留在此页可以继续编辑和保存。</p></ConfirmDialog>
     <NoteExportActions key={note.id} noteId={note.id} disabled={busy} />
     <section aria-label="继续研究">
       <h3>继续研究</h3>

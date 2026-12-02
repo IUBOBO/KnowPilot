@@ -31,6 +31,7 @@ try {
   const target = 'http://127.0.0.1:' + api.address().port;
   web = await preview({
     root: fileURLToPath(new URL('../', import.meta.url)),
+    ...(process.env.GROWTH_WEB_DIST && { build: { outDir: process.env.GROWTH_WEB_DIST } }),
     preview: { host: '127.0.0.1', port: 0, proxy: { '/api': target, '/health': target } },
   });
   const origin = 'http://127.0.0.1:' + web.httpServer.address().port;
@@ -211,6 +212,19 @@ try {
   const download = student.waitForEvent('download');
   await student.getByRole('link', { name: '合成结果.txt' }).click();
   assert.equal((await download).suggestedFilename(), '合成结果.txt');
+  await student.keyboard.press('Escape');
+  await student.goto('/research-advice?person=lin');
+  await student.getByText('新增验证记录，已核对样本。', { exact: false }).first().waitFor();
+  const consent = student.getByRole('checkbox', {name: /上述意见及所列回应文字/});
+  await consent.check();
+  await shot(student, '08-回应授权预览');
+  await student.getByRole('button', { name: '授权生成建议' }).click();
+  await student.getByRole('button', { name: '展开建议' }).first().waitFor();
+  await student.getByRole('link', {name:'查看原文',exact:true}).first().click();
+  const response = student.getByRole('dialog').getByText('新增验证记录，已核对样本。', {exact:true}).locator('..');
+  await response.getByRole('button', {name:'撤回回应',exact:true}).click();
+  await response.getByRole('button', {name:'确认撤回回应'}).click();
+  await response.waitFor({state:'hidden'});
   await student.keyboard.press('Escape');
   console.log('PASS 引文定位、采纳持久化、学生回应、证据上传和下载');
   await teacher.goto('/research-history?person=lin');

@@ -54,6 +54,7 @@ export interface GrowthResponse {
   by: string;
   at: string;
   files: GrowthFile[];
+  canWithdraw?: boolean;
 }
 export interface GrowthEntry {
   id: string;
@@ -135,6 +136,7 @@ export interface GrowthCitation {
   by: string;
   source: GrowthSource;
   text: string;
+  response?: { id: string; text: string; source: '学生自述' | '管理员代录学生进展' };
 }
 export type GrowthJobState = 'awaiting' | 'queued' | 'running' | 'ready' | 'failed' | 'outdated';
 export interface GrowthAdvice {
@@ -154,4 +156,5 @@ export interface GrowthAdviceView {
   digest: string;
   sources: GrowthCitation[];
   mayAuthorize: boolean;
+  batches: number;
 }

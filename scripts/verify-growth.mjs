@@ -12,7 +12,7 @@ import { createSession, SESSION_COOKIE } from '../apps/server/src/auth/session.t
 import { runNextGrowthJob } from '../apps/server/src/growth/advice.ts';
 import { fixtureDeps, seedGrowth, quote } from './fixtures/growth/fixture.mjs';
 
-test('v55 → v56，备份可恢复，旧资料保留', async () => {
+test('v55 升级至当前版本，备份可恢复，旧资料保留', async () => {
   const root = mkdtempSync(join(tmpdir(), 'kp-growth-upgrade-')),
     file = join(root, 'old.sqlite'),
     prior = new DatabaseSync(file);
@@ -41,7 +41,7 @@ test('v55 → v56，备份可恢复，旧资料保留', async () => {
   for (const path of [file, copy]) {
     const { db, migration } = openDb(path);
     assert.equal(migration.fromVersion, 55);
-    assert.equal(migration.toVersion, 56);
+    assert.equal(migration.toVersion, MIGRATIONS.at(-1).version);
     assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
     assert.equal(db.prepare('SELECT title FROM documents').get().title, '原有测试论文');
@@ -53,7 +53,7 @@ test('科研成长 Hono、SQLite 与 Pi Agent', async (t) => {
     { db, migration } = openDb(join(root, 'test.sqlite'));
   t.after(() => db.close());
   let transform = () => {};
-  const d = fixtureDeps(db, root, (items) => transform(items)),
+  const d = fixtureDeps(db, root, (items, sources) => transform(items, sources)),
     ids = await seedGrowth(d, 'Synthetic-Test-Only-2026');
   const app = createApp({ ...d, schemaVersion: migration.toVersion, startedAt: Date.now() });
   const tokens = Object.fromEntries(
@@ -63,6 +63,13 @@ test('科研成长 Hono、SQLite 与 Pi Agent', async (t) => {
         .token,
     ]),
   );
+  async function outcomes(user, person) {
+    const response = await app.request('/api/v1/people/'+person+'/outcomes', {
+      headers: {cookie: SESSION_COOKIE+'='+tokens[user]},
+    });
+    assert.equal(response.status, 200);
+    return (await response.json()).items;
+  }
   async function req(user, path, body) {
     const headers = new Headers();
     if (user) headers.set('cookie', SESSION_COOKIE + '=' + tokens[user]);
@@ -249,6 +256,10 @@ test('科研成长 Hono、SQLite 与 Pi Agent', async (t) => {
     const read = async () => (await req('lin', p)).data.conditions,
       first = await read();
     assert.equal(first.works.length, 2);
+    const samePaper = (await outcomes('mentor','lin')).filter(w=>w.id==='demo-paper');
+    assert.equal(samePaper.length,1);
+    assert.equal(samePaper[0].role,'投稿人、作者（第 1 位）');
+    assert.equal((await outcomes('chen25','lin')).find(w=>w.id==='demo-paper').role,'投稿人');
     assert.deepEqual(
       first.results.map((r) => r.state),
       ['未满足', '未满足'],
@@ -348,6 +359,68 @@ test('科研成长 Hono、SQLite 与 Pi Agent', async (t) => {
         .versions.every((x) => x.raw === '' && x.quote === ''),
     );
   });
+  await t.test('六条、七条与多学生分别生成，任一批失败不发布半份结果', async () => {
+    for (const count of [6, 7]) {
+      const lines = Array.from({length: count}, (_, i) => '测试阶段' + count + '核对实验记录' + i + '——林澄');
+      const mixed = count === 7;
+      if (mixed) lines.push('核对本人的材料——陈宁');
+      const ids = Array(count).fill('lin');
+      if (mixed) ids.push('chen24');
+      const r = await imp('mentor', { mode: 'batch', date: '2026-12-08', text: lines.join('\n') }, ids, true);
+      assert.equal(r.status, 200);
+      const packets = [];
+      transform = (items, sources) => {
+        packets.push(sources);
+        if (mixed && packets.length === 2) items[0].excerpt = '虚构摘录';
+      };
+      await runNextGrowthJob(d);
+      let v = await av();
+      assert.equal(v.batches, mixed ? 2 : 1);
+      assert.deepEqual(packets.map(a => a.length), mixed ? [6,1] : [6]);
+      if (mixed) {
+        assert.equal(v.versions[0].state, 'failed');
+        assert.deepEqual(v.versions[0].items, []);
+        transform = () => {};
+        await runNextGrowthJob(d); // 另一位学生仍可生成
+        assert.equal((await req('chen24', '/people/chen24/advice')).data.versions[0].items.length, 1);
+        assert.equal((await req('lin', p + '/advice/' + v.versions[0].version + '/generate', { consent: true, digest: v.digest })).status, 200);
+        await runNextGrowthJob(d);
+        v = await av();
+      }
+      assert.equal(v.versions[0].state, 'ready');
+      assert.equal(new Set(v.versions[0].items.map(i => i.sourceId)).size, count);
+    }
+    transform = () => {};
+  });
+  await t.test('回应须授权才能作为独立于导师原话的上下文，撤回立即撤销可见性', async () => {
+    const entry = (await av()).versions[0].sources[0].entry;
+    const base = p + '/entries/' + entry + '/responses';
+    const data = new FormData();
+    data.set('text', '已完成独立对照实验。');
+    data.set('file', new Blob(['附件不发送到模型']), '保密数据.txt');
+    const saved = await req('lin', base, data);
+    assert.equal(saved.status, 200);
+    const preview = await av(), version = preview.versions[0].version;
+    assert.equal(preview.sources[0].response.text, '已完成独立对照实验。');
+    assert.equal(preview.sources[0].response.source, '学生自述');
+    assert.equal((await req('mentor', p + '/advice')).data.mayAuthorize, false);
+    assert.equal(await runNextGrowthJob(d), false);
+    const sent = [];
+    transform = (_, packet) => sent.push(packet);
+    await req('lin', p + '/advice/' + version + '/generate', { consent: true, digest: preview.digest });
+    await runNextGrowthJob(d);
+    assert.equal(sent[0][0].response.text, preview.sources[0].response.text);
+    assert.equal(sent[0][0].text, preview.sources[0].text);
+    assert(!JSON.stringify(sent).includes('保密数据'));
+    assert(!JSON.stringify(sent).includes('附件不发送'));
+    const withdraw = base + '/' + saved.data.id + '/withdraw';
+    assert.equal((await req('admin', withdraw, {})).status, 403);
+    assert.equal((await req('lin', withdraw, {})).status, 200);
+    assert.equal((await av()).versions.find(x => x.version === version).state, 'outdated');
+    assert.deepEqual((await av()).versions.find(x => x.version === version).items, []);
+    assert.equal((await req('lin', p + '/advice/' + version + '/generate', { consent: true, digest: preview.digest })).status, 409);
+    transform = () => {};
+  });
   await t.test('预算、无法核验的输出、单次重试、过期任务与模型变更', async () => {
     const input = { mode: 'personal', person: 'lin', date: '2026-12-04', text: '对照原始季节误差。' };
     transform = (items) => {
@@ -404,9 +477,12 @@ test('科研成长 Hono、SQLite 与 Pi Agent', async (t) => {
     const works = (await req('mentor', id)).data.conditions.works;
     assert.equal(works.length, 1);
     assert.equal(works[0].rank, 2);
+    assert.equal((await outcomes('mentor','chen24')).find(w=>w.id==='demo-paper').role,'作者（第 2 位）');
+    assert(!(await outcomes('chen25','chen24')).some(w=>w.id==='demo-paper'));
     assert.equal((await req('mentor', '/people/chen25')).data.conditions.works.length, 0);
     await req('mentor', id + '/files/' + works[0].proof.id + '/withdraw', {});
     assert.equal((await req('mentor', id)).data.conditions.works.length, 0);
+    assert(!(await outcomes('mentor','chen24')).some(w=>w.id==='demo-paper'));
   });
   await t.test('批次中途出现写入错误时完整回滚，恢复后可重试', async () => {
     const input = { mode: 'batch', date: '2026-12-06', text: '请补齐图例。——林澄\n请核对图例。——陈宁' };

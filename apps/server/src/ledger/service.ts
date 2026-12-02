@@ -168,12 +168,12 @@ export function getBatch(
 export async function createBatch(
   db: Db,
   storageDir: string,
-  file: { buffer: Buffer; fileName: string },
+  file: { buffer: Buffer; fileName: string; mapping?: unknown; previewId?: string | undefined },
   userId: string,
   now: string,
 ): Promise<{ batch: LedgerImportBatch; rows: LedgerImportRow[] }> {
   const hash = createHash('sha256').update(file.buffer).digest('hex');
-  const parsed = await parseLedgerWorkbook(file.buffer);
+  const parsed = await parseLedgerWorkbook(file.buffer, file.mapping);
   if (parsed.length === 0) {
     throw new AppError(
       'invalid_argument',
@@ -181,13 +181,18 @@ export async function createBatch(
     );
   }
 
-  const batchId = randomUUID();
+  if (file.previewId !== undefined && !/^[a-f0-9-]{36}$/i.test(file.previewId)) throw new AppError('invalid_argument','预检编号无效。');
+  const batchId = file.previewId ? createHash('sha256').update(JSON.stringify([userId,file.previewId,hash,file.mapping])).digest('hex') : randomUUID();
   const storedRel = `${batchId}.xlsx`;
-  mkdirSync(storageDir, { recursive: true });
-  writeFileSync(join(storageDir, storedRel), file.buffer);
-
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
+    if (file.previewId && db.prepare('SELECT 1 FROM ledger_import_batches WHERE id=? AND uploaded_by=?').get(batchId,userId)) {
+      const saved = getBatch(db,batchId,{userId,canManageAll:false});
+      db.exec('COMMIT');
+      return saved;
+    }
+    mkdirSync(storageDir, { recursive: true });
+    writeFileSync(join(storageDir, storedRel), file.buffer);
     db.prepare(
       `INSERT INTO ledger_import_batches
          (id, file_name, file_hash, stored_path, uploaded_by, status, created_at, updated_at)
@@ -240,6 +245,10 @@ export async function createBatch(
           issues.push('同名大论文已存在');
         }
       }
+      if (ambiguousPerson(db,row.target,row.normalized)) {
+        if (status === 'ready') status = 'needs_review';
+        issues.push('人员主档里有重名，请在编辑中选择关联人员。');
+      }
       insert.run(
         randomUUID(),
         batchId,
@@ -266,6 +275,13 @@ export async function createBatch(
     .prepare(`SELECT ${ROW_COLUMNS} FROM ledger_import_rows WHERE batch_id = ? ORDER BY sheet_name, row_no`)
     .all(batchId) as unknown as RowRow[];
   return { batch: toBatch(db, batch), rows: rows.map(toRow) };
+}
+
+function ambiguousPerson(db:Db, target:LedgerImportTarget, fields:Record<string,string|null>) {
+  if (fields.personId || fields.submitterPersonId) return false;
+  const name = target === 'submission' ? fields.submitterName : target === 'patent' ? fields.applicantName :
+    target === 'thesis' ? fields.authorName : null;
+  return Boolean(name && db.prepare('SELECT 1 FROM people WHERE name=? LIMIT 1 OFFSET 1').get(name));
 }
 
 function validDate(value: string | null): boolean {
@@ -321,6 +337,7 @@ export function updateRow(
   } else {
     const normalized = patch.normalized ?? parseJson<Record<string, string | null>>(row.normalized_json, {});
     const issues = validateNormalized(row.target as LedgerImportTarget, normalized);
+    if (ambiguousPerson(db,row.target as LedgerImportTarget,normalized)) issues.push('人员主档里有重名，请在编辑中选择关联人员。');
     const status: LedgerRowStatus = issues.length > 0 ? 'needs_review' : 'ready';
     db.prepare(
       `UPDATE ledger_import_rows SET normalized_json = ?, issues_json = ?, status = ?, updated_at = ?

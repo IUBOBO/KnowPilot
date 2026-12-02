@@ -119,6 +119,15 @@ function EntryDrawer({
                     <small>
                       实际填写人 · {r.by} · {r.at.slice(0, 10)}
                     </small>
+                    {r.canWithdraw && (edit === 'response:' + r.id ? <p>
+                      撤回后，这条回应、随附材料和引用它的建议将停止展示。
+                      <button disabled={a.busy} onClick={() => void a.run(async () => {
+                        await apiPost(url + '/responses/' + r.id + '/withdraw', {});
+                        setEdit('');
+                        refresh();
+                      })}>确认撤回回应</button>
+                      <button onClick={() => setEdit('')}>取消</button>
+                    </p> : <button className="link-btn" onClick={() => setEdit('response:' + r.id)}>撤回回应</button>)}
                   </div>
                 ))
               ) : (

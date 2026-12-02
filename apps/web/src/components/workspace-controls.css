@@ -1,0 +1,39 @@
+/* Administrative forms use the system picker for short lists, including inside modal portals. */
+body:has(main[data-workspace-controls]) select:not([multiple]):not([size]) {
+  appearance: none;
+  max-width: 100%;
+  min-height: 2.35rem;
+  border: 1px solid var(--line, #abb5c0);
+  border-radius: .55rem;
+  color: var(--ink);
+  background-color: var(--surface);
+  padding: .35rem 2.1rem .35rem .7rem;
+  background-image: linear-gradient(45deg,transparent 50%,var(--ink-3) 50%),linear-gradient(135deg,var(--ink-3) 50%,transparent 50%);
+  background-size: 5px 5px;
+  background-position: right 14px center,right 9px center;
+  background-repeat: no-repeat;
+}
+body:has(main[data-workspace-controls]) select:focus-visible,
+.kp-choice input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.kp-choice { position:relative; min-width:0; }
+.kp-choice .field { margin:0; }
+.kp-choice input[role="combobox"] { width:100%; min-height:2.35rem; box-sizing:border-box; }
+.kp-choice-list { position:relative; z-index:2; width:100%; box-sizing:border-box; list-style:none; margin:.25rem 0 0;
+  max-height:min(13rem,36vh); overflow:auto; padding:.25rem; background:var(--surface);
+  border:1px solid var(--line,#abb5c0); border-radius:.55rem; box-shadow:var(--shadow-pop); }
+.kp-choice-list li { display:flex; justify-content:space-between; gap:.4rem; padding:.45rem .6rem;
+  border-radius:.35rem; cursor:pointer; overflow-wrap:anywhere; }
+.kp-choice-list li[aria-selected="true"] { font-weight:650; color:var(--accent-ink); }
+.kp-choice-list li:hover,.kp-choice-list li[data-active="true"] { background:var(--accent-soft); }
+.attention-links { display:flex; flex-wrap:wrap; gap:.7rem; }
+.attention-item { padding:.5rem .75rem; border:1px solid var(--line,#abb5c0); border-radius:.5rem; }
+.attention-item strong { margin-inline-start:.35rem; font-variant-numeric:tabular-nums; }
+.users-filter-row button { align-self:end; }
+@media (pointer:coarse) {
+  .kp-choice-list li { min-height:44px; box-sizing:border-box; align-items:center; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .kp-choice-list li { transition:background-color 120ms; }
+  .kp-choice[data-chosen="true"] input[role="combobox"] { animation:kp-choice-confirm 200ms ease-out; }
+  @keyframes kp-choice-confirm { from { background-color:var(--accent-soft); } to { background-color:var(--surface); } }
+}

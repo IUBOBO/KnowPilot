@@ -122,12 +122,21 @@ export type RankingSource = (typeof RANKING_SOURCES)[number];
 
 /** 界面上「这条数据从哪来」的中文名。认不出的来源原样显示，不吞掉。 */
 export const RANKING_SOURCE_LABELS: Record<string, string> = {
-  official: '官方分区表',
+  official: '导入表（出处待核）',
   manual: '人工录入',
   web_search: '网络检索',
 };
 
-export function rankingSourceLabel(source: string): string {
+export function rankingSourceLabel(source: string, url?: string | null): string {
+  if (source === 'official' && url) {
+    try {
+      const u = new URL(url);
+      if (u.protocol === 'https:') {
+        if ((u.hostname === 'github.com' || u.hostname === 'raw.githubusercontent.com') && /^\/hitfyd\/showjcr(?:\/|$)/i.test(u.pathname)) return '第三方转载';
+        if (['jcr.clarivate.com', 'fenqubiao.com', 'www.fenqubiao.com'].includes(u.hostname)) return '原始发布方';
+      }
+    } catch { /* 历史来源可能并非 URL。 */ }
+  }
   return RANKING_SOURCE_LABELS[source] ?? source;
 }
 
@@ -167,6 +176,7 @@ export interface Journal {
  * 这两条是 04 号 §4「分区表硬约束」和决策 2 在界面上的落点。
  */
 export interface JournalRanking {
+  categoryLevel?: RankingLevel;
   /** 行 id。删改要用 —— 一本刊一年一体系一维度只该有一条，但那是四元组，界面按下标定位不稳。 */
   id: string;
   year: number;
@@ -194,7 +204,36 @@ export interface JournalRanking {
 }
 
 /** 一本刊连同它**全部年份、全部维度**的分区。期刊分区库页用。 */
+export type RankingLevel = 'major' | 'minor' | 'unknown' | 'jcr';
+export function rankingDimension(system: string, category: string, tagged?: RankingLevel): { level: RankingLevel; name: string } {
+  if (system === 'JCR') return { level: 'jcr', name: category };
+  if (category.startsWith('大类：')) return { level: 'major', name: category.slice(3) };
+  if (category.startsWith('小类：')) return { level: 'minor', name: category.slice(3) };
+  return { level: tagged ?? 'unknown', name: category };
+}
+export interface JournalImpactFactor {
+  year: number;
+  value: number;
+  origin: 'publisher' | 'reprint' | 'manual';
+  reference: string;
+}
+/** Historical ShowJCR 2025 importer copied IF(2025) and optional rank into one note. */
+export function reprintedImpactCandidate(rows: readonly JournalRanking[], year: number): number | null {
+  if (year !== 2025) return null;
+  const nums = new Set<number>();
+  for (const row of rows) {
+    if (row.year !== year || row.system !== 'JCR' || !row.note ||
+        !/(?:影响因子|\bJ?IF\b)/i.test(row.note)) continue;
+    if (rankingSourceLabel(row.source, row.sourceUrl) !== '第三方转载') return null;
+    const match = /^IF (\d+(?:\.\d+)?)(?: · 排名 [^·]+)?$/u.exec(row.note.trim());
+    if (!match || !Number.isFinite(Number(match[1]))) return null;
+    nums.add(Number(match[1]));
+  }
+  return nums.size === 1 ? [...nums][0]! : null;
+}
+
 export interface JournalDetail extends Journal {
+  impactFactors?: readonly JournalImpactFactor[];
   rankings: readonly JournalRanking[];
 }
 
@@ -330,6 +369,7 @@ export interface Submission {
    * 阶段 4 的管理端会需要"两个体系都看"，那时再改成数组。
    */
   ranking: JournalRanking | null;
+  journalDetail?: JournalDetail | null;
   status: SubmissionStatus;
   /**
    * 旧字段：投稿时间戳（阶段 1–3 的老数据用它，新记录用 `submittedOn`）。

@@ -14,7 +14,7 @@ import type { ApiErrorBody, AskStreamEvent, ErrorCode } from '@knowpilot/shared'
 export class ApiError extends Error {
   readonly body: ApiErrorBody;
 
-  constructor(body: ApiErrorBody) {
+  constructor(body: ApiErrorBody, readonly status?: number) {
     super(body.error.message);
     this.name = 'ApiError';
     this.body = body;
@@ -119,7 +119,7 @@ function decodeResponse<T>(raw: string, status: number, requestId: string | null
     // 没这个权限）必须分开处理 —— 403 要显示成"你没权限"，不能拿登录页糊过去，
     // 否则用户会反复登录同一个账号，而问题根本不在登录上。
     if (status === 401 && opts?.noAuthRedirect !== true) redirectToLogin();
-    if (isApiErrorBody(parsed)) throw new ApiError(parsed);
+    if (isApiErrorBody(parsed)) throw new ApiError(parsed, status);
     throw synthetic(
       'internal',
       '服务返回了无法识别的响应',

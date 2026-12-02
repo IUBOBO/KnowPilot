@@ -345,7 +345,7 @@ function main(): void {
     check('官方分区表 → 不打"未经核对"', isUnverifiedSource('official') === false);
     check('人工录入 → 不打"未经核对"', isUnverifiedSource('manual') === false);
     check('联网检索 → 打"未经核对"', isUnverifiedSource('web_search') === true);
-    check('来源标签有中文名', rankingSourceLabel('official') === '官方分区表' && rankingSourceLabel('web_search') === '网络检索');
+    check('来源标签有中文名', rankingSourceLabel('official') === '导入表（出处待核）' && rankingSourceLabel('web_search') === '网络检索');
     check('认不出的来源原样显示，不吞掉', rankingSourceLabel('imported_v2') === 'imported_v2');
     check('免责句非空', UNVERIFIED_WEB_LABEL.length > 0);
 

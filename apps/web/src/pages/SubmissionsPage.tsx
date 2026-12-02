@@ -1,9 +1,11 @@
+import { JournalSummary } from '../components/JournalSummary.tsx';
+import { JournalNameField } from '../components/JournalNameField.tsx';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   SUBMISSION_STATUSES,
   SUBMISSION_STATUS_LABELS,
   isTerminalStatus,
-  isUnverifiedSource,
+
   type CreateSubmissionResponse,
   type CreateSubmissionRoundResponse,
   type DismissPatrolTaskResponse,
@@ -137,7 +139,6 @@ export function SubmissionsPage() {
   const titleRef = useRef<HTMLInputElement>(null);
   const algorithmRef = useRef<HTMLInputElement>(null);
   const submitterRef = useRef<HTMLInputElement>(null);
-  const journalRef = useRef<HTMLInputElement>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
   const submittedOnRef = useRef<HTMLInputElement>(null);
   const statusSinceRef = useRef<HTMLInputElement>(null);
@@ -186,7 +187,9 @@ export function SubmissionsPage() {
 
   async function onCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const submitterPersonId = String(new FormData(event.currentTarget).get('submitterPersonId') ?? '').trim();
+    const form = new FormData(event.currentTarget);
+    const submitterPersonId = String(form.get('submitterPersonId') ?? '').trim();
+    const journalName = String(form.get('journalName') ?? '').trim();
     const title = titleRef.current?.value.trim() ?? '';
     if (title === '') {
       setFormError('请填写稿件标题。');
@@ -215,9 +218,7 @@ export function SubmissionsPage() {
         ...(trimmed(submitterRef.current?.value) !== undefined
           ? { submitterName: trimmed(submitterRef.current?.value) }
           : {}),
-        ...(trimmed(journalRef.current?.value) !== undefined
-          ? { journalName: trimmed(journalRef.current?.value) }
-          : {}),
+        ...(journalName ? { journalName } : {}),
         ...(trimmed(fieldRef.current?.value) !== undefined
           ? { journalField: trimmed(fieldRef.current?.value) }
           : {}),
@@ -240,7 +241,6 @@ export function SubmissionsPage() {
       if (titleRef.current !== null) titleRef.current.value = '';
       if (algorithmRef.current !== null) algorithmRef.current.value = '';
       if (submitterRef.current !== null) submitterRef.current.value = '';
-      if (journalRef.current !== null) journalRef.current.value = '';
       if (fieldRef.current !== null) fieldRef.current.value = '';
       if (submittedOnRef.current !== null) submittedOnRef.current.value = '';
       if (statusSinceRef.current !== null) statusSinceRef.current.value = '';
@@ -526,15 +526,7 @@ export function SubmissionsPage() {
           </label>
           <PersonPicker name="submitterPersonId" people={[]} initialId="" initialName={null} />
 
-          <label className="field">
-            <span>期刊（可留空）</span>
-            <input name="journalName" ref={journalRef} type="text" list="journal-names" placeholder="留空表示还没定" />
-            <datalist id="journal-names">
-              {journalNames.map((n) => (
-                <option key={n} value={n} />
-              ))}
-            </datalist>
-          </label>
+          <JournalNameField label="期刊（可留空）" placeholder="按刊名、简称或 ISSN 查找" recent={journalNames} />
 
           <label className="field">
             <span>领域（可留空）</span>
@@ -718,7 +710,7 @@ export function SubmissionsPage() {
             <label className="field"><span>投稿人</span><input name="submitterName" type="text" defaultValue={detailsTarget.submitterName ?? ''} /></label>
             <PersonPicker name="submitterPersonId" people={[]} initialId={detailsTarget.submitterPersonId ?? ''}
               initialName={detailsTarget.submitterName} />
-            <label className="field"><span>当前轮次期刊</span><input name="journalName" type="text" list="edit-journal-names" defaultValue={detailsTarget.journal?.name ?? ''} /><datalist id="edit-journal-names">{journalNames.map((name) => <option key={name} value={name} />)}</datalist></label>
+            <JournalNameField label="当前轮次期刊" initialName={detailsTarget.journal?.name ?? ''} placeholder="查找或填写期刊" recent={journalNames} />
             <label className="field"><span>领域（仅新建期刊时填写）</span><input name="journalField" type="text" /></label>
             <label className="field"><span>当前轮次投稿日期</span><input name="submittedOn" type="date" defaultValue={detailsTarget.submittedOn ?? (detailsTarget.submittedAt === null ? '' : fmtDate(detailsTarget.submittedAt))} disabled={detailsTarget.status === 'preparing'} /></label>
             <label className="field"><span>进入当前状态的日期</span><input name="statusSince" type="date" defaultValue={detailsTarget.statusSince ?? ''} /></label>
@@ -802,10 +794,7 @@ export function SubmissionsPage() {
         }
       >
         <form id="submission-round-create" className="form-row" onSubmit={(e) => void onCreateRound(e)}>
-          <label className="field">
-            <span>期刊（可留空）</span>
-            <input name="journalName" type="text" list="journal-names" placeholder="转投到哪本刊" />
-          </label>
+          <JournalNameField label="期刊（可留空）" placeholder="转投到哪本刊" recent={journalNames} />
           <label className="field">
             <span>领域（可留空）</span>
             <input name="journalField" type="text" placeholder="仅新建期刊时写入" />
@@ -878,7 +867,7 @@ function SubmissionItem({
   onDelete: () => void;
 }) {
   const journal = s.journal;
-  const rank = s.ranking;
+
   const [expanded, setExpanded] = useState(initialExpanded);
 
   const { can, user } = useAuth();
@@ -939,6 +928,7 @@ function SubmissionItem({
         </button>
       </div>
 
+      {journal && <JournalSummary journal={s.journalDetail ?? {...journal, rankings: s.ranking ? [s.ranking] : []}} />}
       <dl className="sub-record-facts">
         <div><dt>投稿轮次</dt><dd>第 {s.currentRoundNo} 次投稿</dd></div>
         <div><dt>投稿编号</dt><dd className="mono">{s.submissionNumber ?? '未记录'}</dd></div>
@@ -952,24 +942,7 @@ function SubmissionItem({
 
       {expanded && <div className="sub-record-details" id={`submission-details-${s.id}`}>
         <div className="sub-record-context">
-          <p>
-            <span className="sub-context-label">期刊分区</span>
-            {rank === null ? (
-              <Link
-                className="sub-journal-link"
-                to={journal === null ? '/journals' : { pathname: '/journals', search: `?q=${encodeURIComponent(journal.name)}&add=1` }}
-              >
-                未收录 · 前往期刊分区库补录
-              </Link>
-            ) : (
-              <span>
-                {rank.system} {rank.year} 年
-                {rank.category !== '' && <>（{rank.category}）</>} <b>{rank.rank}</b>
-                {rank.top && <span className="sub-top"> Top</span>}
-                {isUnverifiedSource(rank.source) && <span className="sub-unverified"> · 未经核对</span>}
-              </span>
-            )}
-          </p>
+          {journal && <Link className="sub-journal-link" to={{pathname:'/journals',search:'?q='+encodeURIComponent(journal.name)+(s.journalDetail?.rankings.length ? '' : '&add=1')}}>查看期刊详情与分区</Link>}
           <p><span className="sub-context-label">投稿人</span>{s.submitterName ?? '未记录'}</p>
           <p><span className="sub-context-label">录入人</span>{s.submittedByName ?? '未记录'}</p>
           <p><span className="sub-context-label">最近更新</span><time dateTime={s.updatedAt} title={fmtDateTime(s.updatedAt)}>{fmtUpdatedAgo(s.updatedAt)}</time></p>

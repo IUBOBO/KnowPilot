@@ -6,6 +6,7 @@ import { ToastProvider } from './components/Toast.tsx';
 import { router } from './router.tsx';
 import './index.css';
 import './a-theme.css';
+import './components/workspace-controls.css';
 
 const rootEl = document.getElementById('root');
 if (rootEl === null) {

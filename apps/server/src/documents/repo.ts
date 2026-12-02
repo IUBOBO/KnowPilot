@@ -84,17 +84,20 @@ export function listDocuments(
   limit: number,
   model: string,
   material?: Material,
+  failedOnly = false,
+  offset = 0,
 ): DocumentSummary[] {
   // 材料过滤放在 SQL 里而不是取回来再筛：筛在前端就意味着"先取最近 limit 条再过滤"，
   // 当某个类型的文档恰好都不在最近 limit 条里时，那个页面会显示成空的 ——
   // 明明有数据却看不到，且没有任何迹象提示是被截断了。
-  const where = material !== undefined ? 'WHERE d.material = ?' : '';
+  const filters = [...(material ? ['d.material = ?'] : []), ...(failedOnly ? ["d.status = 'failed'"] : [])];
+  const where = filters.length ? 'WHERE ' + filters.join(' AND ') : '';
   // 参数顺序 = SQL 里占位符出现的顺序：SELECT 里的 model → WHERE 的 material → LIMIT
   const params: (string | number)[] =
     material !== undefined ? [model, material, limit] : [model, limit];
   const rows = db
-    .prepare(`SELECT ${COLUMNS} FROM documents d ${where} ORDER BY d.created_at DESC LIMIT ?`)
-    .all(...params) as unknown as DocRow[];
+    .prepare(`SELECT ${COLUMNS} FROM documents d ${where} ORDER BY d.created_at DESC,d.id LIMIT ? OFFSET ?`)
+    .all(...params, offset) as unknown as DocRow[];
   return rows.map(toSummary);
 }
 

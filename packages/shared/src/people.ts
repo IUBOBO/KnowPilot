@@ -77,3 +77,13 @@ export interface UpdatePersonRequest {
 export interface UpdatePersonResponse {
   person: Person;
 }
+
+export interface PersonOutcome {
+  id: string;
+  kind: 'submission' | 'patent' | 'thesis';
+  title: string;
+  year: string | null;
+  role: string;
+  status: string;
+  confirmed: boolean;
+}

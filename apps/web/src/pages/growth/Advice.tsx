@@ -111,6 +111,7 @@ export function Advice({ person }: { person: GrowthPerson }) {
                     {source.text.slice(source.text.indexOf(item.excerpt) + item.excerpt.length)}
                   </p>
                   <Link to={sourceLink(person.id, source)}>查看组会原文 ›</Link>
+                  {source.response && <p><b>{source.response.source}：</b>{source.response.text}</p>}
                 </Card>
               </div>
               <div className="gr-controls gr-end">
@@ -131,6 +132,7 @@ export function Advice({ person }: { person: GrowthPerson }) {
                     {s.text}”
                   </p>
                   <Link to={sourceLink(person.id, s)}>查看原文</Link>
+                  {s.response && <p><b>{s.response.source}：</b>{s.response.text}</p>}
                 </div>
               ))}
               {current.info && <p role="status">{current.info}</p>}
@@ -182,7 +184,7 @@ export function Advice({ person }: { person: GrowthPerson }) {
                           checked={approval === data.digest}
                           onChange={(e) => approve(e.target.checked ? data.digest : '')}
                         />
-                        同意仅本次将上述意见发送至 {data.target.destination}（{data.target.model}）
+                        同意本次将上述意见{current.sources.some(s => s.response) ? '及所列回应文字' : ''}发送至 {data.target.destination}（{data.target.model}）{data.batches > 1 ? `，共 ${data.batches} 批` : ''}。附件不随请求发送。
                       </label>
                       <button
                         disabled={a.busy || approval !== data.digest}

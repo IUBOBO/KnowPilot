@@ -18,7 +18,7 @@ import { absent, conflict, denied, field, invalid, peopleFor, personFor } from '
 import { modelTarget } from './target.ts';
 
 type Body = Record<string, unknown>;
-export function readEntries(db: Db, id: string): GrowthEntry[] {
+export function readEntries(db: Db, id: string, viewer?: { user: AuthUser; access: GrowthPerson['access'] }): GrowthEntry[] {
   const rows = db
     .prepare(
       'SELECT id,meeting_date AS date FROM growth_entries WHERE person_id=? ORDER BY meeting_date DESC,rowid DESC',
@@ -42,7 +42,7 @@ export function readEntries(db: Db, id: string): GrowthEntry[] {
         ? []
         : db
             .prepare(
-              'SELECT r.id,r.text,r.at,u.display_name AS by FROM growth_responses r JOIN users u ON u.id=r.actor WHERE entry_id=? ORDER BY r.at,r.rowid',
+              'SELECT r.id,r.text,r.at,r.actor,u.display_name AS by FROM growth_responses r JOIN users u ON u.id=r.actor WHERE entry_id=? AND NOT EXISTS(SELECT 1 FROM growth_response_withdrawals w WHERE w.response_id=r.id) ORDER BY r.at,r.rowid',
             )
             .all(entry)
             .map((r) => ({
@@ -50,6 +50,7 @@ export function readEntries(db: Db, id: string): GrowthEntry[] {
               text: String(r.text),
               at: String(r.at),
               by: String(r.by),
+              canWithdraw: viewer?.access === 'self' || (viewer?.access === 'admin' && viewer.user.id === r.actor),
               files: db
                 .prepare('SELECT id,name FROM growth_files WHERE response_id=? AND withdrawn=0')
                 .all(r.id!)
@@ -85,7 +86,7 @@ export function citations(db: Db, id: string, entries: string[]): GrowthCitation
       : [];
   });
 }
-export function bump(db: Db, id: string, entries: string[]) {
+export function bump(db: Db, id: string, entries: string[], responseId?: string) {
   const version = Number(
     db
       .prepare(
@@ -96,7 +97,7 @@ export function bump(db: Db, id: string, entries: string[]) {
   db.prepare(
     "UPDATE growth_advice SET state='outdated',lease=NULL,detail='已有更新的档案版本。' WHERE person_id=? AND state IN ('awaiting','running','queued','failed')",
   ).run(id);
-  const refs = citations(db, id, entries).map((s) => ({ entry: s.entry, revision: s.revision }));
+  const refs = citations(db, id, entries).map((s) => ({ entry: s.entry, revision: s.revision, responseId }));
   db.prepare('INSERT INTO growth_advice(person_id,version,state,refs,detail) VALUES(?,?,?,?,?)').run(
     id,
     version,
@@ -282,7 +283,21 @@ export function respond(db: Db, u: AuthUser, id: string, entry: string, text: un
       note,
     );
     if (file) saveFile(db, id, key, file);
-    return { id: key, version: bump(db, id, [entry]) };
+    return { id: key, version: bump(db, id, [entry], note ? key : undefined) };
+  });
+}
+export function withdrawResponse(db: Db, u: AuthUser, id: string, entry: string, key: string) {
+  return withWriteTransaction(db, () => {
+    const p = personFor(db, u, id);
+    if (!canActForGrowthStudent(p)) denied();
+    const row = db.prepare('SELECT r.actor FROM growth_responses r JOIN growth_entries e ON e.id=r.entry_id WHERE r.id=? AND e.id=? AND e.person_id=?').get(key, entry, id);
+    if (!row) absent();
+    if (p.access !== 'self' && row.actor !== u.id) denied();
+    const result = db.prepare('INSERT OR IGNORE INTO growth_response_withdrawals VALUES(?,?,?)').run(key, u.id, new Date().toISOString());
+    if (result.changes) {
+      db.prepare('UPDATE growth_files SET withdrawn=1 WHERE response_id=?').run(key);
+      bump(db, id, [entry]);
+    }
   });
 }
 export function resolveFile(db: Db, u: AuthUser, id: string, file: string, withdraw = false) {
