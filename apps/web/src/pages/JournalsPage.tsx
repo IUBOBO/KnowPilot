@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { JournalSummary } from '../components/JournalSummary.tsx';
+import { JournalMark, JournalMarkCredit } from '../components/JournalMark.tsx';
 import { PageTitle } from '../components/PageTitle.tsx';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -503,7 +504,7 @@ function JournalCard({
 
   return (
     <li className="card journal-item">
-      <span className="journal-cover" aria-hidden="true">{journal.name.slice(0, 1)}</span>
+      <JournalMark journal={journal} />
       <div className="journal-content">
       <p className="journal-head">
         <span className="journal-name">{journal.name}</span>
@@ -514,6 +515,7 @@ function JournalCard({
       <JournalSummary journal={journal} />
       <details className="journal-maintenance" open={openAdd}>
       <summary>期刊详情与维护</summary>
+      <JournalMarkCredit journal={journal} />
       {(journal.impactFactors ?? []).map(m=><p key={m.year} className="dim">{m.year} 年影响因子 {m.value} · 出处：{m.reference}</p>)}
       <p className="journal-head">
         {journal.issn !== null && journal.issn !== '' && (

@@ -364,8 +364,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .submissions-list-panel .sub-record { padding: 18px; border-radius: 12px; box-shadow: var(--shadow-card); }
 .submissions-list-panel .sub-record.is-expanded { border-color: var(--line-strong); }
 .sub-record-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.sub-journal-mark { display: grid; place-items: center; flex: 0 0 42px; width: 42px; height: 42px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-ink); font-size: .875rem; font-weight: 750; letter-spacing: -.03em; }
-.sub-record-identity { flex: 1 1 auto; min-width: 0; }
+.sub-record-identity { align-self: flex-start; flex: 1 1 auto; min-width: 0; }
 .submissions-list-panel .sub-title { margin: 0 0 7px; color: var(--ink); font-size: 1.0625rem; line-height: 1.4; font-weight: 750; }
 .sub-algorithm { color: var(--ink-3); font-size: .8125rem; font-weight: 450; }
 .sub-record-byline { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 16px; }
@@ -427,8 +426,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .journal-search-form { align-items: end; }
 .journal-search-form .field:first-child input { min-width: min(420px, 100%); }
 .journal-search-form .btn-outline { align-self: end; }
-.journal-item { display: flex; align-items: flex-start; gap: 16px; padding: 18px 20px; }
-.journal-cover { display: grid; place-items: center; width: 61px; height: 80px; flex: 0 0 61px; border-radius: 5px; background: linear-gradient(150deg, #102f36, #0b6067); color: #f7fafa; font-size: 2rem; font-weight: 700; font-family: Georgia, serif; box-shadow: 0 5px 13px #0d303123; }
+.journal-item { display: flex; align-items: flex-start; gap: 12px; padding: 18px; }
 .journal-content { flex: 1; min-width: 0; }
 .journal-name { color: var(--ink); font-size: 1.125rem; font-weight: 750; line-height: 1.4; }
 .journal-item .journal-head { align-items: center; gap: 7px 11px; margin-bottom: 9px; }
@@ -770,8 +768,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .hit-open { position: static; display: inline-block; margin: 11px 0 0 59px; transform: none; }
   .kb-list-search { width: 100%; }
   .kb-list-search input { width: 100%; }
-  .journal-item { gap: 11px; padding: 14px; }
-  .journal-cover { width: 43px; height: 60px; flex-basis: 43px; font-size: 1.35rem; }
+  .journal-item { padding: 14px; }
   .chunk-document-head { flex-wrap: wrap; }
   .chunk-download { margin-left: 56px; }
   .ask-form { flex-direction: column; align-items: stretch; }

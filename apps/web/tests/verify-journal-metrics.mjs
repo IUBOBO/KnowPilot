@@ -15,6 +15,7 @@ import {MIGRATIONS} from '../../server/src/db/migrations.ts';
 import {createSession, SESSION_COOKIE} from '../../server/src/auth/session.ts';
 import {insertSubmission} from '../../server/src/submissions/repo.ts';
 import {fixtureDeps,seedGrowth} from '../../../scripts/fixtures/growth/fixture.mjs';
+import {verifyJournalMarks} from './journal-marks-check.mjs';
 
 const root=await mkdtemp(join(tmpdir(),'kp-journal-v57-'));
 const oldPath=join(root,'before.sqlite'), prior=new DatabaseSync(oldPath);
@@ -90,7 +91,7 @@ try {
   const {items}=await (await api('submissions')).json();
   assert.equal(items.find(i=>i.title==='Synthetic Forest Survey').journalDetail.rankings.length,7);
   console.log('PASS v56 restore copy, upgrade, access rules, annual JIF zero/missing, name/ISSN/abbreviation, categories and source preservation');
-  if(process.argv.includes('--browser')){
+  if(process.argv.includes('--browser') || process.argv.includes('--marks')){
     const {chromium}=await import(pathToFileURL(resolve(process.env.KP_UI_PLAYWRIGHT)).href);
     const webRoot=fileURLToPath(new URL('../',import.meta.url)), dist=join(root,'dist');
     await build({root:webRoot,build:{outDir:dist},logLevel:'error'});
@@ -101,7 +102,7 @@ try {
     const baseURL='http://127.0.0.1:'+web.httpServer.address().port;
     browser=await chromium.launch({headless:true,executablePath:process.env.KP_UI_BROWSER||undefined});
     const shots=resolve(process.env.KP_JOURNAL_SHOTS ||join(root,'images'));await mkdir(shots,{recursive:true});
-    for(const width of [1280,360]) for(const theme of ['light','dark']){
+    if (process.argv.includes('--browser')) for(const width of [1280,360]) for(const theme of ['light','dark']){
       const ctx=await browser.newContext({baseURL,viewport:{width,height:900},colorScheme:theme});
       await ctx.addCookies([{name:SESSION_COOKIE,value:tokens.admin,url:baseURL}]);
       const page=await ctx.newPage();page.setDefaultTimeout(6000);
@@ -144,7 +145,11 @@ try {
       }
       await ctx.close();
     }
-    console.log('PASS desktop/mobile, light/dark, year selection, search and subject expansion; screenshots:',shots);
+    if (process.argv.includes('--browser')) console.log('PASS desktop/mobile, light/dark, year selection, search and subject expansion; screenshots:',shots);
+    if (process.argv.includes('--marks')) {
+      await verifyJournalMarks({browser,db,admin:ids.admin,token:tokens.admin,baseURL,
+        shots:process.env.KP_MARK_SHOTS || join(root,'marks')});
+    }
   }
 } finally {
   if(browser) await browser.close();

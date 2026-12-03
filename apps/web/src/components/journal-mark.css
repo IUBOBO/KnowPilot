@@ -1,0 +1,28 @@
+.journal-mark {
+  --mark-size: 54px;
+  --mark-color: var(--accent-ink);
+  display: grid;
+  place-items: center;
+  flex: 0 0 var(--mark-size);
+  align-self: flex-start;
+  width: var(--mark-size);
+  height: var(--mark-size);
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: 10px;
+  color: var(--mark-color);
+  background: color-mix(in srgb, var(--mark-color) 9%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--mark-color) 22%, var(--surface));
+}
+.journal-mark[data-kind="journal"] { background: #fff; border-color: var(--line); padding: 6px; }
+.journal-mark img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.journal-mark svg { display: block; width: 54%; height: 54%; }
+.journal-mark[data-kind="generic"] { --mark-color: var(--ink-3); }
+.journal-mark:is([data-subject="software"],[data-subject="ai"]) { --mark-color: light-dark(#7553a3,#c2a5e6); }
+.journal-mark:is([data-subject="computing"],[data-subject="telecom"]) { --mark-color: light-dark(#355d9e,#9dbfe9); }
+.journal-mark:is([data-subject="automation"],[data-subject="robotics"]) { --mark-color: light-dark(#99502f,#ebaa83); }
+.journal-mark:is([data-subject="sensing"],[data-subject="earth"]) { --mark-color: light-dark(#246951,#92cdb3); }
+.journal-mark-credit { font-size: .8rem; }
+@media (max-width: 760px) {
+  .journal-mark { --mark-size: 42px; border-radius: 8px; }
+}

@@ -1,0 +1,26 @@
+[
+  {
+    "name": "PeerJ Computer Science",
+    "issns": [
+      "2376-5992"
+    ],
+    "file": "peerj-computer-science.png",
+    "source": "https://peerj.com/about/press/",
+    "credit": "PeerJ",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  {
+    "name": "Journal of Statistical Software",
+    "issns": [
+      "1548-7660"
+    ],
+    "file": "journal-of-statistical-software.png",
+    "source": "https://www.jstatsoft.org/",
+    "assetUrl": "https://www.jstatsoft.org/plugins/themes/bootstrap3JSS/favicon/android-icon-192x192.png",
+    "sourceRepository": "https://github.com/retostauffer/bootstrap3JSS/tree/71f61cb1511920ae83085d5a56368ce3210ca3fe",
+    "license": "GPL-3.0",
+    "licenseUrl": "/journal-marks/JSS-COPYING.txt",
+    "credit": "Journal of Statistical Software, bootstrap3JSS; unmodified upstream artwork"
+  }
+]

@@ -1,4 +1,5 @@
 import { JournalSummary } from '../components/JournalSummary.tsx';
+import { JournalMark } from '../components/JournalMark.tsx';
 import { JournalNameField } from '../components/JournalNameField.tsx';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
@@ -867,6 +868,7 @@ function SubmissionItem({
   onDelete: () => void;
 }) {
   const journal = s.journal;
+  const journalDetail = journal ? s.journalDetail ?? {...journal, rankings: s.ranking ? [s.ranking] : []} : null;
 
   const [expanded, setExpanded] = useState(initialExpanded);
 
@@ -877,9 +879,7 @@ function SubmissionItem({
   return (
     <li className={`sub-item sub-record${expanded ? ' is-expanded' : ''}`} id={`submission-${s.id}`}>
       <div className="sub-record-head">
-        <span className="sub-journal-mark" aria-hidden="true">
-          {journalMonogram(journal?.name ?? '', journal?.abbr)}
-        </span>
+        <JournalMark journal={journalDetail} />
         <div className="sub-record-identity">
           <h3 className="sub-title">
             {s.title}
@@ -928,7 +928,7 @@ function SubmissionItem({
         </button>
       </div>
 
-      {journal && <JournalSummary journal={s.journalDetail ?? {...journal, rankings: s.ranking ? [s.ranking] : []}} />}
+      {journalDetail && <JournalSummary journal={journalDetail} />}
       <dl className="sub-record-facts">
         <div><dt>投稿轮次</dt><dd>第 {s.currentRoundNo} 次投稿</dd></div>
         <div><dt>投稿编号</dt><dd className="mono">{s.submissionNumber ?? '未记录'}</dd></div>
@@ -1085,15 +1085,6 @@ function statusTone(status: SubmissionStatus): string {
   if (status === 'accepted_pending' || status === 'published') return 'ok';
   if (status === 'rejected' || status === 'withdrawn') return 'err';
   return 'preparing';
-}
-
-/** 期刊的文字识别块只从已登记的名称或缩写生成，不冒充期刊官方标识。 */
-function journalMonogram(name: string, abbr: string | null | undefined): string {
-  const short = abbr?.replace(/[^\p{L}\p{N}]/gu, '');
-  if (short) return Array.from(short).slice(0, 2).join('').toUpperCase();
-  const words = name.match(/[A-Za-z]+/g);
-  if (words && words.length > 1) return words.slice(0, 2).map((word) => word[0]).join('').toUpperCase();
-  return Array.from(name.trim()).slice(0, 2).join('').toUpperCase() || '刊';
 }
 
 function trimmed(value: string | undefined): string | undefined {
