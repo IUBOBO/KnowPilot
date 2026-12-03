@@ -66,6 +66,7 @@ export function KnowledgePage() {
 
   /** 正在确认的批次。用 groupId 而不是布尔值：同一次只该有一组在动。 */
   const [busyGroup, setBusyGroup] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<KnowledgeEntry | null>(null);
   /** 确认整组的逐条回执。客户端只留最近一次的，重载列表时清掉 ——
    *  条目本身的新状态已经在列表里了，回执只是"刚才那一下各自成了什么"。 */
   const [confirmOutcome, setConfirmOutcome] = useState<{
@@ -180,15 +181,22 @@ export function KnowledgePage() {
     }
   }
 
-  async function onConfirmGroup(groupId: string) {
+  async function onConfirmGroup(groupId: string, entry?: KnowledgeEntry) {
     if (busyGroup !== null) return;
     setBusyGroup(groupId);
     try {
+      const path = `/api/v1/knowledge/groups/${encodeURIComponent(groupId)}/confirm`;
       const body = await apiPost<ConfirmKnowledgeGroupResponse>(
-        `/api/v1/knowledge/groups/${encodeURIComponent(groupId)}/confirm`,
-        { consentConfirmed: true },
+        entry === undefined ? path : path + '/' + encodeURIComponent(entry.id),
+        { consentConfirmed: true, ...(entry === undefined ? {} : { entryRevision: entry.note?.revision ?? 1 }) },
       );
       setConfirmOutcome({ groupId, results: body.results });
+      if (entry !== undefined) {
+        setConfirming(null);
+        const result = body.results[0];
+        if (result?.outcome === 'active') toast.ok(result.message);
+        else if (result !== undefined) toast.warn(result.message);
+      }
       await loadList();
     } catch (err) {
       // 整组的失败（404 / 网络）在这里说；单条的失败由回执逐条说。
@@ -409,12 +417,13 @@ export function KnowledgePage() {
                 key={g.groupId}
                 entries={g.entries}
                 consent={consent}
-                busy={busyGroup === g.groupId}
+                busy={busyGroup !== null}
                 outcome={confirmOutcome !== null && confirmOutcome.groupId === g.groupId ? confirmOutcome.results : null}
                 canActOn={canActOn}
                 canEdit={(entry) => entry.createdById !== null && entry.createdById === me}
                 onEditSaved={loadList}
-                onConfirm={() => void onConfirmGroup(g.groupId)}
+                onConfirm={listQuery.trim() ? undefined : () => void onConfirmGroup(g.groupId)}
+                onConfirmEntry={setConfirming}
                 onReject={(entry) => {
                   setRejectError(null);
                   setReason('');
@@ -432,6 +441,21 @@ export function KnowledgePage() {
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={confirming !== null}
+        title="确认此条知识入库？"
+        confirmLabel="确认入库"
+        busyLabel="正在入库…"
+        cancelLabel="返回草稿"
+        busy={busyGroup !== null}
+        danger={false}
+        onCancel={() => { if (busyGroup === null) setConfirming(null); }}
+        onConfirm={() => { if (confirming) void onConfirmGroup(confirming.groupId, confirming); }}
+      >
+        <p>通过核对后，这一条知识将加入知识库，供有权限的成员检索。</p>
+        {confirming !== null && <p className="kb-entry-body">{confirming.content}</p>}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={rejecting !== null}
@@ -524,6 +548,7 @@ function Batch({
   canEdit,
   onEditSaved,
   onConfirm,
+  onConfirmEntry,
   onReject,
   onWithdraw,
   onResubmit,
@@ -536,7 +561,8 @@ function Batch({
   canActOn: (entry: KnowledgeEntry) => boolean;
   canEdit: (entry: KnowledgeEntry) => boolean;
   onEditSaved: () => Promise<void>;
-  onConfirm: () => void;
+  onConfirm: (() => void) | undefined;
+  onConfirmEntry: (entry: KnowledgeEntry) => void;
   onReject: (entry: KnowledgeEntry) => void;
   onWithdraw: (entry: KnowledgeEntry) => void;
   onResubmit: (entry: KnowledgeEntry) => void;
@@ -552,7 +578,7 @@ function Batch({
       <div className="kb-group-head">
         <span className="kb-group-time mono">{first === undefined ? '' : fmtDateTime(first.observedAt)}</span>
         <span className="dim">这一批 {entries.length} 条</span>
-        {actionable.length > 0 && (
+        {actionable.length > 0 && onConfirm !== undefined && (
           <span className="kb-group-actions">
             <button type="button" className="link-btn" disabled={busy || !consent} onClick={onConfirm}>
               {busy ? '处理中…' : `确认整组（${actionable.length} 条）`}
@@ -561,8 +587,8 @@ function Batch({
         )}
       </div>
 
-      {actionable.length > 0 && !consent && (
-        <p className="dim kb-hint">勾选上方的确认后才能确认入库。</p>
+      {actionable.length > 0 && onConfirm !== undefined && !consent && (
+        <p className="dim kb-hint">勾选上方的确认后即可确认整组。</p>
       )}
 
       <ul className="kb-entries">
@@ -573,6 +599,7 @@ function Batch({
             canAct={canActOn(entry)}
             canEdit={canEdit(entry)}
             onEditSaved={onEditSaved}
+            onConfirm={busy ? undefined : () => onConfirmEntry(entry)}
             onReject={() => onReject(entry)}
             onWithdraw={() => onWithdraw(entry)}
             onResubmit={() => onResubmit(entry)}
@@ -591,6 +618,7 @@ function EntryRow({
   canAct,
   canEdit,
   onEditSaved,
+  onConfirm,
   onReject,
   onWithdraw,
   onResubmit,
@@ -600,6 +628,7 @@ function EntryRow({
   canAct: boolean;
   canEdit: boolean;
   onEditSaved: () => Promise<void>;
+  onConfirm: (() => void) | undefined;
   onReject: () => void;
   onWithdraw: () => void;
   onResubmit: () => void;
@@ -675,9 +704,10 @@ function EntryRow({
 
       <div className="kb-actions">
         {entry.status === 'proposed' && canAct && (
-          <button type="button" className="link-btn" onClick={onReject}>
-            驳回
-          </button>
+          <>
+            <button type="button" className="btn-primary btn-sm" disabled={onConfirm === undefined} onClick={onConfirm}>确认此条</button>
+            <button type="button" className="link-btn" onClick={onReject}>驳回</button>
+          </>
         )}
         {/* 动不了的不留一个点了必然 404 的按钮，而是说清**为什么动不了**：
             归属为 NULL 的历史条目没有提交人可问，只有审核者能处理。 */}
@@ -707,7 +737,7 @@ function EntryRow({
             <span className="dim kb-hint">已进索引，但这份文档没有切出可跳转的块。</span>
           ) : (
             <Link className="side-link" to={`/chunk/${entry.firstChunkId}`}>
-              查看入库的原文 →
+              查看已入库知识点 →
             </Link>
           ))}
 

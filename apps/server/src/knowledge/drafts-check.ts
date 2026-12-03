@@ -65,8 +65,11 @@ function ask(id: string, text: string, citationCount = 0) {
     usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 },
     warnings: [], answerPreview: text, userId: owner.id });
 }
-function confirm(groupId: string, who = ownerCookie) {
-  return request('/api/v1/knowledge/groups/' + groupId + '/confirm',who,{ consentConfirmed: true });
+function confirm(groupId: string, who = ownerCookie, entryId?: string, entryRevision?: number) {
+  const path = '/api/v1/knowledge/groups/' + groupId + '/confirm';
+  return request(entryId === undefined ? path : path + '/' + encodeURIComponent(entryId),who,{
+    consentConfirmed: true, ...(entryRevision === undefined ? {} : {entryRevision}),
+  });
 }
 async function itemList(who: string) {
   const result = await request('/api/v1/knowledge',who);
@@ -98,6 +101,10 @@ try {
   const answer = { kind: 'ask',id:'draft-ask-run',excerpt:askText } as const;
   const noteSource = { kind:'note',id:note.id,revision:note.revision } as const;
   const document = { kind:'document',id:documentId,chunkId:String(chunk.id),version:String(chunk.index_version) } as const;
+  const sourceHeading = '合成论文题名：多时相观测中的重复测量';
+  db.prepare('UPDATE doc_chunks SET page=1 WHERE id=?').run(document.chunkId);
+  db.prepare('INSERT INTO doc_chunks(id,doc_id,ordinal,text,text_seg,page,token_count,section_path) VALUES(?,?,1,?,?,1,20,?)')
+    .run('draft-title-chunk', documentId, sourceHeading+'\n只有作者可核对的相邻测试正文。', sourceHeading, JSON.stringify([sourceHeading]));
 
   const beforeCalls = modelCalls;
   assert.equal((await request('/api/v1/knowledge/drafts',null,{source:noteSource,consentConfirmed:true})).status,401);
@@ -111,7 +118,15 @@ try {
   assert.equal(modelCalls,beforeCalls);
   console.log('PASS consent, member/admin isolation, document membership, revision and inaccessible cited note without trace');
 
-  const generated = await Promise.all([manual,answer,noteSource,document].map((source) => draft(source)));
+  const generated = await Promise.all([manual,answer,noteSource,document].map((source) => draft(source,owner,
+    async (ctx,input) => {
+      const generated = await fakeGenerate(ctx,input);
+      if (source.kind !== 'document') return generated;
+      assert.deepEqual(input.documentContext,{title:'offline-draft.txt',page:1,heading:sourceHeading});
+      assert.equal(input.text,docText);
+      return { ...generated, drafts:[...generated.drafts,{...generated.drafts[0]!,kind:'lesson'}] };
+    },
+  )));
   for (const [index, source] of [manual,answer,noteSource,document].entries()) {
     const entry = generated[index]!.entries[0]!;
     assert.equal(entry.note?.draftSource?.kind,source.kind);
@@ -219,6 +234,42 @@ try {
   assert.ok(!(await itemList(ownerCookie)).some((entry)=>entry.content.includes('生成等待期间撤回')));
   console.log('PASS private reject remains invisible, revoked source redaction, generation failure retry and in-flight revocation');
 
+  async function verifySingleEntryAdmission() {
+    const documentBatch = generated[3]!;
+    const [selected, sibling] = documentBatch.entries;
+    assert(selected && sibling);
+    // Exercise existing drafts that pre-date the new display fields.
+    db.prepare("UPDATE knowledge_entries SET note=json_remove(note,'$.draftSource.documentContext') WHERE group_id=?").run(documentBatch.groupId);
+    const currentDocument = (await itemList(ownerCookie)).find(entry=>entry.id===selected.id)?.note?.draftSource;
+    assert(currentDocument?.kind==='document');
+    assert.deepEqual(currentDocument.documentContext,{title:'offline-draft.txt',page:1,heading:sourceHeading});
+    for (const who of [outsiderCookie,reviewerCookie]) {
+      assert.equal((await confirm(documentBatch.groupId,who,selected.id)).status,404);
+      assert.equal((await itemList(who)).some(entry=>entry.id===selected.id),false);
+    }
+    assert.equal((await confirm(documentBatch.groupId,ownerCookie,longDraft.id)).status,404);
+    assert.equal((await confirm(documentBatch.groupId,ownerCookie,' invalid ID ')).status,400);
+    for (const entry of [selected,sibling]) assert.equal(findById(db,entry.id)?.status,'proposed');
+    const staleConfirmation = await confirm(documentBatch.groupId,ownerCookie,selected.id,2);
+    assert.equal((await staleConfirmation.json() as ConfirmKnowledgeGroupResponse).results[0]?.outcome,'skipped');
+    assert.equal(findById(db,selected.id)?.status,'proposed');
+    const one = await confirm(documentBatch.groupId,ownerCookie,selected.id,1);
+    assert.equal(one.status,200);
+    const receipt = (await one.json() as ConfirmKnowledgeGroupResponse).results;
+    assert.deepEqual(receipt.map(item=>[item.entryId,item.outcome]),[[selected.id,'active']]);
+    const published = findById(db,selected.id)!;
+    assert.equal(findById(db,sibling.id)?.status,'proposed');
+    const indexed = db.prepare('SELECT group_concat(text) AS body FROM doc_chunks WHERE doc_id=?').get(published.documentId)?.body;
+    assert.equal(typeof indexed,'string');
+    assert.match(String(indexed),/offline-draft\.txt/);
+    assert.ok(String(indexed).includes(sourceHeading));
+    assert.ok(!String(indexed).includes('相邻测试正文'));
+    const replay = await confirm(documentBatch.groupId,ownerCookie,selected.id);
+    assert.equal((await replay.json() as ConfirmKnowledgeGroupResponse).results[0]?.outcome,'skipped');
+    assert.equal(findById(db,sibling.id)?.status,'proposed');
+    console.log('PASS single-entry authorization, siblings untouched, legacy source context and searchable publication');
+  }
+
   const stagedTitle = '离线暫停发布可见性探针';
   const staged = await prepareDocumentUpload(config,{
     file: new File([stagedTitle],'paused.txt',{type:'text/plain'}),
@@ -303,6 +354,8 @@ try {
   assert.ok(Number(quantities()[2])>Number(beforePublication[2]));
   assert.equal((await request('/api/v1/documents/' + restoredPublication.documentId + '/file',outsiderCookie)).status,200);
   console.log('PASS actual write and deferred COMMIT failures roll back doc/FTS/entry and remove staged and promoted files before retry');
+  db.prepare("UPDATE documents SET status='ready' WHERE id=?").run(documentId);
+  await verifySingleEntryAdmission();
 } finally {
   db.close();
   rmSync(root,{recursive:true,force:true});

@@ -325,6 +325,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .ask-history-pagination { display: flex; justify-content: center; align-items: center; gap: 14px; margin-top: 16px; }
 
 /* 知识沉淀：输入长度、条目状态和批次确认始终可见。 */
+.kb-draft-source { margin: 8px 0; padding: 8px 11px; background: var(--surface-2); border-radius: 6px; overflow-wrap: anywhere; }
+.kb-draft-source p { margin: 0; font-size: .8125rem; }
+.kb-draft-source p + p { margin-top: 4px; }
 .kb-form textarea { min-height: 128px; padding: 13px 15px; resize: vertical; }
 .kb-form textarea, .kb-draft-editor textarea { font-size: var(--reading-size); line-height: var(--reading-leading); }
 .kb-draft-editor { display: grid; gap: .625rem; margin-block: .875rem; }

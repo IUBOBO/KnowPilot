@@ -270,6 +270,7 @@ export const ROUTE_PERMISSIONS: readonly RoutePermission[] = [
   { method: 'GET', path: '/api/v1/knowledge/review/:id/source/file', rule: 'knowledge.review' },
   // 确认整组：提交人（owner）或有 review 权限的人都可，owner 判在 handler 里。
   { method: 'POST', path: '/api/v1/knowledge/groups/:groupId/confirm', rule: 'knowledge.submit' },
+  { method: 'POST', path: '/api/v1/knowledge/groups/:groupId/confirm/:entryId', rule: 'knowledge.submit' },
   // 驳回单条：同上，owner-or-review 判在 handler 里。
   { method: 'POST', path: '/api/v1/knowledge/:id/reject', rule: 'knowledge.submit' },
   // 撤回一条已生效的知识：同上，owner-or-review 判在 handler 里。

@@ -7,7 +7,7 @@ import {
 import type { Db } from '../db/index.ts';
 import { getChunkContext } from '../documents/repo.ts';
 import { generateDrafts, type KnowledgeDeps } from './generate.ts';
-import { draftFingerprint, parseDraftSource, readDraftText, resolveDraftSource, revalidateDraftOrigin } from './draft-source.ts';
+import { draftFingerprint, parseDraftSource, readDraftText, resolveDraftSource, revalidateDraftOrigin, withDraftDocumentContext } from './draft-source.ts';
 import { findById, insertEntries, listByGroup, updateDraftContent } from './repo.ts';
 import type { DraftInput } from './tools.ts';
 
@@ -65,7 +65,7 @@ export async function createKnowledgeDrafts(
 ): Promise<CreateKnowledgeDraftsResponse> {
   if (!hasPermission(user.role, 'knowledge.submit')) throw new AppError('permission_denied', '当前账号无权生成知识草稿。');
   if (body.consentConfirmed !== true) throw new AppError('invalid_argument', '请先确认将本次素材发送至云端模型处理。');
-  const origin = resolveDraftSource(deps.db, user, parseDraftSource(body.source, body.text));
+  const origin = withDraftDocumentContext(deps.db, resolveDraftSource(deps.db, user, parseDraftSource(body.source, body.text)));
   const groupId = 'draft-' + draftFingerprint(user.id, origin.kind, origin.id, origin.version,
     origin.kind === 'document' ? origin.chunkId : '',
     origin.kind === 'note' && origin.selection !== undefined ? JSON.stringify(origin.selection) : '', origin.excerpt);
@@ -77,6 +77,7 @@ export async function createKnowledgeDrafts(
   return withKnowledgeDraftMutation(deps.db, groupId, async () => {
     const out = await generate(deps, {
       text: origin.excerpt, sourceKind: origin.kind, userId: user.id, ...(requestId === undefined ? {} : { requestId }),
+      ...(origin.kind !== 'document' || origin.documentContext === undefined ? {} : { documentContext: origin.documentContext }),
     });
     revalidateDraftOrigin(deps.db, origin);
     const candidates = out.drafts.filter((draft) =>
@@ -100,6 +101,13 @@ export function assertKnowledgeDraftSource(db: Db, entry: KnowledgeEntry): void 
   if (origin === undefined) return;
   if (origin.by !== entry.createdById) throw new AppError('not_found', '无法读取草稿来源。');
   revalidateDraftOrigin(db, origin);
+}
+
+/** Enrich legacy drafts from the verified current document, without modifying the saved draft. */
+export function attachDraftDocumentContext(db: Db, entry: KnowledgeEntry): KnowledgeEntry {
+  const origin = entry.note?.draftSource;
+  if (origin?.kind !== 'document') return entry;
+  return { ...entry, note: { ...entry.note, draftSource: withDraftDocumentContext(db, origin) } };
 }
 
 export function assertKnowledgeDraftReady(db: Db, entry: KnowledgeEntry): void {
@@ -177,7 +185,9 @@ export function presentKnowledgeEntry(entry: KnowledgeEntry, viewer: AuthUser | 
     if (!(error instanceof AppError)) throw error;
     sourceAvailable = false;
   }
-  if (sourceAvailable && entry.createdById === viewer?.id) return entry;
+  if (sourceAvailable && entry.createdById === viewer?.id) {
+    return db === undefined ? entry : attachDraftDocumentContext(db, entry);
+  }
   const { draftSource: _, draftDetails, lifecycle, reviewSubmission: _submission, ...remaining } = entry.note;
   const hideContent = !sourceAvailable && entry.status !== 'active';
   return {

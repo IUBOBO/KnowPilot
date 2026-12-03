@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   KNOWLEDGE_CLAIM_LABELS, KNOWLEDGE_KINDS, KNOWLEDGE_KIND_LABELS, KNOWLEDGE_MAX_INPUT_CHARS,
   type KnowledgeEntry, type KnowledgeKind,
@@ -11,15 +12,25 @@ const SOURCE_LABELS = { manual: '手动输入', ask: '问答选段', note: '研�
 export function DraftProvenance({ entry }: { entry: KnowledgeEntry }) {
   const origin = entry.note?.draftSource;
   const details = entry.note?.draftDetails;
+  const context = origin?.kind === 'document' ? origin.documentContext : undefined;
   if (origin === undefined && details === undefined) return null;
-  return <details className="kb-note">
+  return <>
+    {context !== undefined && origin?.kind === 'document' && <div className="kb-draft-source">
+      {context.heading && context.heading !== context.title && <p><strong>原文标题或章节</strong> {context.heading}</p>}
+      <p><strong>原资料</strong> {context.title}
+        {context.page !== null && <> · 第 {context.page} 页</>}
+        {' · '}<Link to={'/chunk/' + encodeURIComponent(origin.chunkId)}>查看原文上下文</Link>
+      </p>
+    </div>}
+    <details className="kb-note">
     <summary>{origin === undefined ? '来源摘要' : SOURCE_LABELS[origin.kind]}
       {details === undefined ? '' : ' · ' + KNOWLEDGE_CLAIM_LABELS[details.claim]}</summary>
     {origin !== undefined && <>
       {origin.kind === 'ask' && origin.excerptVerification === 'submitted' &&
         <p>摘录由作者提交，原答复未独立核验。</p>}
-      <p>来源 {origin.kind === 'manual' ? origin.id.slice(0, 12) : origin.id}
-        {origin.kind === 'document' ? ' · 段落 ' + origin.chunkId : ''}</p>
+      {origin.kind === 'document' && context === undefined && <p>
+        <Link to={'/chunk/' + encodeURIComponent(origin.chunkId)}>查看原文上下文</Link>
+      </p>}
       <p>来源版本 {origin.version.length > 40 ? origin.version.slice(0, 12) : origin.version}</p>
       <blockquote>{origin.excerpt}</blockquote>
     </>}
@@ -28,7 +39,8 @@ export function DraftProvenance({ entry }: { entry: KnowledgeEntry }) {
     {details?.conditions !== undefined && <p>适用条件：{details.conditions}</p>}
     {details?.tags !== undefined && <p>标签：{details.tags.join('、')}</p>}
     {details?.claim === 'unclassified' && <p>支持依据不足。请先编辑并补充你能确认的内容，再提交入库。</p>}
-  </details>;
+    </details>
+  </>;
 }
 
 export function DraftEditor({ entry, onSaved }: { entry: KnowledgeEntry; onSaved: () => Promise<void> }) {

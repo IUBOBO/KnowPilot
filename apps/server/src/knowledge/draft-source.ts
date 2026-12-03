@@ -5,6 +5,7 @@ import {
 } from '@knowpilot/shared';
 import { findUserById, toAuthUser } from '../auth/users.ts';
 import type { Db } from '../db/index.ts';
+import { parseSectionPath } from '../documents/repo.ts';
 import { readAskNoteSources, readResearchNote } from '../research-notes/repo.ts';
 import { presentNoteSource, presentResearchNote } from '../research-notes/service.ts';
 
@@ -171,4 +172,35 @@ export function revalidateDraftOrigin(db: Db, origin: KnowledgeDraftOrigin): voi
       break;
   }
   if (version !== origin.version) return changed();
+}
+
+/** Call only after resolving or revalidating the source against the owner's permissions. */
+export function withDraftDocumentContext(db: Db, origin: KnowledgeDraftOrigin): KnowledgeDraftOrigin {
+  if (origin.kind !== 'document') return origin;
+  const source = db.prepare(`
+    SELECT d.title, c.page, c.ordinal, c.section_path
+    FROM documents d JOIN doc_chunks c ON c.doc_id=d.id
+    WHERE d.id=? AND c.id=?
+  `).get(origin.id, origin.chunkId) as { title: string; page: number | null; ordinal: number; section_path: string | null } | undefined;
+  if (!source) return unavailable();
+
+  let heading = parseSectionPath(source.section_path).at(-1);
+  // A PDF footer can be extracted ahead of the title. Use the adjacent block's
+  // first line only when the parser also identified it as a top-level heading.
+  if (!heading && source.page === 1 && source.ordinal === 0) {
+    const next = db.prepare(`
+      SELECT text, section_path FROM doc_chunks
+      WHERE doc_id=? AND page=1 AND ordinal=1
+    `).get(origin.id) as { text: string; section_path: string | null } | undefined;
+    if (next) {
+      const path = parseSectionPath(next.section_path);
+      if (path.length === 1 && next.text.split('\n',1)[0]?.trim() === path[0]) heading = path[0];
+    }
+  }
+
+  return { ...origin, documentContext: {
+    title: source.title,
+    page: source.page,
+    ...(heading ? { heading } : {}),
+  } };
 }

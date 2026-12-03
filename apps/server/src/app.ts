@@ -337,7 +337,8 @@ import {
   ignoreDiscovery, listDiscoveries, recordAskDiscovery, recordDiscovery, recordDocumentDiscovery, setDiscoveryEnabled,
 } from './knowledge/discovery.ts';
 import {
-  assertKnowledgeDraftReady, assertKnowledgeDraftSource, createKnowledgeDrafts, editKnowledgeDraft, inspectReviewSource, presentKnowledgeEntry,
+  assertKnowledgeDraftReady, assertKnowledgeDraftSource, attachDraftDocumentContext,
+  createKnowledgeDrafts, editKnowledgeDraft, inspectReviewSource, presentKnowledgeEntry,
   withKnowledgeDraftMutation,
 } from './knowledge/drafts.ts';
 import {
@@ -3576,9 +3577,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
     } satisfies ListKnowledgeEntriesResponse);
   });
 
-  // 确认整组。**逐条处理、逐条如实汇报**（照 organize/execute.ts 的部分失败姿态）：
-  // 一组里某条撞上冲突或已被处理，不该让整组回滚 —— 用户会以为什么都没成。
-  app.post('/api/v1/knowledge/groups/:groupId/confirm', async (c) => {
+  // 单条和整组共用发布逻辑。整组逐条处理并返回各自的结果。
+  async function confirmKnowledge(c: Context<Env>) {
     const body = await readJsonObject(c);
     if (body['consentConfirmed'] !== true) {
       throw new AppError(
@@ -3590,7 +3590,16 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
 
-    const groupId = c.req.param('groupId');
+    const groupId = c.req.param('groupId')!;
+    const entryId = c.req.param('entryId');
+    const entryRevision = body['entryRevision'];
+    if (entryId !== undefined && !/^[\w.-]{1,160}$/u.test(entryId)) {
+      throw new AppError('invalid_argument', '请选择有效的知识条目。');
+    }
+    if (entryRevision !== undefined && (entryId === undefined || typeof entryRevision !== 'number' ||
+      !Number.isSafeInteger(entryRevision) || entryRevision < 1)) {
+      throw new AppError('invalid_argument', '请选择有效的草稿版本。');
+    }
     const canReview = hasPermission(user.role, 'knowledge.review');
     const all = listByGroup(deps.db, groupId);
 
@@ -3598,7 +3607,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
     //   groupId 会收到 200 + 一串 skipped，等于**确认了这个批次号存在**。
     //   所以不可见的整组一律按"不存在"处理（404），与 code-assets 的
     //   assertCanWriteAsset 是同一条不泄露存在性的做法。
-    const visible = all.filter((e) => e.createdById === user.id || (canReview && e.note?.draftSource === undefined));
+    const visible = all.filter((e) => (entryId === undefined || e.id === entryId) &&
+      (e.createdById === user.id || (canReview && e.note?.draftSource === undefined)));
     if (visible.length === 0) {
       throw new AppError('not_found', '没有这一组待确认的知识草案。');
     }
@@ -3607,14 +3617,19 @@ export function createApp(deps: AppDeps): Hono<Env> {
     for (const candidate of visible) {
       try {
         await withKnowledgeDraftMutation(deps.db, candidate.id, async () => {
-          const entry = findEntry(deps.db, candidate.id);
-          if (entry === null || entry.status !== 'proposed') {
-            const message = entry === null ? '这条草稿已不存在。'
-              : `这条已经是「${KNOWLEDGE_STATUS_LABELS[entry.status]}」，不用再确认。`;
+          const saved = findEntry(deps.db, candidate.id);
+          if (saved === null || saved.status !== 'proposed') {
+            const message = saved === null ? '这条草稿已不存在。'
+              : `这条已经是「${KNOWLEDGE_STATUS_LABELS[saved.status]}」，不用再确认。`;
             results.push({ entryId: candidate.id, outcome: 'skipped', message });
             return;
           }
-          assertKnowledgeDraftReady(deps.db, entry);
+          if (entryRevision !== undefined && (saved.note?.revision ?? 1) !== entryRevision) {
+            results.push({ entryId: saved.id, outcome: 'skipped', message: '草稿已更新，请核对最新内容后重新确认。' });
+            return;
+          }
+          assertKnowledgeDraftReady(deps.db, saved);
+          const entry = attachDraftDocumentContext(deps.db, saved);
           const { check, lifecycle, vectorRevision } = await checkDraftPublication(deps.db, deps.config, user, entry);
           assertKnowledgeDraftReady(deps.db, entry);
           if (check.kind === 'conflict') {
@@ -3668,7 +3683,9 @@ export function createApp(deps: AppDeps): Hono<Env> {
     }
 
     return c.json({ results } satisfies ConfirmKnowledgeGroupResponse);
-  });
+  }
+  app.post('/api/v1/knowledge/groups/:groupId/confirm', confirmKnowledge);
+  app.post('/api/v1/knowledge/groups/:groupId/confirm/:entryId', confirmKnowledge);
 
   // 审核队列只显示主动提交的冲突条目。响应带上当前阈值 ——
   // 界面必须说清"≥ 多少会挂起"，否则用户不知道一条为什么被拦下。
