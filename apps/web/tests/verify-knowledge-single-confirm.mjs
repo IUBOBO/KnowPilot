@@ -261,11 +261,20 @@ try {
   const docs = page.locator('.document-table');
   const original = docs.getByRole('row').filter({hasText:'示例期刊稿件.txt'});
   await original.getByRole('button',{name:'删除',exact:true}).waitFor();
+  assert(await docs.evaluate(el=>el.getBoundingClientRect().width <= el.parentElement.clientWidth + 1),
+    '桌面文档表必须完整显示操作列');
   for (const metric of await original.locator('.document-metric').all()) {
     assert.equal(await metric.evaluate(el=>getComputedStyle(el).whiteSpace),'nowrap');
   }
   const generated = docs.getByRole('row').filter({has:page.getByRole('link',{name:'知识撤回',exact:true})}).first();
   await generated.waitFor();
+  await generated.getByText('沉淀知识点',{exact:true}).waitFor();
+  assert.equal(await generated.getByText('知识沉淀',{exact:true}).count(),0);
+  assert(await generated.evaluate(row=>{
+    const {y,height} = row.querySelector('.document-material').getBoundingClientRect();
+    const status = row.querySelector('.pill').getBoundingClientRect();
+    return Math.abs(y+height/2-status.y-status.height/2) <= 2;
+  }),'材料名称与状态须在同一水平线上');
   for (const row of [original, generated]) {
     const controls = await row.locator('.document-row-actions > *').evaluateAll(items =>
       items.map(item => ({width:Math.round(item.getBoundingClientRect().width),

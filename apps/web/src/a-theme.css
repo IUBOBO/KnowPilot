@@ -110,14 +110,15 @@ h1 { color: var(--ink); font-size: clamp(1.65rem, 1.2rem + 0.8vw, 1.95rem); font
 .rail-doc-title .file-type-icon { width: 15px; height: 15px; margin-right: 5px; vertical-align: -2px; }
 .docs-table-scroll { max-width: 100%; overflow-x: auto; }
 .docs-table-scroll .table { min-width: 860px; }
-.document-table th:first-child { min-width: 250px; }
+.document-table th:first-child { min-width: 230px; }
 .docs-table-scroll .empty { min-width: 0; }
-.document-table :is(th, td) { padding-inline: 12px; }
+.document-table :is(th, td) { padding-inline: 9px; }
 .document-table th:not(:first-child):not(.document-actions-column) { width: 1%; }
 .document-table tbody td { vertical-align: middle; }
 .document-table td:not(:first-child) { white-space: nowrap; }
 .document-table tbody tr:focus-within { background: var(--surface-2); }
 .document-table .doc-title { color: var(--ink); font-size: .9375rem; font-weight: 700; line-height: 1.45; }
+.document-material { color: var(--ink-2); font-size: .875rem; font-weight: 550; }
 .document-table .doc-file-name {
   margin: 4px 0 0 23px;
   color: var(--ink-3);
@@ -127,7 +128,7 @@ h1 { color: var(--ink); font-size: clamp(1.65rem, 1.2rem + 0.8vw, 1.95rem); font
 .document-table .document-metric { text-align: end; font-variant-numeric: tabular-nums; }
 .document-table .record-date-value { font-size: .8125rem; }
 .document-uploader { display: block; max-width: 7em; overflow: hidden; text-overflow: ellipsis; }
-.document-actions-column { width: 11.25rem; }
+.document-actions-column { width: 10.625rem; }
 .row-actions.document-row-actions { gap: 6px; }
 .document-row-actions .link-btn {
   inline-size: 5.125rem;

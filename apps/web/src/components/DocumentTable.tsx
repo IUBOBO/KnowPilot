@@ -129,17 +129,9 @@ function DocumentRow({ doc, busy, canReindex, onReindex, onDelete }: {
         <DocumentParsingNotice parsing={parsing} compact={!doc.ingestNote} />
       </td>
       <td>
-        {MATERIAL_LABELS[doc.material]}
-        {/* 知识确认入库时也会物化成一份 material='knowledge' 的文档，
-            与用户**自己上传**的知识点文档在列表里长得一模一样。不标出来的话，
-            两种来源就分不清了（一个能撤回、一个不能）。 */}
-        {doc.knowledgeEntryId !== null && (
-          <div style={{ marginTop: 6 }}>
-            <span className="pill" title="由知识沉淀确认后生成，不是直接上传的材料">
-              知识沉淀
-            </span>
-          </div>
-        )}
+        <span className="document-material">
+          {doc.knowledgeEntryId !== null ? '沉淀知识点' : MATERIAL_LABELS[doc.material]}
+        </span>
       </td>
       <td>
         <span className={`pill ${parsing.status === '已就绪' ? 'ok' : parsing.tone}`}>{parsing.status}</span>
