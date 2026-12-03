@@ -264,6 +264,7 @@ export const ROUTE_PERMISSIONS: readonly RoutePermission[] = [
   { method: 'POST', path: '/api/v1/knowledge/discovery/:id/ignore', rule: 'knowledge.submit' },
   { method: 'POST', path: '/api/v1/knowledge/drafts', rule: 'knowledge.submit' },
   { method: 'PATCH', path: '/api/v1/knowledge/:id/draft', rule: 'knowledge.submit' },
+  { method: 'GET', path: '/api/v1/knowledge/:id/draft/evidence', rule: 'knowledge.submit' },
   // 审核队列：只有 review 者进得来（队列里是**所有人**的待确认/冲突条目）。
   { method: 'GET', path: '/api/v1/knowledge/review', rule: 'knowledge.review' },
   { method: 'GET', path: '/api/v1/knowledge/review/:id/source', rule: 'knowledge.review' },

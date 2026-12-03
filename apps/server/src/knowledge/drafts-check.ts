@@ -243,7 +243,13 @@ try {
     const currentDocument = (await itemList(ownerCookie)).find(entry=>entry.id===selected.id)?.note?.draftSource;
     assert(currentDocument?.kind==='document');
     assert.deepEqual(currentDocument.documentContext,{title:'offline-draft.txt',page:1,heading:sourceHeading});
+    const evidencePath = '/api/v1/knowledge/'+selected.id+'/draft/evidence?revision=1';
+    const preview = await request(evidencePath,ownerCookie);
+    assert.equal(preview.status,200);
+    assert.equal(preview.headers.get('cache-control'),'private, no-store');
+    assert.equal((await preview.json() as {excerpt:string | null}).excerpt,selected.content);
     for (const who of [outsiderCookie,reviewerCookie]) {
+      assert.equal((await request(evidencePath,who)).status,404);
       assert.equal((await confirm(documentBatch.groupId,who,selected.id)).status,404);
       assert.equal((await itemList(who)).some(entry=>entry.id===selected.id),false);
     }
@@ -272,6 +278,10 @@ try {
     const documentEditPath = '/api/v1/knowledge/' + sibling.id + '/draft';
     const rewrite = {revision:1,kind:'fact',content:'这篇合成论文记录了多时相观测中的重复测量。'};
     assert.equal((await request(documentEditPath,ownerCookie,rewrite,'PATCH')).status,200);
+    assert.equal((await request(documentEditPath+'/evidence?revision=1',ownerCookie)).status,409);
+    const unmatched = await request(documentEditPath+'/evidence?revision=2',ownerCookie);
+    assert.equal(unmatched.status,200);
+    assert.deepEqual(await unmatched.json(),{title:'offline-draft.txt',page:1,excerpt:null,before:currentDocument.excerpt,after:''});
     const blocked = await confirm(documentBatch.groupId,ownerCookie,sibling.id,2);
     assert.match((await blocked.json() as ConfirmKnowledgeGroupResponse).results[0]?.message ?? '',/仍需补充原文依据/);
     assert.equal(findById(db,sibling.id)?.note?.draftDetails?.claim,'unclassified');
@@ -289,6 +299,12 @@ try {
     const updated = findById(db,sibling.id)!;
     assert.equal(updated.note?.draftDetails?.evidenceCheckedByAuthor,undefined);
     assert.throws(()=>assertKnowledgeDraftReady(db,updated),/需补充原文依据/);
+    db.prepare('UPDATE documents SET index_version=index_version+1 WHERE id=?').run(documentId);
+    try {
+      assert.equal((await request(documentEditPath+'/evidence?revision=4',ownerCookie)).status,409);
+    } finally {
+      db.prepare('UPDATE documents SET index_version=index_version-1 WHERE id=?').run(documentId);
+    }
     console.log('PASS document rewrite needs matched evidence and explicit author review; same-page quote supported; later edits reopen review');
   }
 

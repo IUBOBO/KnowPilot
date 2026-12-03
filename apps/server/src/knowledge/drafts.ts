@@ -3,10 +3,11 @@ import {
   AppError, KNOWLEDGE_KINDS, KNOWLEDGE_MAX_INPUT_CHARS, KNOWLEDGE_MAX_EVIDENCE_CHARS,
   KNOWLEDGE_MIN_INPUT_CHARS, hasPermission, needsDraftDocumentEvidence,
   type AuthUser, type CreateKnowledgeDraftsResponse, type KnowledgeDraftDetails,
-  type ChunkContextResponse, type KnowledgeDraftOrigin, type KnowledgeEntry, type KnowledgeReviewSource,
+  type ChunkContextResponse, type KnowledgeDraftEvidencePreview, type KnowledgeDraftOrigin, type KnowledgeEntry, type KnowledgeReviewSource,
 } from '@knowpilot/shared';
 import type { Db } from '../db/index.ts';
 import { getChunkContext } from '../documents/repo.ts';
+import { previewDraftEvidence } from './draft-evidence.ts';
 import { generateDrafts, type KnowledgeDeps } from './generate.ts';
 import { draftFingerprint, parseDraftSource, readDraftText, resolveDraftSource, revalidateDraftOrigin, withDraftDocumentContext } from './draft-source.ts';
 import { findById, insertEntries, listByGroup, updateDraftContent } from './repo.ts';
@@ -130,6 +131,26 @@ function normalizeEvidence(value: string): string {
   return value.trim().replace(/\s+/gu, '');
 }
 
+function currentDocumentContext(db: Db, origin: Extract<KnowledgeDraftOrigin, { kind: 'document' }>) {
+  const context = getChunkContext(db,origin.chunkId);
+  return context?.document.id === origin.id && context.archivedIndexVersion === undefined ? context : null;
+}
+
+export function readDraftEvidence(
+  db: Db, user: AuthUser, id: string, revision: string | undefined,
+): KnowledgeDraftEvidencePreview {
+  const entry = findById(db,id);
+  const origin = entry?.note?.draftSource;
+  if (entry?.createdById !== user.id || entry.status !== 'proposed' || origin?.kind !== 'document') {
+    throw new AppError('not_found','没有这条可核对原文的草稿。');
+  }
+  if (revision !== String(entry.note?.revision ?? 1)) return contention();
+  assertKnowledgeDraftSource(db,entry);
+  const context = currentDocumentContext(db,origin);
+  if (!context) throw new AppError('not_found','草稿的原文当前无法读取。');
+  return previewDraftEvidence(context,entry);
+}
+
 function documentEvidence(db: Db, origin: Extract<KnowledgeDraftOrigin, { kind: 'document' }>, raw: unknown): string {
   if (typeof raw !== 'string' || raw.length > KNOWLEDGE_MAX_EVIDENCE_CHARS ||
       normalizeEvidence(raw).length < KNOWLEDGE_MIN_INPUT_CHARS) {
@@ -137,9 +158,8 @@ function documentEvidence(db: Db, origin: Extract<KnowledgeDraftOrigin, { kind: 
   }
   const excerpt = normalizeEvidence(raw);
   if (normalizeEvidence(origin.excerpt).includes(excerpt)) return raw.trim();
-  const context = getChunkContext(db, origin.chunkId);
-  if (context?.document.id === origin.id && context.archivedIndexVersion === undefined &&
-      normalizeEvidence(context.siblings.map(chunk => chunk.text).join('\n')).includes(excerpt)) return raw.trim();
+  const context = currentDocumentContext(db,origin);
+  if (context && normalizeEvidence(context.siblings.map(chunk => chunk.text).join('\n')).includes(excerpt)) return raw.trim();
   throw new AppError('invalid_argument', '这段摘录无法逐字匹配原资料的引用段落或同页正文。请打开原文，复制相关句子再试。');
 }
 

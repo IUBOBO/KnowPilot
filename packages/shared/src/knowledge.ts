@@ -181,6 +181,14 @@ export interface KnowledgeDraftDocumentContext {
   heading?: string;
 }
 
+export interface KnowledgeDraftEvidencePreview {
+  title: string;
+  page: number | null;
+  excerpt: string | null;
+  before: string;
+  after: string;
+}
+
 export type KnowledgeDraftOrigin = {
   schemaVersion: 1;
   id: string;

@@ -360,6 +360,22 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .kb-status-line { margin: 6px 0; font-size: .8125rem; color: var(--warn-ink); }
 .kb-evidence-notice { margin: 6px 0 9px; padding: 7px 10px; color: var(--warn-ink); font-size: .8125rem; animation: none; }
 .kb-evidence-fields { margin: 9px 0 12px; padding: 10px; background: var(--surface-2); border-radius: 6px; }
+.kb-evidence-source { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; overflow-wrap: anywhere; }
+.kb-evidence-source a { color: var(--accent-ink); }
+.kb-evidence-context {
+  max-block-size: 10rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: .8125rem;
+  line-height: 1.55;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+}
+.kb-evidence-context mark { color: var(--warn-ink); background: var(--warn-soft); }
 .kb-evidence-check { display: flex; align-items: baseline; gap: 8px; }
 .kb-entry-confirm-problem { margin: 8px 0; }
 .kb-entry-confirm-problem > p { margin: 0; }

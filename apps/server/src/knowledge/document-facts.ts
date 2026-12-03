@@ -17,6 +17,26 @@ function bracketedGrantIds(text: string): string[] {
     ([,id]) => id!).filter(id => /[A-Z]/u.test(id) && /\d/u.test(id)))];
 }
 
+type DocumentFactAnchor = { kind: 'contact' | 'funding'; value: string };
+
+export function documentFactAnchor(raw: string): DocumentFactAnchor | undefined {
+  const content = normalizeKnowledge(raw);
+  const addresses = [...new Set(content.match(emails) ?? [])];
+  const hasFunding = fundingMarker.test(content);
+  const hasContact = contactMarker.test(content);
+  if (hasContact && !hasFunding && addresses.length === 1) return {kind:'contact',value:addresses[0]!};
+  if (hasFunding && !hasContact && addresses.length === 0 && !exclusiveFunding.test(content)) {
+    const ids = bracketedGrantIds(content);
+    if (ids.length === 1) return {kind:'funding',value:ids[0]!};
+  }
+}
+
+export function excerptContainsFact(text: string, anchor: DocumentFactAnchor): boolean {
+  return anchor.kind === 'contact'
+    ? contactMarker.test(text) && !!normalizeKnowledge(text).match(emails)?.includes(anchor.value)
+    : fundingMarker.test(text) && bracketedGrantIds(text).includes(anchor.value);
+}
+
 /** Identify only single facts whose distinguishing value also occurs in the saved document evidence. */
 export function documentFact(entry: Pick<KnowledgeEntry, 'kind' | 'content' | 'note'>): DocumentFact | undefined {
   const origin = entry.note?.draftSource;
@@ -24,25 +44,12 @@ export function documentFact(entry: Pick<KnowledgeEntry, 'kind' | 'content' | 'n
   if (entry.kind !== 'fact' || origin?.kind !== 'document' || origin.excerptVerification !== 'matched' ||
       typeof origin.excerpt !== 'string' || typeof origin.version !== 'string' || typeof origin.id !== 'string') return;
   const proof = [origin.excerpt, ...(details?.evidenceCheckedByAuthor && typeof details.evidence === 'string' ? [details.evidence] : [])];
-  const reference = { documentId: origin.id, sourceVersion: origin.version };
-  const content = normalizeKnowledge(entry.content);
-  const addresses = [...new Set(content.match(emails) ?? [])];
-  const hasFunding = fundingMarker.test(content);
-  const hasContact = contactMarker.test(content);
-
-  if (hasContact && !hasFunding && addresses.length === 1 && proof.some(text =>
-    contactMarker.test(text) && normalizeKnowledge(text).match(emails)?.includes(addresses[0]!))) {
-    return { ...reference, key: 'contact' };
-  }
-
-  if (hasFunding && !hasContact && addresses.length === 0 && !exclusiveFunding.test(content)) {
-    const ids = bracketedGrantIds(content);
-    const id = ids[0];
-    if (ids.length === 1 && id !== undefined && proof.some(text =>
-      fundingMarker.test(text) && bracketedGrantIds(text).includes(id))) {
-      return { ...reference, key: `funding:${id}` };
-    }
-  }
+  const anchor = documentFactAnchor(entry.content);
+  if (!anchor || !proof.some(text => excerptContainsFact(text,anchor))) return;
+  return {
+    documentId:origin.id, sourceVersion:origin.version,
+    key:anchor.kind === 'contact' ? 'contact' : `funding:${anchor.value}`,
+  };
 }
 
 export function distinctDocumentFacts(incoming: DocumentFact, existing: DocumentFact | undefined): boolean {

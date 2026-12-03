@@ -42,8 +42,11 @@ db.prepare("INSERT INTO users(id,username,display_name,role,password_hash,create
   .run(user.id,user.username,user.displayName,user.role,timestamp,timestamp);
 const byline = '该文采用四个重复样区进行野外对照。';
 const heading = '合成论文：河谷耕地的时序光谱稳定性研究';
-const fundingExcerpt = '本项目获校级开放平台基金资助。';
-const paraphrase = '校级开放平台基金为这项观测研究提供资助。';
+const fundingExcerpt = '基金项目：校级开放平台基金（TEST202601），省级观测基金（TEST202602）';
+const paraphrase = '这项观测研究受校级开放平台基金（TEST202601）资助。';
+const beforeFunding = '同页摘要用来核对原文顺序。';
+const afterFunding = '收稿日期：合成资料日期。';
+const pageText = heading+'\n'+beforeFunding+'\n'+fundingExcerpt+afterFunding;
 const {documentId} = await uploadDocument(db,deps.config,{
   file:new File([byline],'示例期刊稿件.txt',{type:'text/plain'}), material:'paper',
   uploadedBy:user.id,consentConfirmedBy:user.id,
@@ -53,7 +56,7 @@ const first = db.prepare('SELECT c.id,d.index_version FROM doc_chunks c JOIN doc
   .get(documentId);
 db.prepare('UPDATE doc_chunks SET page=1 WHERE id=?').run(first.id);
 db.prepare('INSERT INTO doc_chunks(id,doc_id,ordinal,text,text_seg,page,token_count,section_path) VALUES(?,?,1,?,?,1,20,?)')
-  .run('opening-page-heading',documentId,heading+'\n同页摘要用来核对原文顺序。\n'+fundingExcerpt,heading,JSON.stringify([heading]));
+  .run('opening-page-heading',documentId,pageText,heading,JSON.stringify([heading]));
 const group = await createKnowledgeDrafts(deps,user,{
   source:{kind:'document',id:documentId,chunkId:first.id,version:String(first.index_version)},consentConfirmed:true,
 },undefined,async()=>({runId:'offline',drafts:[
@@ -145,17 +148,35 @@ try {
   const edit = page.getByRole('dialog',{name:'补充依据',exact:true});
   const evidence = edit.getByRole('textbox',{name:'原文摘录'});
   const reviewed = edit.getByRole('checkbox',{name:/我已核对原文及上下文/});
-  assert.equal(await evidence.inputValue(),byline);
+  const context = edit.getByRole('region',{name:'原文前后文'});
+  await edit.getByRole('status').filter({hasText:'已定位摘录'}).waitFor();
+  assert.equal(await evidence.inputValue(),fundingExcerpt);
+  assert.equal(await context.locator('mark').textContent(),fundingExcerpt);
+  assert((await context.textContent()).includes(beforeFunding));
+  assert((await context.textContent()).includes(afterFunding));
+  assert.equal(await reviewed.isChecked(),false);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM knowledge_entries WHERE content=? AND status='proposed'").get(paraphrase).n,1);
+  await edit.screenshot({path:join(shots,'自动预填原文-1280.png'),animations:'disabled'});
   await evidence.fill('这一段是用于验证错误提示的伪造证据。');
   await reviewed.check();
   await edit.getByRole('button',{name:'保存并标记已核对',exact:true}).click();
   await edit.getByText('这段摘录无法逐字匹配原资料的引用段落或同页正文。请打开原文，复制相关句子再试。',{exact:false}).first().waitFor();
-  await evidence.fill(fundingExcerpt);
+  await edit.getByRole('button',{name:'取消',exact:true}).click();
+  const pageFixture = db.prepare("UPDATE doc_chunks SET text=? WHERE id='opening-page-heading'");
+  pageFixture.run(pageText+'\n重复刊载。'+fundingExcerpt);
+  await sibling.getByRole('button',{name:'补充依据',exact:true}).click();
+  await edit.getByRole('status').filter({hasText:'未能定位到明确摘录'}).waitFor();
+  assert.equal(await evidence.inputValue(),'');
+  assert.equal(await reviewed.isDisabled(),true);
+  await edit.getByRole('button',{name:'取消',exact:true}).click();
+  pageFixture.run(pageText);
+  await sibling.getByRole('button',{name:'补充依据',exact:true}).click();
+  await edit.getByRole('status').filter({hasText:'已定位摘录'}).waitFor();
+  assert.equal(await evidence.inputValue(),fundingExcerpt);
   assert.equal(await reviewed.isChecked(),false);
   await reviewed.check();
   await page.setViewportSize({width:360,height:900});
-  await evidence.scrollIntoViewIfNeeded();
-  await page.screenshot({path:join(shots,'核对原文摘录-360.png'),animations:'disabled'});
+  await edit.screenshot({path:join(shots,'核对原文摘录-360.png'),animations:'disabled'});
   await edit.getByRole('button',{name:'保存并标记已核对',exact:true}).click();
   await sibling.getByText('已人工核对原文',{exact:false}).first().waitFor();
   assert.equal(await warning.count(),0);

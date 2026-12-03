@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   KNOWLEDGE_KINDS, KNOWLEDGE_KIND_LABELS,
   KNOWLEDGE_MAX_EVIDENCE_CHARS, KNOWLEDGE_MAX_INPUT_CHARS, needsDraftDocumentEvidence,
-  type KnowledgeEntry, type KnowledgeKind,
+  type KnowledgeDraftEvidencePreview, type KnowledgeEntry, type KnowledgeKind,
 } from '@knowpilot/shared';
-import { apiPatch, toApiError, type ApiError } from '../../api.ts';
+import { apiGet, apiPatch, toApiError, type ApiError } from '../../api.ts';
 import { ErrorNotice } from '../../components/ErrorNotice.tsx';
 import { Modal } from '../../components/Modal.tsx';
 
@@ -65,8 +65,28 @@ export function DraftEditor({ entry, onSaved }: { entry: KnowledgeEntry; onSaved
   const [revision, setRevision] = useState(entry.note?.revision ?? 1);
   const [evidence, setEvidence] = useState('');
   const [evidenceReviewed, setEvidenceReviewed] = useState(false);
+  const [preview, setPreview] = useState<KnowledgeDraftEvidencePreview | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
+  const hasDocument = document !== undefined;
+  const loadingPreview = hasDocument && preview === null && !previewFailed;
+  const sourcePage = preview?.page ?? document?.documentContext?.page;
+
+  useEffect(() => {
+    if (!editing || !hasDocument) return;
+    const controller = new AbortController();
+    const path = `/api/v1/knowledge/${encodeURIComponent(entry.id)}/draft/evidence?revision=${revision}`;
+    void apiGet<KnowledgeDraftEvidencePreview>(path,controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      setPreview(result);
+      const excerpt = result.excerpt;
+      if (excerpt !== null) setEvidence(current => current || excerpt);
+    }, () => {
+      if (!controller.signal.aborted) setPreviewFailed(true);
+    });
+    return () => controller.abort();
+  }, [editing,hasDocument,entry.id,revision]);
 
   async function save() {
     if (busy) return;
@@ -91,8 +111,11 @@ export function DraftEditor({ entry, onSaved }: { entry: KnowledgeEntry; onSaved
       setContent(entry.content);
       setKind(entry.kind);
       setRevision(entry.note?.revision ?? 1);
-      setEvidence(entry.note?.draftDetails?.evidence ?? '');
+      const previous = entry.note?.draftDetails;
+      setEvidence(previous?.evidenceCheckedByAuthor ? previous.evidence ?? '' : '');
       setEvidenceReviewed(false);
+      setPreview(null);
+      setPreviewFailed(false);
       setError(null);
       setEditing(true);
     }}>{label}</button>
@@ -101,25 +124,38 @@ export function DraftEditor({ entry, onSaved }: { entry: KnowledgeEntry; onSaved
     <label className="field"><span>知识类型</span>
       <select value={kind} onChange={(event) => {
         const value = KNOWLEDGE_KINDS.find((option) => option === event.target.value);
-        if (value !== undefined) setKind(value);
+        if (value !== undefined) { setKind(value); setEvidenceReviewed(false); }
       }}>
         {KNOWLEDGE_KINDS.map((option) => <option key={option} value={option}>{KNOWLEDGE_KIND_LABELS[option]}</option>)}
       </select>
     </label>
     <label className="field"><span>草稿正文</span>
       <textarea value={content} onChange={(event) => { setContent(event.target.value); setEvidenceReviewed(false); }} maxLength={KNOWLEDGE_MAX_INPUT_CHARS}
-        rows={4} required readOnly={busy} />
+        rows={needsEvidence ? 2 : 4} required readOnly={busy} />
     </label>
     {document && <div className="kb-evidence-fields">
+      <div className="kb-evidence-source">
+        <strong>{preview?.title ?? document.documentContext?.title ?? '来源文档'}
+          {sourcePage != null && <> · 第 {sourcePage} 页</>}
+        </strong>
+        <Link to={'/chunk/' + encodeURIComponent(document.chunkId)} target="_blank" rel="noopener noreferrer">打开原文（新标签页）</Link>
+      </div>
+      <p className="kb-hint" role="status">
+        {loadingPreview ? '正在定位原文…'
+          : previewFailed ? '暂时无法读取原文。你可以打开原文核对后填写摘录。'
+            : preview?.excerpt ? '已定位摘录，请结合前后文核对数字、条件和例外。'
+              : '未能定位到明确摘录。请从下方原文或原文页面中选择支持草稿的文字。'}
+      </p>
+      {preview && <div className="kb-evidence-context" role="region" aria-label="原文前后文" tabIndex={0}>
+        {preview.before}{preview.excerpt && <mark>{preview.excerpt}</mark>}{preview.after}
+      </div>}
       <label className="field"><span>原文摘录</span>
-        <textarea value={evidence} rows={4} readOnly={busy} maxLength={KNOWLEDGE_MAX_EVIDENCE_CHARS}
+        <textarea value={evidence} rows={3} readOnly={busy || loadingPreview} maxLength={KNOWLEDGE_MAX_EVIDENCE_CHARS}
           placeholder="粘贴引用段落或同页正文里支持这条知识的原句"
           onChange={event => { setEvidence(event.target.value); setEvidenceReviewed(false); }} />
       </label>
-      <p className="kb-hint"><Link to={'/chunk/' + encodeURIComponent(document.chunkId)} target="_blank" rel="noopener noreferrer">打开原文核对（新标签页）</Link>
-        {' · '}摘录支持本条的完整句子，核对数字、条件和例外。</p>
       <label className="kb-evidence-check">
-        <input type="checkbox" checked={evidenceReviewed} disabled={busy || evidence.trim() === ''}
+        <input type="checkbox" checked={evidenceReviewed} disabled={busy || loadingPreview || evidence.trim() === ''}
           onChange={event => setEvidenceReviewed(event.target.checked)} />
         我已核对原文及上下文，摘录支持这条草稿的表述
       </label>

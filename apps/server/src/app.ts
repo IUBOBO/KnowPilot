@@ -338,7 +338,7 @@ import {
 } from './knowledge/discovery.ts';
 import {
   assertKnowledgeDraftReady, assertKnowledgeDraftSource, attachDraftDocumentContext,
-  createKnowledgeDrafts, editKnowledgeDraft, inspectReviewSource, presentKnowledgeEntry,
+  createKnowledgeDrafts, editKnowledgeDraft, inspectReviewSource, presentKnowledgeEntry, readDraftEvidence,
   withKnowledgeDraftMutation,
 } from './knowledge/drafts.ts';
 import {
@@ -3552,6 +3552,13 @@ export function createApp(deps: AppDeps): Hono<Env> {
     c.header('Cache-Control', 'private, no-store');
     const result = await createKnowledgeDrafts(deps, user, await readJsonObject(c), c.get('requestId'));
     return c.json(result, 201);
+  });
+
+  app.get('/api/v1/knowledge/:id/draft/evidence', (c) => {
+    const user = c.get('user');
+    if (user === null) throw new AppError('unauthenticated', '请先登录。');
+    c.header('Cache-Control', 'private, no-store');
+    return c.json(readDraftEvidence(deps.db,user,c.req.param('id'),c.req.query('revision')));
   });
 
   app.patch('/api/v1/knowledge/:id/draft', async (c) => {
