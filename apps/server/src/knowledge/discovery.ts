@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   AppError, hasPermission, type AuthUser, type KnowledgeDiscoveryResponse, type KnowledgeDraftSource,
+  type KnowledgeEntry, type KnowledgeKind, type KnowledgeNote,
 } from '@knowpilot/shared';
 import type { Db } from '../db/index.ts';
 import { draftFingerprint, parseDraftSource, resolveDraftSource } from './draft-source.ts';
@@ -8,6 +9,7 @@ import {
   classifyKnowledge, DISCOVERY_COOLDOWN_MS, DISCOVERY_DAILY_LIMIT, DISCOVERY_PENDING_LIMIT,
   discoveryFingerprint, hasDifferentProjectOrConditions,
 } from './discovery-classifier.ts';
+import { distinctDocumentFacts, documentFact, type DocumentFact } from './document-facts.ts';
 
 type Source = Exclude<KnowledgeDraftSource, { kind: 'manual' }>;
 interface DiscoveryRow {
@@ -27,6 +29,8 @@ interface CandidateRow {
   confirmed_at: string | null;
   content_hash: string;
   index_version: number;
+  kind: KnowledgeKind;
+  note: string | null;
 }
 
 function candidateRevision(row: CandidateRow): string {
@@ -35,7 +39,7 @@ function candidateRevision(row: CandidateRow): string {
 
 // Knowledge search is shared among accounts with knowledge.read. During candidate
 // collection only ready, indexed, active knowledge qualifies; private rows never enter.
-const activeCandidates = `SELECT ke.id, ke.content, d.id AS doc_id, ke.confirmed_at, d.content_hash, d.index_version
+const activeCandidates = `SELECT ke.id, ke.content, ke.kind, ke.note, d.id AS doc_id, ke.confirmed_at, d.content_hash, d.index_version
   FROM knowledge_entries ke JOIN documents d ON d.id = ke.document_id
   WHERE ke.status = 'active' AND d.status = 'ready' AND d.material = 'knowledge'
     AND EXISTS (SELECT 1 FROM doc_chunks c WHERE c.doc_id = d.id)`;
@@ -46,13 +50,27 @@ function listActiveCandidates(db: Db, user: AuthUser): CandidateRow[] {
     : [];
 }
 
-export function discoverMatch(db: Db, user: AuthUser, content: string) {
-  return classifyKnowledge(content, listActiveCandidates(db, user)
+function comparableCandidates(db: Db, user: AuthUser, incoming?: DocumentFact): CandidateRow[] {
+  const rows = listActiveCandidates(db, user);
+  if (!incoming) return rows;
+  return rows.filter(row => {
+    const note = parseCandidateNote(row.note);
+    return !distinctDocumentFacts(incoming, documentFact({kind:row.kind,content:row.content,note}));
+  });
+}
+
+function parseCandidateNote(raw: string | null): KnowledgeEntry['note'] {
+  if (raw === null) return null;
+  try { return JSON.parse(raw) as KnowledgeNote; } catch { return null; }
+}
+
+export function discoverMatch(db: Db, user: AuthUser, content: string, incoming?: DocumentFact) {
+  return classifyKnowledge(content, comparableCandidates(db, user, incoming)
     .map((row) => ({ id: row.id, content: row.content, revision: candidateRevision(row) })));
 }
 
-export function vectorCandidates(db: Db, user: AuthUser, content: string, model: string) {
-  const eligible = listActiveCandidates(db, user).filter((row) => !hasDifferentProjectOrConditions(content, row.content));
+export function vectorCandidates(db: Db, user: AuthUser, content: string, model: string, incoming?: DocumentFact) {
+  const eligible = comparableCandidates(db,user,incoming).filter(row => !hasDifferentProjectOrConditions(content,row.content));
   const revisions = eligible.map((row) => draftFingerprint(row.id, candidateRevision(row))).sort();
   const documentIds = [...new Set(eligible.map((row) => row.doc_id))];
   // Backfill can change the vector pool without changing a document's index version.

@@ -322,6 +322,11 @@ export interface ConfirmKnowledgeGroupRequest {
   entryRevision?: number;
 }
 
+export interface KnowledgePublicationComparison {
+  excerpt: string;
+  chunkId?: string;
+}
+
 export interface ConfirmKnowledgeGroupResponse {
   results: readonly {
     entryId: string;
@@ -329,6 +334,7 @@ export interface ConfirmKnowledgeGroupResponse {
     outcome: 'active' | 'conflicted' | 'skipped';
     /** 一句中文说明，可能是跳过原因或"未做冲突检测"。 */
     message: string;
+    comparison?: KnowledgePublicationComparison;
   }[];
 }
 

@@ -169,6 +169,25 @@ try {
   await sibling.getByRole('alert').filter({hasText:'合成测试：入库暂时不可用。'}).waitFor();
   await page.screenshot({path:join(shots,'入库失败行内提示-360.png'),animations:'disabled'});
   await page.unroute(confirmRoute);
+  const comparisonLink = await selected.getByRole('link',{name:'查看已入库知识点'}).getAttribute('href');
+  const chunkId = comparisonLink.split('/').at(-1);
+  const siblingId = group.entries.find(entry=>entry.content===paraphrase).id;
+  await page.route(confirmRoute,route=>route.fulfill({
+    status:200,json:{results:[{entryId:siblingId,outcome:'skipped',
+      message:'原文依据已核对。此条与已有正式知识表述相似，系统还无法判断两条是否属于同一事实。',
+      comparison:{excerpt:byline,chunkId}}]},
+  }));
+  await sibling.getByRole('button',{name:'确认此条',exact:true}).click();
+  await dialog.getByRole('button',{name:'确认入库',exact:true}).click();
+  await sibling.getByRole('alert').filter({hasText:'原文依据已核对。'}).waitFor();
+  await sibling.getByText('相似的正式知识',{exact:true}).waitFor();
+  const comparison = sibling.getByRole('link',{name:'查看相似条目',exact:true});
+  assert.equal(await comparison.getAttribute('href'),comparisonLink);
+  await sibling.screenshot({path:join(shots,'相似条目提示-360.png'),animations:'disabled'});
+  await comparison.click();
+  await page.waitForURL('**'+comparisonLink);
+  await page.goBack();
+  await page.unroute(confirmRoute);
   await sibling.getByRole('button',{name:'确认此条',exact:true}).click();
   const [retry] = await Promise.all([
     page.waitForResponse(response=>response.request().method()==='POST' && /\/confirm\//u.test(response.url())),

@@ -10,6 +10,7 @@ import {
   type ConfirmKnowledgeGroupResponse,
   type CreateKnowledgeDraftsResponse,
   type KnowledgeEntry,
+  type KnowledgePublicationComparison,
   type ListKnowledgeEntriesResponse,
   type RejectKnowledgeResponse,
   type ResubmitKnowledgeResponse,
@@ -31,6 +32,7 @@ import { groupByBatch, knowledgeStatusTone } from '../knowledge-view.ts';
 
 const CONSENT_KEY = 'knowpilot.knowledge.consent.v1';
 type Confirmation = {groupId: string; entry: KnowledgeEntry} | {groupId: string; count: number};
+type EntryProblem = {message: string; comparison?: KnowledgePublicationComparison};
 
 function needsDraftReview(entry: KnowledgeEntry): boolean {
   return needsDraftDocumentEvidence(entry) || entry.note?.draftDetails?.claim === 'unclassified';
@@ -81,7 +83,7 @@ export function KnowledgePage() {
     groupId: string;
     results: ConfirmKnowledgeGroupResponse['results'];
   } | null>(null);
-  const [entryProblems, setEntryProblems] = useState<Record<string, string>>({});
+  const [entryProblems, setEntryProblems] = useState<Record<string, EntryProblem>>({});
 
   const [rejecting, setRejecting] = useState<KnowledgeEntry | null>(null);
   const [reason, setReason] = useState('');
@@ -209,7 +211,7 @@ export function KnowledgePage() {
       setEntryProblems((current) => {
         const next = {...current};
         for (const result of body.results) {
-          if (result.outcome === 'skipped') next[result.entryId] = result.message;
+          if (result.outcome === 'skipped') next[result.entryId] = result;
           else delete next[result.entryId];
         }
         return next;
@@ -224,7 +226,7 @@ export function KnowledgePage() {
       const message = toApiError(err).body.error.message;
       if (entry === undefined) setConfirmError(message);
       else {
-        setEntryProblems(current => ({...current, [entry.id]:message}));
+        setEntryProblems(current => ({...current, [entry.id]:{message}}));
         setConfirming(null);
       }
     } finally {
@@ -545,7 +547,7 @@ function Batch({
   canActOn: (entry: KnowledgeEntry) => boolean;
   canEdit: (entry: KnowledgeEntry) => boolean;
   onEditSaved: (entryId: string) => Promise<void>;
-  entryProblems: Record<string, string>;
+  entryProblems: Record<string, EntryProblem>;
   onConfirm: ((count: number) => void) | undefined;
   onConfirmEntry: (entry: KnowledgeEntry) => void;
   onReject: (entry: KnowledgeEntry) => void;
@@ -610,7 +612,7 @@ function EntryRow({
   canAct: boolean;
   canEdit: boolean;
   onEditSaved: () => Promise<void>;
-  confirmProblem: string | undefined;
+  confirmProblem: EntryProblem | undefined;
   onConfirm: (() => void) | undefined;
   onReject: () => void;
   onWithdraw: () => void;
@@ -638,8 +640,15 @@ function EntryRow({
       <DraftEvidenceNotice entry={entry} />
       {entry.status === 'conflicted' && <p className="kb-status-line">通过审核后入库。{can('knowledge.review') && <> <Link to="/admin/review">去知识审核</Link></>}</p>}
       {entry.status === 'active' && reason && <p className="kb-status-line">本次冲突检测未完成，详情见「来源与记录」。</p>}
-      {entry.status === 'proposed' && confirmProblem && (!awaitingEvidence || !confirmProblem.includes('仍需补充原文依据')) &&
-        <p className="notice warn kb-entry-confirm-problem" role="alert">{confirmProblem}</p>}
+      {entry.status === 'proposed' && confirmProblem && (!awaitingEvidence || !confirmProblem.message.includes('仍需补充原文依据')) &&
+        <div className="notice warn kb-entry-confirm-problem">
+          <p role="alert">{confirmProblem.message}</p>
+          {confirmProblem.comparison && <div className="kb-record-quote">
+            <strong>相似的正式知识</strong>
+            <blockquote>{confirmProblem.comparison.excerpt}</blockquote>
+            {confirmProblem.comparison.chunkId && <Link to={'/chunk/' + encodeURIComponent(confirmProblem.comparison.chunkId)}>查看相似条目</Link>}
+          </div>}
+        </div>}
       <div className="kb-entry-footer">
         <div className="kb-actions">
           {entry.status === 'proposed' && canAct && !awaitingEvidence &&

@@ -332,7 +332,7 @@ import { deleteDocument, getDocumentDeletion } from './documents/delete.ts';
 import { ingestDocument } from './documents/ingest.ts';
 import { enqueueDocumentUpload, getDocumentIngestJob, listDocumentIngestJobs, retryDocumentIngestJob } from './documents/ingest-jobs.ts';
 import { admitEntry } from './knowledge/admit.ts';
-import { assertStillDirectPublication, checkDraftPublication, resolveLifecycle } from './knowledge/discovery-review.ts';
+import { assertStillDirectPublication, checkDraftPublication, KnowledgePublicationBlocked, resolveLifecycle } from './knowledge/discovery-review.ts';
 import {
   ignoreDiscovery, listDiscoveries, recordAskDiscovery, recordDiscovery, recordDocumentDiscovery, setDiscoveryEnabled,
 } from './knowledge/discovery.ts';
@@ -3613,7 +3613,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
       throw new AppError('not_found', '没有这一组待确认的知识草案。');
     }
 
-    const results: { entryId: string; outcome: 'active' | 'conflicted' | 'skipped'; message: string }[] = [];
+    const results: ConfirmKnowledgeGroupResponse['results'][number][] = [];
     for (const candidate of visible) {
       try {
         await withKnowledgeDraftMutation(deps.db, candidate.id, async () => {
@@ -3677,8 +3677,13 @@ export function createApp(deps: AppDeps): Hono<Env> {
         });
       } catch (err) {
         const reason = err instanceof AppError ? err.message : '入库时发生未预期的错误';
-        console.error(`[${c.get('requestId')}] 知识条目 ${candidate.id} 入库失败：`, err);
-        results.push({ entryId: candidate.id, outcome: 'skipped', message: `这条没能入库：${reason}` });
+        const comparison = err instanceof KnowledgePublicationBlocked ? err.comparison : undefined;
+        console.error(`[${c.get('requestId')}] 知识条目 ${candidate.id} 入库失败：`,
+          err instanceof KnowledgePublicationBlocked ? reason : err);
+        results.push({
+          entryId: candidate.id, outcome: 'skipped', message: `这条没能入库：${reason}`,
+          ...(comparison === undefined ? {} : {comparison}),
+        });
       }
     }
 
