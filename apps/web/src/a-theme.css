@@ -328,6 +328,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .kb-draft-source { margin: 8px 0; padding: 8px 11px; background: var(--surface-2); border-radius: 6px; overflow-wrap: anywhere; }
 .kb-draft-source p { margin: 0; font-size: .8125rem; }
 .kb-draft-source p + p { margin-top: 4px; }
+.kb-evidence-notice { margin: 10px 0; padding: 10px 12px; color: var(--ink); animation: none; }
+.kb-evidence-notice strong { display: block; color: var(--warn-ink); }
+.kb-evidence-notice p { margin: 4px 0 0; font-size: .875rem; }
+.kb-evidence-fields { margin: 9px 0 12px; padding: 10px; background: var(--surface-2); border-radius: 6px; }
+.kb-evidence-cta { margin-top: 4px; }
+.kb-evidence-check { display: flex; align-items: baseline; gap: 8px; }
+.kb-entry-confirm-problem { margin: 8px 0; }
 .kb-form textarea { min-height: 128px; padding: 13px 15px; resize: vertical; }
 .kb-form textarea, .kb-draft-editor textarea { font-size: var(--reading-size); line-height: var(--reading-leading); }
 .kb-draft-editor { display: grid; gap: .625rem; margin-block: .875rem; }

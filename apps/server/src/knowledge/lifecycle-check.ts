@@ -198,7 +198,7 @@ assert.equal((await resolve(conflicting.entry,'reject')).status,200);
 assert.equal(get(conflicting.entry).note?.lifecycle?.mode,'reject');
 assert(Number(formal('g4versionproof'))>0);
 const incomplete = await create(versionText.replace('时间：模拟日期\n','').replace('g4versionproof','g4missingproof'));
-assert.match((await confirm(incomplete))!.message,/缺少/u);
+assert.match((await confirm(incomplete))!.message,/材料相似.*写清研究对象和适用条件/u);
 assert.equal(formal('g4missingproof'),0);
 const ambiguous = await create(versionText.replace('条件：模拟常温','条件：模拟常温\n条件：其他实验温度')
   .replace('允许继续标定','不允许继续标定').replace('g4versionproof','g4ambiguousproof'));
@@ -243,7 +243,7 @@ assert.match((await confirm(legacy))!.message,/未做冲突检测/u);
 const plain = await create('实验室流程要求样品经过复核后才能进入下一阶段，复核负责人需要记录复核结果。');
 assert.equal((await confirm(plain))?.outcome,'active');
 const plainConflict = await create('实验室流程要求样品无需经过复核就能进入下一阶段，复核负责人无需记录复核结果。');
-assert.match((await confirm(plainConflict))!.message,/缺少/u);
+assert.match((await confirm(plainConflict))!.message,/材料相似.*写清研究对象和适用条件/u);
 assert.equal(get(plainConflict.entry).status,'proposed');
 const documentBody = get(independent.entry).content+'\n作为原资料的合成依据。';
 const upload = new FormData();
@@ -277,6 +277,7 @@ const sourcePath = '/api/v1/knowledge/review/'+documentDraft.entry.id+'/source';
 assert.equal((await request(sourcePath,reviewer)).status,404);
 const structuredDocument = await request('/api/v1/knowledge/'+documentDraft.entry.id+'/draft',author,{
   revision:documentDraft.entry.note?.revision,kind:documentDraft.entry.kind,content:documentBody,
+  evidence:documentBody,evidenceReviewed:true,
 },'PATCH');
 assert.equal(structuredDocument.status,200);
 assert.equal((await confirm(documentDraft))?.outcome,'conflicted');

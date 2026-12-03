@@ -268,6 +268,28 @@ try {
     assert.equal((await replay.json() as ConfirmKnowledgeGroupResponse).results[0]?.outcome,'skipped');
     assert.equal(findById(db,sibling.id)?.status,'proposed');
     console.log('PASS single-entry authorization, siblings untouched, legacy source context and searchable publication');
+
+    const documentEditPath = '/api/v1/knowledge/' + sibling.id + '/draft';
+    const rewrite = {revision:1,kind:'fact',content:'这篇合成论文记录了多时相观测中的重复测量。'};
+    assert.equal((await request(documentEditPath,ownerCookie,rewrite,'PATCH')).status,200);
+    const blocked = await confirm(documentBatch.groupId,ownerCookie,sibling.id,2);
+    assert.match((await blocked.json() as ConfirmKnowledgeGroupResponse).results[0]?.message ?? '',/仍需补充原文依据/);
+    assert.equal(findById(db,sibling.id)?.note?.draftDetails?.claim,'unclassified');
+    const reviewed = {...rewrite,revision:2,evidence:sourceHeading,evidenceReviewed:true};
+    assert.equal((await request(documentEditPath,reviewerCookie,reviewed,'PATCH')).status,404);
+    assert.equal((await request(documentEditPath,ownerCookie,{...reviewed,evidenceReviewed:false},'PATCH')).status,400);
+    assert.equal((await request(documentEditPath,ownerCookie,{...reviewed,evidence:'这句说明从来没有出现在资料中。'},'PATCH')).status,400);
+    assert.equal((await request(documentEditPath,ownerCookie,reviewed,'PATCH')).status,200);
+    assert.deepEqual(findById(db,sibling.id)?.note?.draftDetails,{
+      claim:'edited',evidence:sourceHeading,evidenceCheckedByAuthor:true,
+    });
+    assertKnowledgeDraftReady(db,findById(db,sibling.id)!);
+    const editAgain = {...rewrite,revision:3,content:'这篇合成论文再次调整了此前引用的表述。'};
+    assert.equal((await request(documentEditPath,ownerCookie,editAgain,'PATCH')).status,200);
+    const updated = findById(db,sibling.id)!;
+    assert.equal(updated.note?.draftDetails?.evidenceCheckedByAuthor,undefined);
+    assert.throws(()=>assertKnowledgeDraftReady(db,updated),/需补充原文依据/);
+    console.log('PASS document rewrite needs matched evidence and explicit author review; same-page quote supported; later edits reopen review');
   }
 
   const stagedTitle = '离线暫停发布可见性探针';

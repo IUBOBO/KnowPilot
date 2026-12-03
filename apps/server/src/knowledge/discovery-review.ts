@@ -19,7 +19,9 @@ function classifyDraftForPublication(db: Db, user: AuthUser, entry: KnowledgeEnt
     throw new AppError('invalid_argument', '已有完全重复的正式知识。可忽略或驳回本草稿。', { httpStatus: 409 });
   }
   if (match.kind === 'insufficient') {
-    throw new AppError('invalid_argument', '缺少明确依据，或条件、版本等字段不明确。请补充后再确认。', { httpStatus: 409 });
+    throw new AppError('invalid_argument',
+      `${match.reason}请编辑草稿，写清研究对象和适用条件后再确认。`,
+      { httpStatus: 409 });
   }
   if (match.neighbor === null || (match.kind !== 'supplement' && match.kind !== 'version' && match.kind !== 'conflict')) {
     return undefined;

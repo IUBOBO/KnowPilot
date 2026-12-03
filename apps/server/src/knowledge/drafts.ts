@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
-  AppError, KNOWLEDGE_KINDS, KNOWLEDGE_MAX_INPUT_CHARS, hasPermission,
+  AppError, KNOWLEDGE_KINDS, KNOWLEDGE_MAX_INPUT_CHARS, KNOWLEDGE_MAX_EVIDENCE_CHARS,
+  KNOWLEDGE_MIN_INPUT_CHARS, hasPermission, needsDraftDocumentEvidence,
   type AuthUser, type CreateKnowledgeDraftsResponse, type KnowledgeDraftDetails,
   type ChunkContextResponse, type KnowledgeDraftOrigin, type KnowledgeEntry, type KnowledgeReviewSource,
 } from '@knowpilot/shared';
@@ -117,9 +118,29 @@ export function assertKnowledgeDraftReady(db: Db, entry: KnowledgeEntry): void {
     if (current?.status !== entry.status || current.note?.revision !== entry.note.revision ||
         current.content !== entry.content || current.kind !== entry.kind) return contention();
   }
+  if (entry.status === 'proposed' && needsDraftDocumentEvidence(entry)) {
+    throw new AppError('invalid_argument', '此条仍需补充原文依据。请在草稿卡片中核对来源、填写原文摘录并保存。');
+  }
   if (entry.note?.draftDetails?.claim === 'unclassified') {
     throw new AppError('invalid_argument', '草稿依据不足。请先编辑，补充可确认的内容。');
   }
+}
+
+function normalizeEvidence(value: string): string {
+  return value.trim().replace(/\s+/gu, '');
+}
+
+function documentEvidence(db: Db, origin: Extract<KnowledgeDraftOrigin, { kind: 'document' }>, raw: unknown): string {
+  if (typeof raw !== 'string' || raw.length > KNOWLEDGE_MAX_EVIDENCE_CHARS ||
+      normalizeEvidence(raw).length < KNOWLEDGE_MIN_INPUT_CHARS) {
+    throw new AppError('invalid_argument', `请粘贴支持此条的原文句子或连续数行（最多 ${KNOWLEDGE_MAX_EVIDENCE_CHARS} 字）。`);
+  }
+  const excerpt = normalizeEvidence(raw);
+  if (normalizeEvidence(origin.excerpt).includes(excerpt)) return raw.trim();
+  const context = getChunkContext(db, origin.chunkId);
+  if (context?.document.id === origin.id && context.archivedIndexVersion === undefined &&
+      normalizeEvidence(context.siblings.map(chunk => chunk.text).join('\n')).includes(excerpt)) return raw.trim();
+  throw new AppError('invalid_argument', '这段摘录无法逐字匹配原资料的引用段落或同页正文。请打开原文，复制相关句子再试。');
 }
 
 export function editKnowledgeDraft(db: Db, user: AuthUser, id: string, raw: Record<string, unknown>): KnowledgeEntry {
@@ -132,9 +153,22 @@ export function editKnowledgeDraft(db: Db, user: AuthUser, id: string, raw: Reco
   const content = readDraftText(raw.content);
   const kind = KNOWLEDGE_KINDS.find((option) => option === raw.kind);
   if (kind === undefined) throw new AppError('invalid_argument', '请选择有效的知识类型。');
+  const origin = entry.note?.draftSource;
+  let details = entry.note?.draftDetails;
+  if (raw.evidence !== undefined || raw.evidenceReviewed !== undefined) {
+    if (origin?.kind !== 'document' || raw.evidenceReviewed !== true) {
+      throw new AppError('invalid_argument', '请核对原文是否支持此条表述，再确认保存原文依据。');
+    }
+    details = { claim: 'edited', evidence: documentEvidence(db,origin,raw.evidence), evidenceCheckedByAuthor: true };
+  } else if (content !== entry.content) {
+    const previousEvidence = details?.evidence;
+    details = origin?.kind === 'document'
+      ? { claim: 'unclassified', ...(previousEvidence === undefined ? {} : { evidence: previousEvidence }) }
+      : { claim: 'edited' };
+  }
   const note = {
     ...entry.note, revision: revision + 1,
-    ...(content === entry.content ? {} : { draftDetails: { claim: 'edited' as const } }),
+    ...(details === undefined ? {} : { draftDetails: details }),
   };
   if (!updateDraftContent(db, { id, owner: user.id, revision, content, kind, note })) return contention();
   const saved = findById(db, id);

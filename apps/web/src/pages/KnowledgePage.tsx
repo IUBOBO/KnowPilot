@@ -6,6 +6,7 @@ import {
   KNOWLEDGE_MAX_INPUT_CHARS,
   KNOWLEDGE_MIN_INPUT_CHARS,
   KNOWLEDGE_STATUS_LABELS,
+  needsDraftDocumentEvidence,
   type ConfirmKnowledgeGroupResponse,
   type CreateKnowledgeDraftsResponse,
   type KnowledgeEntry,
@@ -24,10 +25,15 @@ import { SkeletonList } from '../components/Skeleton.tsx';
 import { useToast } from '../components/Toast.tsx';
 import { useAuth } from '../auth.tsx';
 import { fmtDateTime } from '../format.ts';
-import { DraftEditor, DraftProvenance } from './knowledge/DraftEditor.tsx';
+import { DraftEditor, DraftEvidenceNotice, DraftProvenance } from './knowledge/DraftEditor.tsx';
 import { groupByBatch, knowledgeStatusTone } from '../knowledge-view.ts';
 
 const CONSENT_KEY = 'knowpilot.knowledge.consent.v1';
+type ConfirmResult = ConfirmKnowledgeGroupResponse['results'][number];
+
+function needsDraftReview(entry: KnowledgeEntry): boolean {
+  return needsDraftDocumentEvidence(entry) || entry.note?.draftDetails?.claim === 'unclassified';
+}
 
 /**
  * 知识沉淀。把一句白话整理成结构化草案，**确认之后**才进索引。
@@ -73,6 +79,7 @@ export function KnowledgePage() {
     groupId: string;
     results: ConfirmKnowledgeGroupResponse['results'];
   } | null>(null);
+  const [entryProblems, setEntryProblems] = useState<Record<string, string>>({});
 
   const [rejecting, setRejecting] = useState<KnowledgeEntry | null>(null);
   const [reason, setReason] = useState('');
@@ -191,19 +198,39 @@ export function KnowledgePage() {
         { consentConfirmed: true, ...(entry === undefined ? {} : { entryRevision: entry.note?.revision ?? 1 }) },
       );
       setConfirmOutcome({ groupId, results: body.results });
+      setEntryProblems((current) => {
+        const next = {...current};
+        for (const result of body.results) {
+          if (result.outcome === 'skipped') next[result.entryId] = result.message;
+          else delete next[result.entryId];
+        }
+        return next;
+      });
       if (entry !== undefined) {
         setConfirming(null);
         const result = body.results[0];
         if (result?.outcome === 'active') toast.ok(result.message);
-        else if (result !== undefined) toast.warn(result.message);
       }
       await loadList();
     } catch (err) {
-      // 整组的失败（404 / 网络）在这里说；单条的失败由回执逐条说。
-      toast.warn(toApiError(err).body.error.message);
+      const message = toApiError(err).body.error.message;
+      if (entry === undefined) toast.warn(message);
+      else {
+        setEntryProblems(current => ({...current, [entry.id]:message}));
+        setConfirming(null);
+      }
     } finally {
       setBusyGroup(null);
     }
+  }
+
+  async function onDraftSaved(entryId: string) {
+    setEntryProblems((current) => {
+      const next = {...current};
+      delete next[entryId];
+      return next;
+    });
+    await loadList();
   }
 
   async function onRejectConfirm() {
@@ -421,7 +448,8 @@ export function KnowledgePage() {
                 outcome={confirmOutcome !== null && confirmOutcome.groupId === g.groupId ? confirmOutcome.results : null}
                 canActOn={canActOn}
                 canEdit={(entry) => entry.createdById !== null && entry.createdById === me}
-                onEditSaved={loadList}
+                onEditSaved={onDraftSaved}
+                entryProblems={entryProblems}
                 onConfirm={listQuery.trim() ? undefined : () => void onConfirmGroup(g.groupId)}
                 onConfirmEntry={setConfirming}
                 onReject={(entry) => {
@@ -547,6 +575,7 @@ function Batch({
   canActOn,
   canEdit,
   onEditSaved,
+  entryProblems,
   onConfirm,
   onConfirmEntry,
   onReject,
@@ -560,7 +589,8 @@ function Batch({
   outcome: ConfirmKnowledgeGroupResponse['results'] | null;
   canActOn: (entry: KnowledgeEntry) => boolean;
   canEdit: (entry: KnowledgeEntry) => boolean;
-  onEditSaved: () => Promise<void>;
+  onEditSaved: (entryId: string) => Promise<void>;
+  entryProblems: Record<string, string>;
   onConfirm: (() => void) | undefined;
   onConfirmEntry: (entry: KnowledgeEntry) => void;
   onReject: (entry: KnowledgeEntry) => void;
@@ -571,7 +601,8 @@ function Batch({
   const first = entries[0];
   // 有得确认才显示按钮。全都处理过之后按钮自己消失 —— 留一个点了没反应的
   // 按钮，比没有按钮更让人怀疑。
-  const actionable = entries.filter((e) => e.status === 'proposed' && canActOn(e));
+  const pending = entries.filter((e) => e.status === 'proposed' && canActOn(e));
+  const actionable = pending.filter((entry) => !needsDraftReview(entry));
 
   return (
     <div className="kb-group">
@@ -590,6 +621,9 @@ function Batch({
       {actionable.length > 0 && onConfirm !== undefined && !consent && (
         <p className="dim kb-hint">勾选上方的确认后即可确认整组。</p>
       )}
+      {pending.length > actionable.length && <p className="kb-hint">
+        本批有 {pending.length - actionable.length} 条需要先补充依据。
+      </p>}
 
       <ul className="kb-entries">
         {entries.map((entry) => (
@@ -598,7 +632,8 @@ function Batch({
             entry={entry}
             canAct={canActOn(entry)}
             canEdit={canEdit(entry)}
-            onEditSaved={onEditSaved}
+            onEditSaved={() => onEditSaved(entry.id)}
+            confirmProblem={entryProblems[entry.id]}
             onConfirm={busy ? undefined : () => onConfirmEntry(entry)}
             onReject={() => onReject(entry)}
             onWithdraw={() => onWithdraw(entry)}
@@ -608,7 +643,7 @@ function Batch({
         ))}
       </ul>
 
-      {outcome !== null && <ConfirmOutcome results={outcome} />}
+      {outcome !== null && outcome.length > 1 && <ConfirmOutcome results={outcome} />}
     </div>
   );
 }
@@ -618,6 +653,7 @@ function EntryRow({
   canAct,
   canEdit,
   onEditSaved,
+  confirmProblem,
   onConfirm,
   onReject,
   onWithdraw,
@@ -628,6 +664,7 @@ function EntryRow({
   canAct: boolean;
   canEdit: boolean;
   onEditSaved: () => Promise<void>;
+  confirmProblem: string | undefined;
   onConfirm: (() => void) | undefined;
   onReject: () => void;
   onWithdraw: () => void;
@@ -649,6 +686,7 @@ function EntryRow({
         <span className={`pill ${knowledgeStatusTone(entry.status)}`}>{KNOWLEDGE_STATUS_LABELS[entry.status]}</span>
       </div>
 
+      <DraftEvidenceNotice entry={entry} />
       <p className="kb-entry-body">{entry.content}</p>
       <DraftProvenance entry={entry} />
       {entry.status === 'proposed' && canEdit && <DraftEditor entry={entry} onSaved={onEditSaved} />}
@@ -702,10 +740,11 @@ function EntryRow({
         <p className="dim kb-hint">由一条已驳回 / 已撤回的知识重新提交而来。</p>
       )}
 
+      {entry.status === 'proposed' && confirmProblem && <p className="notice warn kb-entry-confirm-problem" role="alert">{confirmProblem}</p>}
       <div className="kb-actions">
         {entry.status === 'proposed' && canAct && (
           <>
-            <button type="button" className="btn-primary btn-sm" disabled={onConfirm === undefined} onClick={onConfirm}>确认此条</button>
+            <button type="button" className="btn-primary btn-sm" disabled={onConfirm === undefined || needsDraftReview(entry)} onClick={onConfirm}>确认此条</button>
             <button type="button" className="link-btn" onClick={onReject}>驳回</button>
           </>
         )}

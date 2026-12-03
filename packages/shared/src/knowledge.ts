@@ -205,6 +205,8 @@ export const KNOWLEDGE_CLAIM_LABELS = {
 export interface KnowledgeDraftDetails {
   claim: keyof typeof KNOWLEDGE_CLAIM_LABELS;
   evidence?: string;
+  /** The author checked the document excerpt and its context against this revision. */
+  evidenceCheckedByAuthor?: true;
   question?: string;
   conclusion?: string;
   conditions?: string;
@@ -270,6 +272,12 @@ export interface KnowledgeEntry {
   note: KnowledgeNote | null;
   /** `conflicted` 时的最近邻投影（从 `note.conflict` 解出）；其余状态为 null。 */
   neighbor: { entryId: string; excerpt: string; score: number } | null;
+}
+
+export function needsDraftDocumentEvidence(entry: Pick<KnowledgeEntry, 'note'>): boolean {
+  const details = entry.note?.draftDetails;
+  return entry.note?.draftSource?.kind === 'document' && details?.claim !== 'literature' &&
+    details?.evidenceCheckedByAuthor !== true;
 }
 
 /** POST /api/v1/knowledge/drafts 的请求体。 */
@@ -402,6 +410,7 @@ export const KNOWLEDGE_MAX_WALL_MS = 90 * 1000;
  *   从此污染检索。所以宁可在入口就挡回去，让它多说一句。
  */
 export const KNOWLEDGE_MIN_INPUT_CHARS = 6;
+export const KNOWLEDGE_MAX_EVIDENCE_CHARS = 800;
 
 /**
  * 单次输入的白话长度上限。
