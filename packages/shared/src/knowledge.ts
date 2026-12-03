@@ -173,6 +173,22 @@ export type KnowledgeDraftSource =
   | { kind: 'note'; id: string; revision: number; selection?: KnowledgeNoteSelection }
   | { kind: 'document'; id: string; version: string; chunkId: string };
 
+export interface KnowledgeDraftDocumentContext {
+  /** Document title recorded in the knowledge base. */
+  title: string;
+  page: number | null;
+  /** A section heading read from the source, including the next heading on its opening page. */
+  heading?: string;
+}
+
+export interface KnowledgeDraftEvidencePreview {
+  title: string;
+  page: number | null;
+  excerpt: string | null;
+  before: string;
+  after: string;
+}
+
 export type KnowledgeDraftOrigin = {
   schemaVersion: 1;
   id: string;
@@ -182,7 +198,8 @@ export type KnowledgeDraftOrigin = {
   by: string;
   at: string;
 } & ({ kind: 'manual' | 'ask' } |
-  { kind: 'note'; selection?: KnowledgeNoteSelection } | { kind: 'document'; chunkId: string });
+  { kind: 'note'; selection?: KnowledgeNoteSelection } |
+  { kind: 'document'; chunkId: string; documentContext?: KnowledgeDraftDocumentContext });
 
 export const KNOWLEDGE_CLAIM_LABELS = {
   experience: '用户经验',
@@ -196,6 +213,8 @@ export const KNOWLEDGE_CLAIM_LABELS = {
 export interface KnowledgeDraftDetails {
   claim: keyof typeof KNOWLEDGE_CLAIM_LABELS;
   evidence?: string;
+  /** The author checked the document excerpt and its context against this revision. */
+  evidenceCheckedByAuthor?: true;
   question?: string;
   conclusion?: string;
   conditions?: string;
@@ -263,6 +282,12 @@ export interface KnowledgeEntry {
   neighbor: { entryId: string; excerpt: string; score: number } | null;
 }
 
+export function needsDraftDocumentEvidence(entry: Pick<KnowledgeEntry, 'note'>): boolean {
+  const details = entry.note?.draftDetails;
+  return entry.note?.draftSource?.kind === 'document' && details?.claim !== 'literature' &&
+    details?.evidenceCheckedByAuthor !== true;
+}
+
 /** POST /api/v1/knowledge/drafts 的请求体。 */
 export type CreateKnowledgeDraftsRequest =
   ({ text: string; source?: never } | { source: KnowledgeDraftSource; text?: never }) & {
@@ -297,10 +322,17 @@ export interface KnowledgeReviewQueueResponse {
   threshold: number;
 }
 
-/** 确认整组。逐条处理，逐条如实汇报结局。 */
+/** 确认本批中的指定条目，或处理整批并返回各条结果。 */
 export interface ConfirmKnowledgeGroupRequest {
   /** 二次确认。同上传/提问：接口层自己拦，不靠界面禁用按钮。 */
   consentConfirmed: boolean;
+  /** The revision shown in the single-entry preview. */
+  entryRevision?: number;
+}
+
+export interface KnowledgePublicationComparison {
+  excerpt: string;
+  chunkId?: string;
 }
 
 export interface ConfirmKnowledgeGroupResponse {
@@ -310,6 +342,7 @@ export interface ConfirmKnowledgeGroupResponse {
     outcome: 'active' | 'conflicted' | 'skipped';
     /** 一句中文说明，可能是跳过原因或"未做冲突检测"。 */
     message: string;
+    comparison?: KnowledgePublicationComparison;
   }[];
 }
 
@@ -391,6 +424,7 @@ export const KNOWLEDGE_MAX_WALL_MS = 90 * 1000;
  *   从此污染检索。所以宁可在入口就挡回去，让它多说一句。
  */
 export const KNOWLEDGE_MIN_INPUT_CHARS = 6;
+export const KNOWLEDGE_MAX_EVIDENCE_CHARS = 800;
 
 /**
  * 单次输入的白话长度上限。

@@ -83,6 +83,7 @@ export interface AdminFeedbackItem {
 }
 
 export interface ListAdminFeedbackResponse {
+  pendingTotal?: number;
   items: readonly AdminFeedbackItem[];
   /**
    * 全量计数（不受 `rating` 筛选影响）。

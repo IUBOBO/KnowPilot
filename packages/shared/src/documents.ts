@@ -209,6 +209,7 @@ export interface UploadDocumentResponse {
 
 /** GET /api/v1/documents 的响应体 */
 export interface ListDocumentsResponse {
+  total?: number;
   items: readonly DocumentSummary[];
 }
 

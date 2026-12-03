@@ -16,8 +16,9 @@ import { openDb, type Db } from './db/index.ts';
 import { isModelReady, warmUp } from './documents/embed.ts';
 import { startDocumentIngestWorker } from './documents/ingest-worker.ts';
 import { countEmbeddings } from './documents/vector.ts';
-import { startMeetingNotificationWorker } from './meetings/notifications/worker.ts';
+import { retireMeetingNotifications } from './meetings/notifications/worker.ts';
 import { startProgressWorker } from './meetings/progress/worker.ts';
+import { startGrowthWorker } from './growth/advice.ts';
 import { startPrivateMaterialWorker } from './meetings/submissions/worker.ts';
 import { startPatrolScheduler } from './patrol/scheduler.ts';
 import { sweepStaleSessions } from './uploads/store.ts';
@@ -32,6 +33,7 @@ async function main(): Promise<void> {
   }
 
   const { db, migration } = openDb(cfg.dbPath);
+  retireMeetingNotifications(db);
 
   if (migration.applied.length > 0) {
     console.log(`已应用 ${migration.applied.length} 条迁移：${migration.applied.join(', ')}`);
@@ -102,9 +104,9 @@ async function main(): Promise<void> {
 
   // 巡检调度。放在 serve 之后：让 HTTP 先能接请求，巡检慢一点不影响可用性。
   // 它的定时器是 unref 的（见 scheduler.ts），不会妨碍下面的优雅退出。
-  const stopMeetingNotifications = startMeetingNotificationWorker(db);
   const stopPrivateMaterials=startPrivateMaterialWorker(db,cfg);
   const stopProgress=startProgressWorker(db,cfg);
+  const stopGrowth=startGrowthWorker({db,config:cfg,models});
   const stopPatrol = startPatrolScheduler(db, cfg.patrolIntervalHours);
   const stopDocumentIngest = startDocumentIngestWorker(db, cfg);
 
@@ -112,9 +114,8 @@ async function main(): Promise<void> {
   // 不关库在 WAL 模式下可能丢失尚未 checkpoint 的写入。
   const shutdown = (signal: string): void => {
     console.log(`收到 ${signal}，正在关闭...`);
-    stopMeetingNotifications();
     stopPatrol();
-    const ingestStopped = Promise.all([stopDocumentIngest(),stopPrivateMaterials(),stopProgress()]);
+    const ingestStopped = Promise.all([stopDocumentIngest(),stopPrivateMaterials(),stopProgress(),stopGrowth()]);
     server.close(async () => {
       await ingestStopped;
       try {

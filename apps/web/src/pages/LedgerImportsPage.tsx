@@ -6,6 +6,8 @@ import {
   LEDGER_TARGET_LABELS,
   SUBMISSION_STATUSES,
   SUBMISSION_STATUS_LABELS,
+  type LedgerWorkbookPreview,
+  LEDGER_ROW_STATUSES,
   type ImportReadyResponse,
   type ImportLedgerRowResponse,
   type LedgerBatchDetailResponse,
@@ -35,6 +37,8 @@ import { ErrorNotice } from '../components/ErrorNotice.tsx';
 import { Modal } from '../components/Modal.tsx';
 import { SkeletonList } from '../components/Skeleton.tsx';
 import { NavGlyph } from '../nav-icons.tsx';
+import { MappingFields } from './LedgerMappingFields.tsx';
+import { PersonPicker } from '../components/PersonPicker.tsx';
 
 function statusClass(status: LedgerRowStatus): string {
   if (status === 'ready') return 'pill ok';
@@ -67,6 +71,8 @@ export function LedgerImportsPage() {
   const [error, setError] = useState<ApiError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [preview, setPreview] = useState<(LedgerWorkbookPreview & {previewId: string}) | null>(null);
+  const [rowFilter, setRowFilter] = useState<LedgerRowStatus | ''>('');
   const [editing, setEditing] = useState<LedgerImportRow | null>(null);
   const [confirmReady, setConfirmReady] = useState(false);
   const [importingReady, setImportingReady] = useState(false);
@@ -148,7 +154,16 @@ export function LedgerImportsPage() {
     setUploading(true);
     setError(null);
     try {
+      if (preview === null) {
+        setPreview(await apiPostForm<LedgerWorkbookPreview & {previewId: string}>('/api/v1/ledger-imports?preview=1', form));
+        return;
+      }
+      form.append('previewId', preview.previewId);
+      form.append('mapping', JSON.stringify(preview.sheets.map(({sheetName, target, headerRow, fields}) =>
+        ({ sheetName, target, headerRow, fields }))));
       const res = await apiPostForm<UploadLedgerBatchResponse>('/api/v1/ledger-imports', form);
+      setPreview(null);
+      setRowFilter('');
       if (fileRef.current !== null) fileRef.current.value = '';
       setNotice(`已识别 ${res.rows.length} 行，保存在草稿里；还没有写入任何业务表。`);
       setDetail({ batch: res.batch, rows: res.rows });
@@ -296,15 +311,19 @@ export function LedgerImportsPage() {
         <form className="form-row" onSubmit={(e) => void onUpload(e)}>
           <label className="field" style={{ flex: '1 1 320px' }}>
             <span>选择 .xlsx（论文 / 专利 / 个人信息 / 大论文题目）</span>
-            <input ref={fileRef} type="file" accept=".xlsx" />
+            <input ref={fileRef} type="file" accept=".xlsx" disabled={uploading} onChange={() => setPreview(null)} />
           </label>
-          <button type="submit" className="btn-primary" disabled={uploading}>
-            {uploading ? '识别中…' : '上传并识别'}
+          {preview && <MappingFields preview={preview} onChange={p => setPreview({...p,previewId:preview.previewId})} />}
+          <button type="submit" className="btn-primary" disabled={uploading || (preview !== null && !preview.sheets.some(s => s.target !== null))}>
+            {uploading ? '识别中…' : preview ? '确认映射并生成草稿' : '预检工作簿'}
           </button>
+          {preview && <button type="button" disabled={uploading} onClick={() => {
+            setPreview(null); if (fileRef.current) fileRef.current.value = ''; setError(null);
+          }}>取消预检</button>}
         </form>
         <p className="dim" style={{ fontSize: '0.75rem', margin: '10px 0 0' }}>
           本机规则识别，不调用模型。原文件与草稿只对上传者可见（管理员可看全部）；
-          识别不出表头或没有任何有效行时会直接报错。
+          预检时可以更换表头、指定列或跳过工作表。
         </p>
       </div>
 
@@ -424,6 +443,18 @@ export function LedgerImportsPage() {
           <p className="dim" style={{ fontSize: '0.75rem', margin: '0 0 10px' }}>
             只导入「可导入」行；待核实、重复、无效和已跳过的行不动。同一行重复点导入不会重复建记录。
           </p>
+          <label className="field"><span>按复核状态筛选</span>
+            <select value={rowFilter} onChange={e => setRowFilter(e.target.value as LedgerRowStatus | '')}>
+              <option value="">全部行</option>{LEDGER_ROW_STATUSES.map(s =>
+                <option key={s} value={s}>{LEDGER_ROW_STATUS_LABELS[s]}（{counts[s] ?? 0}）</option>)}
+            </select>
+          </label>
+          {rows.some(r => r.issues.length > 0) && <details><summary>问题行索引</summary>
+            {rows.filter(r => r.issues.length > 0).map(r => <p key={r.id}>
+              <button className="link-btn" onClick={() => { setRowFilter(''); requestAnimationFrame(() => {
+                document.getElementById('review-'+r.id)?.focus(); }); }}>
+                {r.sheetName} · 第 {r.rowNo} 行</button> {r.issues.join('；')}</p>)}</details>}
+          {rowFilter && !rows.some(r => r.status === rowFilter) && <p className="dim">当前状态没有记录。</p>}
           <div className="ledger-table-scroll"><table className="table">
             <thead>
               <tr>
@@ -435,8 +466,8 @@ export function LedgerImportsPage() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
-                <tr key={row.id}>
+              {rows.filter(r => !rowFilter || r.status === rowFilter).map((row) => (
+                <tr key={row.id} id={'review-'+row.id} tabIndex={-1}>
                   <td className="mono" style={{ fontSize: '0.75rem' }}>
                     {row.sheetName} / {row.rowNo}
                   </td>
@@ -615,7 +646,10 @@ function RowEditModal({
       }
     >
       <form id="ledger-row-form" className="form-row" onSubmit={(e) => void onSubmit(e)}>
-        {fields.map((f) => (
+        {fields.map((f) => f.kind === 'person' ? (
+          <PersonPicker key={f.key} name={f.key} label={f.label} people={people}
+            initialId={row.normalized[f.key] ?? ''} initialName={null} />
+        ) : (
           <label key={f.key} className="field" style={{ flex: '1 1 200px' }}>
             <span>{f.label}</span>
             {f.kind === 'status' ? (
@@ -623,13 +657,6 @@ function RowEditModal({
                 <option value="">未识别</option>
                 {SUBMISSION_STATUSES.map((s) => (
                   <option key={s} value={s}>{SUBMISSION_STATUS_LABELS[s]}</option>
-                ))}
-              </select>
-            ) : f.kind === 'person' ? (
-              <select name={f.key} defaultValue={row.normalized[f.key] ?? ''}>
-                <option value="">不关联</option>
-                {people.map((p) => (
-                  <option key={p.id} value={p.id}>{p.name}</option>
                 ))}
               </select>
             ) : (

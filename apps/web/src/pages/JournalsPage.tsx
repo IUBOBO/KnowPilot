@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { JournalSummary } from '../components/JournalSummary.tsx';
+import { JournalMark, JournalMarkCredit } from '../components/JournalMark.tsx';
 import { PageTitle } from '../components/PageTitle.tsx';
 import { useSearchParams } from 'react-router-dom';
 import {
   JOURNAL_SYSTEMS,
-  UNVERIFIED_WEB_LABEL,
-  isUnverifiedSource,
+  rankingDimension,
   rankingSourceLabel,
   type AddRankingResponse,
   type CreateJournalResponse,
@@ -16,7 +17,7 @@ import {
   type UpdateJournalResponse,
   type UpdateRankingResponse,
 } from '@knowpilot/shared';
-import { apiDelete, apiGet, apiPatch, apiPost, isAbort, toApiError, type ApiError } from '../api.ts';
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut, isAbort, toApiError, type ApiError } from '../api.ts';
 import { EmptyState } from '../components/EmptyState.tsx';
 import { ErrorNotice } from '../components/ErrorNotice.tsx';
 import { RequirePermission } from '../components/RequirePermission.tsx';
@@ -193,7 +194,7 @@ export function JournalsPage() {
             <input
               type="search"
               value={draft}
-              placeholder="刊名（支持部分匹配）或 ISSN，例如 remote sensing / 0162-8828"
+              placeholder="全称、简称或 ISSN，例如 remote sensing / 0162-8828"
               onChange={(e) => setDraft(e.target.value)}
             />
           </label>
@@ -297,21 +298,9 @@ export function JournalsPage() {
         </ul>
       )}
 
-      <p className="dim" style={{ fontSize: '0.75rem', margin: '14px 0 0' }}>
-        内置数据来自第三方转载的《中科院分区表升级版 2025》与 JCR 2025，原表在{' '}
-        <a
-          className="side-link"
-          style={{ marginLeft: 0 }}
-          href="https://github.com/hitfyd/ShowJCR"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          github.com/hitfyd/ShowJCR ↗
-        </a>
-        。中科院分区表是订阅制产品，这里是按用户要求落地的一份本地副本，
-        导入的数据标为「官方分区表」，你手工录入的标为「人工录入」——
-        <b>两者都算有据可查</b>，标出来的意思是让你知道该找谁订正。
-      </p>
+      <details className="dim"><summary>数据来源说明</summary>
+        <p>已有分区含第三方转载资料。数据取得途径与核对状态随各条指标显示，原有备注保留在期刊详情。</p>
+      </details>
     </>
   );
 }
@@ -387,6 +376,7 @@ function JournalCard({
           system,
           rank,
           category: String(fd.get('category') ?? '').trim(),
+          categoryLevel: system === 'JCR' ? 'jcr' : String(fd.get('level') ?? 'unknown'),
           top: fd.get('top') !== null,
           note: String(fd.get('note') ?? '').trim(),
           sourceUrl: String(fd.get('sourceUrl') ?? '').trim(),
@@ -489,6 +479,7 @@ function JournalCard({
           system,
           rank,
           ...(category !== '' ? { category } : {}),
+          categoryLevel: system === 'JCR' ? 'jcr' : String(fd.get('level') ?? 'unknown'),
           top,
           ...(note !== '' ? { note } : {}),
           ...(sourceUrl !== '' ? { sourceUrl } : {}),
@@ -513,13 +504,20 @@ function JournalCard({
 
   return (
     <li className="card journal-item">
-      <span className="journal-cover" aria-hidden="true">{journal.name.slice(0, 1)}</span>
+      <JournalMark journal={journal} />
       <div className="journal-content">
       <p className="journal-head">
         <span className="journal-name">{journal.name}</span>
         {journal.abbr !== null && journal.abbr !== '' && (
           <span className="dim">（{journal.abbr}）</span>
         )}
+      </p>
+      <JournalSummary journal={journal} />
+      <details className="journal-maintenance" open={openAdd}>
+      <summary>期刊详情与维护</summary>
+      <JournalMarkCredit journal={journal} />
+      {(journal.impactFactors ?? []).map(m=><p key={m.year} className="dim">{m.year} 年影响因子 {m.value} · 出处：{m.reference}</p>)}
+      <p className="journal-head">
         {journal.issn !== null && journal.issn !== '' && (
           <span className="dim mono journal-issn">{journal.issn}</span>
         )}
@@ -542,9 +540,9 @@ function JournalCard({
         {jcrMissing && (
           <span
             className="sub-unverified"
-            title="内置的那份 JCR 表里没有这本刊（按 ISSN 没能匹配到）。不是漏导，是原表就缺。"
+            title="本地尚未收录这本期刊的 JCR 分区。"
           >
-            JCR 未匹配
+            JCR 未收录
           </span>
         )}
       </p>
@@ -605,18 +603,7 @@ function JournalCard({
                     <span>年份</span>
                     <input name="year" type="number" min={1900} max={2100} defaultValue={r.year} />
                   </label>
-                  <label className="field">
-                    <span>体系</span>
-                    <select name="system" defaultValue={r.system}>
-                      {JOURNAL_SYSTEMS.map((s) => (
-                        <option key={s} value={s}>{s}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="field" style={{ flex: '1 1 180px' }}>
-                    <span>维度（可留空）</span>
-                    <input name="category" type="text" defaultValue={r.category} placeholder="如 计算机科学 / 遥感" />
-                  </label>
+                  <SubjectFields ranking={r} />
                   <label className="field">
                     <span>分区</span>
                     <input name="rank" type="text" defaultValue={r.rank} placeholder="1区 / Q1" />
@@ -660,16 +647,21 @@ function JournalCard({
               {r.top && <span className="sub-top">Top</span>}
               {r.note !== null && r.note !== '' && <span className="rank-note">{r.note}</span>}
               <span className="rank-source">
-                {rankingSourceLabel(r.source)}
-                {/* 「未经核对」看来源、不看 verified：官方分区表导进来的那条
-                    verified 也是 0（没人逐条核过），但它本身就是权威数据源。 */}
-                {isUnverifiedSource(r.source) && (
-                  <span className="sub-unverified" title={UNVERIFIED_WEB_LABEL}>
-                    {' '}· 未经核对
-                  </span>
-                )}
+                {rankingSourceLabel(r.source, r.sourceUrl)} · {r.verified ? '已核对' : '待核实'}
               </span>
 
+              {r.system === '中科院' && r.category && !/^(大类|小类)：/u.test(r.category) && <RequirePermission permission="journal.manage">
+                <label className="field">标注学科层级<select aria-label={r.category+' 学科层级'} value={r.categoryLevel ?? 'unknown'} disabled={busyId===r.id}
+                  onChange={async e=>{
+                    const level=e.target.value; setBusyId(r.id); setRowError(null);
+                    try {
+                      await apiPut('/api/v1/journals/'+encodeURIComponent(journal.id)+'/rankings/'+encodeURIComponent(r.id)+'/level',{level});
+                      onChanged(); toast.ok('学科层级已更新');
+                    } catch(error) {setRowError(toApiError(error));} finally {setBusyId(null);}
+                  }}>
+                  <option value="unknown">待核实</option><option value="major">大类</option><option value="minor">小类</option>
+                </select></label>
+              </RequirePermission>}
               {r.source === 'manual' && (
                 <RequirePermission permission="journal.manage">
                   <span className="rank-actions">
@@ -745,19 +737,7 @@ function JournalCard({
             <input name="year" type="number" min={1900} max={2100} defaultValue={new Date().getFullYear()} />
           </label>
 
-          <label className="field">
-            <span>体系</span>
-            <select name="system" defaultValue={JOURNAL_SYSTEMS[0]}>
-              {JOURNAL_SYSTEMS.map((s) => (
-                <option key={s} value={s}>{s}</option>
-              ))}
-            </select>
-          </label>
-
-          <label className="field" style={{ flex: '1 1 200px' }}>
-            <span>维度（可留空）</span>
-            <input name="category" type="text" placeholder="中科院填学科名，如 计算机科学 / 遥感" />
-          </label>
+          <SubjectFields />
 
           <label className="field">
             <span>分区</span>
@@ -787,13 +767,15 @@ function JournalCard({
 
         <p className="dim" style={{ fontSize: '0.75rem', margin: '8px 0 0' }}>
           录入的分区标为「人工录入」，与内置分区表区分开。同一个「年份 + 体系 + 维度」
-          再录一次会覆盖上一条 —— 订正就是照着重录。
+          已有记录须由具有期刊管理权限的用户订正。
         </p>
 
         {formError !== null && (
           <div className="notice err"><p className="notice-body" style={{ margin: 0 }}>{formError}</p></div>
         )}
         {addError !== null && <ErrorNotice error={addError} onRetry={() => setAddError(null)} />}
+      </details>
+      <RequirePermission permission="journal.manage"><ImpactEditor id={journal.id} year={journal.impactFactors?.[0]?.year ?? new Date().getFullYear()} onChanged={onChanged} /></RequirePermission>
       </details>
       </div>
     </li>
@@ -802,4 +784,45 @@ function JournalCard({
 
 function isJournalSystem(raw: string): raw is JournalSystem {
   return (JOURNAL_SYSTEMS as readonly string[]).includes(raw);
+}
+
+function SubjectFields({ranking}:{ranking?:JournalRanking}) {
+  const [system,setSystem]=useState(ranking?.system ?? JOURNAL_SYSTEMS[0]);
+  const dimension=rankingDimension(system,ranking?.category ?? '',ranking?.categoryLevel);
+  return <>
+    <label className="field"><span>体系</span>
+      <select name="system" value={system} onChange={e=>setSystem(e.target.value)}>{JOURNAL_SYSTEMS.map(s=><option key={s}>{s}</option>)}</select>
+    </label>
+    {system==='中科院' && <label className="field"><span>学科层级</span>
+      <select name="level" defaultValue={dimension.level}><option value="unknown">待核实</option><option value="major">大类</option><option value="minor">小类</option></select>
+    </label>}
+    <label className="field"><span>{system==='JCR' ? 'JCR Category' : '学科名称'}</span>
+      <input name="category" type="text" defaultValue={dimension.name} placeholder="例如 遥感"/>
+    </label>
+  </>;
+}
+
+function ImpactEditor({id,year,onChanged}:{id:string;year:number;onChanged:()=>void}) {
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState<ApiError | null>(null);
+  const toast=useToast();
+  async function submit(e:FormEvent<HTMLFormElement>){
+    e.preventDefault();
+    const fd=new FormData(e.currentTarget);
+    setBusy(true);setError(null);
+    try {
+      await apiPut('/api/v1/journals/'+encodeURIComponent(id)+'/impact-factors/'+fd.get('year'),{
+        value:Number(fd.get('value')), origin:fd.get('origin'), reference:fd.get('reference'),
+      });
+      toast.ok('年度影响因子已保存'); onChanged();
+    } catch(e) { setError(toApiError(e)); } finally { setBusy(false); }
+  }
+  return <details className="add-rank"><summary>登记或更新年度影响因子</summary>
+    <form className="form-row" onSubmit={e=>void submit(e)}>
+      <label className="field">指标年份<input required name="year" type="number" defaultValue={year} min={1900} max={2100}/></label>
+      <label className="field">影响因子<input required name="value" type="number" min={0} step="any"/></label>
+      <label className="field">取得来源<select name="origin" defaultValue="manual"><option value="manual">人工登记</option><option value="publisher">原始发布方</option><option value="reprint">第三方转载</option></select></label>
+      <label className="field">出处<input required name="reference" maxLength={500} placeholder="发布方、报告名称或链接"/></label>
+      <button disabled={busy}>{busy ? '保存中…' : '保存年度指标'}</button>
+    </form>{error && <ErrorNotice error={error} onRetry={()=>setError(null)} />}</details>;
 }

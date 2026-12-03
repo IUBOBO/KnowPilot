@@ -54,18 +54,17 @@ export function getDocumentDeletion(db: Db, id: string): DocumentDeletionResult 
 function finishDeletion(db: Db, cfg: AppConfig, id: string, original: Original): DocumentDeletionResult {
   // Commit removal of search data before touching the filesystem. The intent survives a crash in between.
   const stopped = withWriteTransaction(db, () => {
-    if (!pending(db, id)) return true;
+    if (!pending(db, id)) return 'unchanged';
     const running = db.prepare('SELECT 1 FROM document_ingest_leases WHERE document_id = ? AND expires_at > ?').get(id, Date.now());
     if (running) return false;
     if (db.prepare('SELECT 1 FROM knowledge_entries WHERE document_id = ?').get(id)) {
       throw conflict('此文档来自知识沉淀，请通过知识撤回流程处理。');
     }
-    db.prepare('DELETE FROM documents WHERE id = ?').run(id);
-    return true;
+    return db.prepare('DELETE FROM documents WHERE id = ?').run(id).changes ? 'deleted' : 'unchanged';
   });
   const result = { documentId: id, title: original.title };
   if (!stopped) return { ...result, status: 'stopping' };
-  invalidateVectorCache();
+  if (stopped === 'deleted') invalidateVectorCache();
   try {
     withWriteTransaction(db, () => {
       if (!pending(db, id)) return;

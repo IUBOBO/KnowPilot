@@ -152,6 +152,18 @@ console.log('历史人员');
   check('历史人员状态可表达', historical?.status === 'graduated');
 }
 
+{
+  const { personOutcomes } = await import('./outcomes.ts');
+  const { name } = getPerson(db,bId,memberView)!;
+  const add = db.prepare('INSERT INTO theses(id,person_id,author_name,title,created_at,updated_at) VALUES(?,?,?,?,?,?)');
+  add.run('mine',bId,name,'本人题目',NOW,NOW);
+  add.run('other',aId,name,'另一个人',NOW,NOW);
+  add.run('unknown',null,name,'历史同名',NOW,NOW);
+  const results = personOutcomes(db,getPerson(db,bId,memberView)!,{id:memberId,role:'member',username:'member',displayName:'成员',groupId:null});
+  check('准确归属与同名待核对分开',results.filter(r=>r.confirmed).some(r=>r.id==='mine') &&
+    !results.some(r=>r.id==='other') && results.some(r=>r.id==='unknown'&&!r.confirmed));
+  check('档案不返回成绩或账号',results.every(r=>!('grade' in r)&&!('userId' in r)));
+}
 console.log('年级派生与排序');
 {
   const base = { groupId: null, status: 'active' as const, userId: null, note: null, createdBy: adminId };

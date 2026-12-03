@@ -235,6 +235,7 @@ import { ASK_REVIEW_MAX_CHARS, reviewAnswer } from './agent/answer-review.ts';
 import { getRunTrace, insertRunTrace, listRunTraces } from './trace/repo.ts';
 import {
   feedbackCounts,
+  countPendingFeedback,
   findAskRecordOwner,
   getAdminFeedback,
   insertFeedbackExport,
@@ -262,6 +263,7 @@ import { LoginRateLimiter } from './auth/rate-limit.ts';
 import { assertSubmissionOpen, listInstances, instanceDetail, editInstance } from './meetings/instances.ts';
 import { preparationView,updatePreparation } from './meetings/preparation/service.ts';
 import { registerAdviceRoutes } from './meetings/advice/routes.ts';
+import { registerGrowthRoutes } from './growth/routes.ts';
 import { registerHistoryRoutes } from './meetings/history/routes.ts';
 import { studentWorkspace } from './meetings/student-workspace.ts';
 import { registerMentorWorkspaceRoutes } from './meetings/mentor-workspace/routes.ts';
@@ -280,6 +282,8 @@ import { readSubmission, visibleSubmissionLinks, saveSubmission, addMaterial, ch
 import { changeMeetingAccess, createMeetingGroup, listMeetingGroups, listMeetingSubjects } from './meetings/domain.ts';
 import { ruleFor, verifyRouteCoverage } from './auth/routes.ts';
 import { askRecordScope, knowledgeScope, submissionScope, uploadScope } from './auth/scope.ts';
+import { previewLedgerWorkbook } from './ledger/parse.ts';
+import { personOutcomes } from './people/outcomes.ts';
 import { researchNoteExportResponse } from './research-notes/export/response.ts';
 import { noteRevision, parseCreateNote, parseUpdateNote } from './research-notes/input.ts';
 import { createResearchNote, deleteResearchNote, listResearchNotes, readResearchNote, updateResearchNote } from './research-notes/repo.ts';
@@ -328,12 +332,13 @@ import { deleteDocument, getDocumentDeletion } from './documents/delete.ts';
 import { ingestDocument } from './documents/ingest.ts';
 import { enqueueDocumentUpload, getDocumentIngestJob, listDocumentIngestJobs, retryDocumentIngestJob } from './documents/ingest-jobs.ts';
 import { admitEntry } from './knowledge/admit.ts';
-import { assertStillDirectPublication, checkDraftPublication, resolveLifecycle } from './knowledge/discovery-review.ts';
+import { assertStillDirectPublication, checkDraftPublication, KnowledgePublicationBlocked, resolveLifecycle } from './knowledge/discovery-review.ts';
 import {
   ignoreDiscovery, listDiscoveries, recordAskDiscovery, recordDiscovery, recordDocumentDiscovery, setDiscoveryEnabled,
 } from './knowledge/discovery.ts';
 import {
-  assertKnowledgeDraftReady, assertKnowledgeDraftSource, createKnowledgeDrafts, editKnowledgeDraft, inspectReviewSource, presentKnowledgeEntry,
+  assertKnowledgeDraftReady, assertKnowledgeDraftSource, attachDraftDocumentContext,
+  createKnowledgeDrafts, editKnowledgeDraft, inspectReviewSource, presentKnowledgeEntry, readDraftEvidence,
   withKnowledgeDraftMutation,
 } from './knowledge/drafts.ts';
 import {
@@ -365,6 +370,8 @@ import {
 import { retrieveDocumentPage, retrieveDocumentsV1, retrieveRecordsV1 } from './retrieval/service.ts';
 import {
   countJournals,
+  journalDetail,
+  saveImpactFactor,
   createSubmission,
   createSubmissionRound,
   deleteManualRanking,
@@ -373,7 +380,6 @@ import {
   getSubmission,
   getSubmissionFor,
   insertManualRanking,
-  listRankings,
   listSubmissionRounds,
   listSubmissions,
   listSubmissionsByUser,
@@ -1083,7 +1089,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
   app.get('/api/v1/documents', (c) => {
     const limit = parseLimit(c.req.query('limit'), 200, 500);
     const body: ListDocumentsResponse = {
-      items: listDocuments(deps.db, limit, model, parseMaterial(c.req.query('material'))),
+      items: listDocuments(deps.db, limit, model, parseMaterial(c.req.query('material')), c.req.query('status') === 'failed', parseOffset(c.req.query('offset'))),
+      ...(c.req.query('status') === 'failed' && !c.req.query('material') ? {total: Number(deps.db.prepare("SELECT COUNT(*) AS n FROM documents WHERE status='failed'").get()?.n)} : {}),
     };
     return c.json(body);
   });
@@ -2065,6 +2072,13 @@ export function createApp(deps: AppDeps): Hono<Env> {
     return c.json(result satisfies ListPeopleResponse);
   });
 
+  app.get('/api/v1/people/:id/outcomes', (c) => {
+    const user = c.get('user');
+    if (!user) throw new AppError('unauthenticated', '请先登录。');
+    const person = getPerson(deps.db, c.req.param('id'), peopleViewer(user));
+    if (!person) throw new AppError('not_found', '人员不存在。');
+    return c.json({ items: personOutcomes(deps.db,person,user) });
+  });
   app.get('/api/v1/people/:id', (c) => {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
@@ -2410,10 +2424,16 @@ export function createApp(deps: AppDeps): Hono<Env> {
       throw new AppError('invalid_argument', '工作簿超过 20 MB，请拆分后再上传。');
     }
     const buffer = Buffer.from(await file.arrayBuffer());
+    if (c.req.query('preview') === '1') return c.json({ ...await previewLedgerWorkbook(buffer), previewId: randomUUID() });
+    let mapping: unknown;
+    if (form.mapping !== undefined) {
+      try { mapping = JSON.parse(String(form.mapping)); }
+      catch { throw new AppError('invalid_argument', '列映射格式无效。'); }
+    }
     const result = await createLedgerBatch(
       deps.db,
       join(deps.config.repoRoot, 'data', 'ledger-imports'),
-      { buffer, fileName: file.name },
+      { buffer, fileName: file.name, mapping, previewId: typeof form.previewId === 'string' ? form.previewId : undefined },
       user.id,
       new Date().toISOString(),
     );
@@ -2588,10 +2608,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   app.get('/api/v1/journals', (c) => {
     const keyword = optionalText(c.req.query('q'));
     const limit = parseLimit(c.req.query('limit'), 50, 200);
-    const items = searchJournals(deps.db, { keyword, limit }).map((journal) => ({
-      ...journal,
-      rankings: listRankings(deps.db, journal.id, 50),
-    }));
+    const items = searchJournals(deps.db, { keyword, limit }).map((journal) => journalDetail(deps.db, journal));
     // total 是**全库**的刊数（不受搜索词影响），matched 是**本次搜索**命中的
     // 真实条数（不受 limit 影响）。两个数分开给：界面要说"命中 137 本、
     // 这里显示前 50"，只有 total 的话它会把被截断的列表当成全部。
@@ -2671,6 +2688,36 @@ export function createApp(deps: AppDeps): Hono<Env> {
     return c.json({ journal, created } satisfies CreateJournalResponse, created ? 201 : 200);
   });
 
+  app.put('/api/v1/journals/:id/rankings/:rankingId/level', async (c) => {
+    const {level} = await readJsonObject(c);
+    if (level !== 'major' && level !== 'minor' && level !== 'unknown') throw new AppError('invalid_argument','学科层级无效。');
+    const duplicate = deps.db.prepare(`SELECT 1 FROM journal_rankings old JOIN journal_rankings other
+        ON old.journal_id=other.journal_id AND old.year=other.year AND old.system=other.system AND old.id<>other.id
+      WHERE old.id=? AND old.journal_id=? AND other.category=(? || old.category)`)
+      .get(c.req.param('rankingId'),c.req.param('id'),level === 'major' ? '大类：' : level === 'minor' ? '小类：' : '');
+    if (duplicate) throw new AppError('invalid_argument','同一年已存在同名同层级学科。',{httpStatus:409});
+    const result = deps.db.prepare(`UPDATE journal_rankings SET category_level=? WHERE journal_id=? AND id=?
+      AND system='中科院' AND category <> '' AND category NOT LIKE '大类：%' AND category NOT LIKE '小类：%'`)
+      .run(level,c.req.param('id'),c.req.param('rankingId'));
+    if (!result.changes) throw new AppError('not_found','没有可单独标注层级的历史学科记录。');
+    return c.json({level});
+  });
+
+  app.put('/api/v1/journals/:id/impact-factors/:year', async (c) => {
+    const id = c.req.param('id');
+    if (!getJournalById(deps.db, id)) throw new AppError('not_found', '没有这本期刊。');
+    const year = parseRankingYear(Number(c.req.param('year')));
+    const {value, origin, reference} = await readJsonObject(c);
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 ||
+        (origin !== 'publisher' && origin !== 'reprint' && origin !== 'manual') ||
+        typeof reference !== 'string' || !reference.trim() || reference.length > 500) {
+      throw new AppError('invalid_argument', '请填写有效的影响因子、来源类型及出处。');
+    }
+    const metric = {year, value, origin, reference: reference.trim()} as const;
+    saveImpactFactor(deps.db, id, metric);
+    return c.json({metric});
+  });
+
   app.post('/api/v1/journals/:id/rankings', async (c) => {
     const journalId = c.req.param('id');
     if (getJournalById(deps.db, journalId) === null) {
@@ -2685,6 +2732,12 @@ export function createApp(deps: AppDeps): Hono<Env> {
       throw new AppError('invalid_argument', '缺少 rank 字段。分区必须有档位，例如「1区」「Q1」。');
     }
 
+    const {category} = resolveRankingCategory(deps.db, journalId, year, system, body['category'], body['categoryLevel']);
+    const actor = c.get('user');
+    if (getRankingByPeriod(deps.db, journalId, year, system, category) &&
+        (!actor || !hasPermission(actor.role, 'journal.manage'))) {
+      throw new AppError('permission_denied', '订正已有分区需要期刊管理权限。');
+    }
     const ranking = insertManualRanking(
       deps.db,
       {
@@ -2692,7 +2745,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
         year,
         system,
         // 维度可空：JCR 只有一套 Category，用户不填时不编一个学科名出来。
-        category: optionalText(body['category']) ?? '',
+        category,
         rank,
         top: body['top'] === true,
         note: optionalText(body['note']) ?? null,
@@ -2743,7 +2796,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
       {
         year,
         system,
-        category: optionalText(body['category']) ?? '',
+        ...resolveRankingCategory(deps.db, journalId, year, system, body['category'], body['categoryLevel']),
         rank,
         top: body['top'] === true,
         note: optionalText(body['note']) ?? null,
@@ -3501,6 +3554,13 @@ export function createApp(deps: AppDeps): Hono<Env> {
     return c.json(result, 201);
   });
 
+  app.get('/api/v1/knowledge/:id/draft/evidence', (c) => {
+    const user = c.get('user');
+    if (user === null) throw new AppError('unauthenticated', '请先登录。');
+    c.header('Cache-Control', 'private, no-store');
+    return c.json(readDraftEvidence(deps.db,user,c.req.param('id'),c.req.query('revision')));
+  });
+
   app.patch('/api/v1/knowledge/:id/draft', async (c) => {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
@@ -3524,9 +3584,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
     } satisfies ListKnowledgeEntriesResponse);
   });
 
-  // 确认整组。**逐条处理、逐条如实汇报**（照 organize/execute.ts 的部分失败姿态）：
-  // 一组里某条撞上冲突或已被处理，不该让整组回滚 —— 用户会以为什么都没成。
-  app.post('/api/v1/knowledge/groups/:groupId/confirm', async (c) => {
+  // 单条和整组共用发布逻辑。整组逐条处理并返回各自的结果。
+  async function confirmKnowledge(c: Context<Env>) {
     const body = await readJsonObject(c);
     if (body['consentConfirmed'] !== true) {
       throw new AppError(
@@ -3538,7 +3597,16 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
 
-    const groupId = c.req.param('groupId');
+    const groupId = c.req.param('groupId')!;
+    const entryId = c.req.param('entryId');
+    const entryRevision = body['entryRevision'];
+    if (entryId !== undefined && !/^[\w.-]{1,160}$/u.test(entryId)) {
+      throw new AppError('invalid_argument', '请选择有效的知识条目。');
+    }
+    if (entryRevision !== undefined && (entryId === undefined || typeof entryRevision !== 'number' ||
+      !Number.isSafeInteger(entryRevision) || entryRevision < 1)) {
+      throw new AppError('invalid_argument', '请选择有效的草稿版本。');
+    }
     const canReview = hasPermission(user.role, 'knowledge.review');
     const all = listByGroup(deps.db, groupId);
 
@@ -3546,23 +3614,29 @@ export function createApp(deps: AppDeps): Hono<Env> {
     //   groupId 会收到 200 + 一串 skipped，等于**确认了这个批次号存在**。
     //   所以不可见的整组一律按"不存在"处理（404），与 code-assets 的
     //   assertCanWriteAsset 是同一条不泄露存在性的做法。
-    const visible = all.filter((e) => e.createdById === user.id || (canReview && e.note?.draftSource === undefined));
+    const visible = all.filter((e) => (entryId === undefined || e.id === entryId) &&
+      (e.createdById === user.id || (canReview && e.note?.draftSource === undefined)));
     if (visible.length === 0) {
       throw new AppError('not_found', '没有这一组待确认的知识草案。');
     }
 
-    const results: { entryId: string; outcome: 'active' | 'conflicted' | 'skipped'; message: string }[] = [];
+    const results: ConfirmKnowledgeGroupResponse['results'][number][] = [];
     for (const candidate of visible) {
       try {
         await withKnowledgeDraftMutation(deps.db, candidate.id, async () => {
-          const entry = findEntry(deps.db, candidate.id);
-          if (entry === null || entry.status !== 'proposed') {
-            const message = entry === null ? '这条草稿已不存在。'
-              : `这条已经是「${KNOWLEDGE_STATUS_LABELS[entry.status]}」，不用再确认。`;
+          const saved = findEntry(deps.db, candidate.id);
+          if (saved === null || saved.status !== 'proposed') {
+            const message = saved === null ? '这条草稿已不存在。'
+              : `这条已经是「${KNOWLEDGE_STATUS_LABELS[saved.status]}」，不用再确认。`;
             results.push({ entryId: candidate.id, outcome: 'skipped', message });
             return;
           }
-          assertKnowledgeDraftReady(deps.db, entry);
+          if (entryRevision !== undefined && (saved.note?.revision ?? 1) !== entryRevision) {
+            results.push({ entryId: saved.id, outcome: 'skipped', message: '草稿已更新，请核对最新内容后重新确认。' });
+            return;
+          }
+          assertKnowledgeDraftReady(deps.db, saved);
+          const entry = attachDraftDocumentContext(deps.db, saved);
           const { check, lifecycle, vectorRevision } = await checkDraftPublication(deps.db, deps.config, user, entry);
           assertKnowledgeDraftReady(deps.db, entry);
           if (check.kind === 'conflict') {
@@ -3610,13 +3684,20 @@ export function createApp(deps: AppDeps): Hono<Env> {
         });
       } catch (err) {
         const reason = err instanceof AppError ? err.message : '入库时发生未预期的错误';
-        console.error(`[${c.get('requestId')}] 知识条目 ${candidate.id} 入库失败：`, err);
-        results.push({ entryId: candidate.id, outcome: 'skipped', message: `这条没能入库：${reason}` });
+        const comparison = err instanceof KnowledgePublicationBlocked ? err.comparison : undefined;
+        console.error(`[${c.get('requestId')}] 知识条目 ${candidate.id} 入库失败：`,
+          err instanceof KnowledgePublicationBlocked ? reason : err);
+        results.push({
+          entryId: candidate.id, outcome: 'skipped', message: `这条没能入库：${reason}`,
+          ...(comparison === undefined ? {} : {comparison}),
+        });
       }
     }
 
     return c.json({ results } satisfies ConfirmKnowledgeGroupResponse);
-  });
+  }
+  app.post('/api/v1/knowledge/groups/:groupId/confirm', confirmKnowledge);
+  app.post('/api/v1/knowledge/groups/:groupId/confirm/:entryId', confirmKnowledge);
 
   // 审核队列只显示主动提交的冲突条目。响应带上当前阈值 ——
   // 界面必须说清"≥ 多少会挂起"，否则用户不知道一条为什么被拦下。
@@ -4034,7 +4115,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
     }
 
     const body: ListAdminFeedbackResponse = {
-      items: listAdminFeedback(deps.db, rating, parseLimit(c.req.query('limit'), 200, 500)),
+      items: listAdminFeedback(deps.db, rating, parseLimit(c.req.query('limit'), 200, 500), c.req.query('status') === 'pending', parseOffset(c.req.query('offset'))),
+      pendingTotal: countPendingFeedback(deps.db),
       counts: feedbackCounts(deps.db),
     };
     return c.json(body);
@@ -4049,6 +4131,16 @@ export function createApp(deps: AppDeps): Hono<Env> {
    * 【为什么草稿里没有回答正文】系统从来就没存过（迁移 v6 / v20）。管理员要复现，
    *   得回到问答页用同一个问题再问一次 —— 这条说明写在 `notice` 里，随文件一起走。
    */
+  app.post('/api/v1/admin/feedback/:runId/review', async (c) => {
+    const body = await c.req.json().catch(() => null);
+    if (typeof body?.updatedAt !== 'string') throw new AppError('invalid_argument','缺少反馈版本。');
+    const done = deps.db.prepare(`INSERT INTO feedback_reviews(run_id,feedback_updated_at,reviewed_by,reviewed_at)
+      SELECT run_id,updated_at,?,? FROM answer_feedback WHERE run_id=? AND rating='down' AND updated_at=?
+      ON CONFLICT(run_id) DO UPDATE SET feedback_updated_at=excluded.feedback_updated_at,reviewed_by=excluded.reviewed_by,reviewed_at=excluded.reviewed_at`)
+      .run(c.get('user')!.id,new Date().toISOString(),c.req.param('runId'),body.updatedAt);
+    if (!done.changes) throw new AppError('invalid_argument','反馈已变化，请刷新后再处理。',{httpStatus:409});
+    return c.json({reviewed:true});
+  });
   app.post('/api/v1/admin/feedback/:runId/export', (c) => {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
@@ -4269,6 +4361,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   app.get('/api/v1/meetings/:occ/preparation/:owner',c=>{c.header('Cache-Control','private, no-store');return c.json(preparationView(deps,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id));});
   app.post('/api/v1/meetings/:occ/preparation/:owner',async c=>c.json(await updatePreparation(deps,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id,await readJsonObject(c))));
   registerAdviceRoutes(app,deps,readJsonObject);
+  registerGrowthRoutes(app,deps,readJsonObject);
   registerHistoryRoutes(app,deps.db,readJsonObject);
   registerMentorWorkspaceRoutes(app, deps.db);
   registerTaskRoutes(app, deps.db, readJsonObject);
@@ -5218,6 +5311,22 @@ function optionalText(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
   return trimmed === '' ? undefined : trimmed;
+}
+
+function resolveRankingCategory(db: Db, journalId: string, year: number, system: string, raw: unknown, level: unknown) {
+  const name = optionalText(raw) ?? '';
+  if (level === undefined) return {category: name};
+  if (level === 'unknown' || (system === 'JCR' && level === 'jcr')) {
+    return {category: name, categoryLevel: 'unknown' as const};
+  }
+  if (system !== '中科院' || (level !== 'major' && level !== 'minor') || !name || name.length > 200) {
+    throw new AppError('invalid_argument', '分区体系和学科层级不匹配，或未填写学科名。');
+  }
+  // 标注过层级的旧行仍用原学科名作证据键，后续订正沿用同一条记录。
+  const legacy = db.prepare(`SELECT 1 FROM journal_rankings WHERE journal_id = ? AND year = ?
+    AND system = ? AND category = ? AND category_level = ?`).get(journalId, year, system, name, level);
+  const categoryLevel: 'major' | 'minor' = level;
+  return {category: legacy ? name : (level === 'major' ? '大类：' : '小类：') + name, categoryLevel};
 }
 
 /**

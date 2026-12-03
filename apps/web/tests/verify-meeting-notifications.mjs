@@ -30,8 +30,7 @@ await withMeetingBrowser(async({db,principal,root,origin})=>{
     offsite.push(target.origin);
     return route.abort();
   });
-  await owner.goto('/');
-  await owner.getByRole('link',{name:'组会通知',exact:true}).click();
+  await owner.goto('/meeting-notifications');
   await owner.getByText('暂无组会提醒。').waitFor();
   await owner.getByRole('heading',{name:'通知渠道'}).waitFor();
   await owner.getByText('站外通知未启用。组会提醒会发到站内，可在这里查看。',{exact:true}).waitFor();
@@ -69,7 +68,7 @@ await withMeetingBrowser(async({db,principal,root,origin})=>{
     await record.getByRole('link',{name:'打开会后提交'}).click();
     await owner.getByRole('heading',{name:'我的会后提交'}).waitFor();
     assert(owner.url().includes('/meetings/'+first.id+'/submissions/'+student));
-    await owner.getByRole('link',{name:/组会通知/}).click();
+    await owner.goto('/meeting-notifications');
     const targetApi=owner.waitForResponse(r=>r.request().method()==='GET'&&r.url().endsWith('/research-progress/'+series+'/cycles/0/'+student));
     await progress.getByRole('link',{name:'查看周期进展'}).click();
     await owner.getByRole('heading',{name:'第 1 周期更新'}).waitFor();
@@ -79,13 +78,13 @@ await withMeetingBrowser(async({db,principal,root,origin})=>{
     assert.match(await owner.getByLabel('系列与成员').locator('option:checked').textContent(),/演示材料组会/);
     assert.equal(new URL(owner.url()).searchParams.get('series'),series);
     assert.equal(new URL(owner.url()).searchParams.get('sequence'),'0');
-    await owner.getByRole('link',{name:/组会通知/}).click();
+    await owner.goto('/meeting-notifications');
     await record.getByRole('button',{name:/标为已读/}).click();
     await record.getByText('已读',{exact:true}).waitFor();
     await owner.getByRole('heading',{name:'站内提醒 · 1 条未读'}).waitFor();
     const inbox=await (await owner.request.get(base)).json();
     assert.equal(inbox.unread,1);
-    await owner.locator('.nav-notification-count').getByText('1',{exact:true}).waitFor();
+    assert.equal(await rows.getByText('未读',{exact:true}).count(),1);
     const read=inbox.items.find(i=>i.kind==='record');
     assert(read?.readAt);
     const encoded=encodeURIComponent(read.id);
@@ -108,7 +107,7 @@ await withMeetingBrowser(async({db,principal,root,origin})=>{
       await rows.filter({hasText:'准备下次组会'}).getByRole('link',{name:'查看组会准备报告'}).click();
       await owner.getByRole('heading',{name:'组会准备报告'}).waitFor();
       assert(owner.url().includes('/meeting-preparation/'+next.id+'/'));
-      await owner.getByRole('link',{name:/组会通知/}).click();
+      await owner.goto('/meeting-notifications');
       await owner.getByRole('heading',{name:'站内提醒 · 2 条未读'}).waitFor();
     } finally {resume();}
     const artifacts=process.env.KP_UI_ARTIFACTS??root;

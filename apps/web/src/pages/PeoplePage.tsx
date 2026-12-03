@@ -19,6 +19,7 @@ import { ErrorNotice } from '../components/ErrorNotice.tsx';
 import { Modal } from '../components/Modal.tsx';
 import { SkeletonTable } from '../components/Skeleton.tsx';
 import { NavGlyph } from '../nav-icons.tsx';
+import { PersonOutcomes } from './PersonOutcomes.tsx';
 
 /**
  * 人员主档（投稿台账信息优化 · 第二步）。
@@ -36,6 +37,7 @@ export function PeoplePage() {
   useFocusTarget('person-', state !== null);
   const [error, setError] = useState<ApiError | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [outcomePerson, setOutcomePerson] = useState<Person | null>(null);
   const [editing, setEditing] = useState<Person | null>(null);
   const [users, setUsers] = useState<readonly ManagedUser[] | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -188,7 +190,7 @@ export function PeoplePage() {
                 {state.items.map((p) => (
                   <tr key={p.id} id={`person-${p.id}`}>
                     <td>
-                      <span className="person-name">{p.name}</span>
+                      <button type="button" className="person-name link-btn" aria-label={p.name + '的成果档案'} onClick={() => setOutcomePerson(p)}>{p.name}</button>
                       {p.isSelf && <span className="pill" style={{ marginLeft: 6 }}>你</span>}
                     </td>
                     <td>
@@ -232,6 +234,7 @@ export function PeoplePage() {
         )}
       </div>
 
+      {outcomePerson && <PersonOutcomes key={outcomePerson.id} person={outcomePerson} close={() => setOutcomePerson(null)}/>}
       {canManage && (
         <>
           <PersonModal

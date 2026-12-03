@@ -6,9 +6,11 @@ import {
   KNOWLEDGE_MAX_INPUT_CHARS,
   KNOWLEDGE_MIN_INPUT_CHARS,
   KNOWLEDGE_STATUS_LABELS,
+  needsDraftDocumentEvidence,
   type ConfirmKnowledgeGroupResponse,
   type CreateKnowledgeDraftsResponse,
   type KnowledgeEntry,
+  type KnowledgePublicationComparison,
   type ListKnowledgeEntriesResponse,
   type RejectKnowledgeResponse,
   type ResubmitKnowledgeResponse,
@@ -20,14 +22,21 @@ import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { EmptyState } from '../components/EmptyState.tsx';
 import { ConsentBar } from '../components/ConsentBar.tsx';
 import { ErrorNotice } from '../components/ErrorNotice.tsx';
+import { Modal } from '../components/Modal.tsx';
 import { SkeletonList } from '../components/Skeleton.tsx';
 import { useToast } from '../components/Toast.tsx';
 import { useAuth } from '../auth.tsx';
 import { fmtDateTime } from '../format.ts';
-import { DraftEditor, DraftProvenance } from './knowledge/DraftEditor.tsx';
+import { DraftEditor, DraftEvidenceNotice, DraftSource, DraftSourceRecord } from './knowledge/DraftEditor.tsx';
 import { groupByBatch, knowledgeStatusTone } from '../knowledge-view.ts';
 
 const CONSENT_KEY = 'knowpilot.knowledge.consent.v1';
+type Confirmation = {groupId: string; entry: KnowledgeEntry} | {groupId: string; count: number};
+type EntryProblem = {message: string; comparison?: KnowledgePublicationComparison};
+
+function needsDraftReview(entry: KnowledgeEntry): boolean {
+  return needsDraftDocumentEvidence(entry) || entry.note?.draftDetails?.claim === 'unclassified';
+}
 
 /**
  * 知识沉淀。把一句白话整理成结构化草案，**确认之后**才进索引。
@@ -66,12 +75,15 @@ export function KnowledgePage() {
 
   /** 正在确认的批次。用 groupId 而不是布尔值：同一次只该有一组在动。 */
   const [busyGroup, setBusyGroup] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<Confirmation | null>(null);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
   /** 确认整组的逐条回执。客户端只留最近一次的，重载列表时清掉 ——
    *  条目本身的新状态已经在列表里了，回执只是"刚才那一下各自成了什么"。 */
   const [confirmOutcome, setConfirmOutcome] = useState<{
     groupId: string;
     results: ConfirmKnowledgeGroupResponse['results'];
   } | null>(null);
+  const [entryProblems, setEntryProblems] = useState<Record<string, EntryProblem>>({});
 
   const [rejecting, setRejecting] = useState<KnowledgeEntry | null>(null);
   const [reason, setReason] = useState('');
@@ -86,6 +98,7 @@ export function KnowledgePage() {
   const [resubmittingId, setResubmittingId] = useState<string | null>(null);
 
   const textRef = useRef<HTMLTextAreaElement>(null);
+  const [newDraftOpen, setNewDraftOpen] = useState(false);
 
   const loadList = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -142,6 +155,7 @@ export function KnowledgePage() {
 
   async function onCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (creating || !consent) return;
     const body = text.trim();
     if (body.length < KNOWLEDGE_MIN_INPUT_CHARS) {
       setFormError(`内容太短，至少 ${KNOWLEDGE_MIN_INPUT_CHARS} 个字 —— 太短没法整理成一条知识，请说得具体一些。`);
@@ -167,6 +181,9 @@ export function KnowledgePage() {
       // "再也不想用第二次"的体验。
       setText('');
       setConfirmOutcome(null);
+      setNewDraftOpen(false);
+      setStatusFilter('proposed');
+      setListQuery('');
       await loadList();
       toast.ok(
         result.entries.length === 0
@@ -180,22 +197,50 @@ export function KnowledgePage() {
     }
   }
 
-  async function onConfirmGroup(groupId: string) {
+  async function onConfirmGroup(groupId: string, entry?: KnowledgeEntry) {
     if (busyGroup !== null) return;
     setBusyGroup(groupId);
+    setConfirmError(null);
     try {
+      const path = `/api/v1/knowledge/groups/${encodeURIComponent(groupId)}/confirm`;
       const body = await apiPost<ConfirmKnowledgeGroupResponse>(
-        `/api/v1/knowledge/groups/${encodeURIComponent(groupId)}/confirm`,
-        { consentConfirmed: true },
+        entry === undefined ? path : path + '/' + encodeURIComponent(entry.id),
+        { consentConfirmed: true, ...(entry === undefined ? {} : { entryRevision: entry.note?.revision ?? 1 }) },
       );
       setConfirmOutcome({ groupId, results: body.results });
+      setEntryProblems((current) => {
+        const next = {...current};
+        for (const result of body.results) {
+          if (result.outcome === 'skipped') next[result.entryId] = result;
+          else delete next[result.entryId];
+        }
+        return next;
+      });
+      setConfirming(null);
+      if (entry !== undefined) {
+        const result = body.results[0];
+        if (result?.outcome === 'active') toast.ok(result.message);
+      }
       await loadList();
     } catch (err) {
-      // 整组的失败（404 / 网络）在这里说；单条的失败由回执逐条说。
-      toast.warn(toApiError(err).body.error.message);
+      const message = toApiError(err).body.error.message;
+      if (entry === undefined) setConfirmError(message);
+      else {
+        setEntryProblems(current => ({...current, [entry.id]:{message}}));
+        setConfirming(null);
+      }
     } finally {
       setBusyGroup(null);
     }
+  }
+
+  async function onDraftSaved(entryId: string) {
+    setEntryProblems((current) => {
+      const next = {...current};
+      delete next[entryId];
+      return next;
+    });
+    await loadList();
   }
 
   async function onRejectConfirm() {
@@ -273,44 +318,24 @@ export function KnowledgePage() {
 
   const trimmed = text.trim();
   const tooLong = trimmed.length > KNOWLEDGE_MAX_INPUT_CHARS;
+  const selectedEntry = confirming && 'entry' in confirming ? confirming.entry : null;
+  function openConfirmation(confirmation: Confirmation) {
+    setConfirmError(null);
+    setConfirming(confirmation);
+  }
 
   return (
     <>
-      <div className="page-head">
+      <div className="page-head knowledge-page-head">
         <PageTitle icon="capture">知识沉淀</PageTitle>
-        <DiscoveryPanel />
-        <Link to="/knowledge/notes">研究笔记</Link>
+        <div className="knowledge-page-actions">
+          <Link to="/knowledge/notes">研究笔记</Link>
+          <button type="button" className="btn-primary" onClick={() => setNewDraftOpen(true)}>记一条知识</button>
+        </div>
       </div>
-      <p className="lead">输入口述或零散经验，AI 提炼成草案，确认后入库。</p>
-
-      {/* 常驻告知：不论勾没勾过都显示。只勾一次就永久记住的话，
-          换了台机器的人、或者看到同事屏幕的人，完全看不到"这段内容会出网"。
-
-          文案刻意分三步写清"哪一步出网"：生成草案那一步**真的会出网**（白话
-          整段进云端模型），确认入库那一步**在本地**（切块与向量化都是本地
-          ONNX），而入库之后它就和别的文档一样，会在别人提问时被检索到、
-          命中的片段跟着出网。写成一件事会让人以为"确认也会把内容送出去"，
-          或者反过来以为"只是整理一下、不会出网"。 */}
-      <ConsentBar
-        checked={consent}
-        onCheckedChange={onConsentChange}
-        pending="生成草案时，这段内容会发往云端模型"
-        granted="已授权：草案生成会发往 DeepSeek（确认入库在本地）"
-      >
-        <p style={{ margin: 0 }}>
-          你写的这段白话会发送至 <b>DeepSeek</b> 整理成草案，即离开实验室内部网络。
-          <br />
-          <b>确认入库这一步在本地完成</b>（切块与向量化用的都是本机模型），不再出网；
-          但入库之后它就成为知识库的一部分，别人在「知识问答」里提问时，
-          命中的片段会随检索结果一起发送至云端模型。
-          <br />
-          若内容涉及<b>投稿中的稿件</b>，请注意期刊的保密要求；已发表论文与公开制度无此风险。
-        </p>
-      </ConsentBar>
-
-      <div className="card">
-        <h2>记一条知识</h2>
-
+      <DiscoveryPanel />
+      <Modal open={newDraftOpen} title="记一条知识" initialFocusTo={textRef}
+        onClose={() => { if (!creating) setNewDraftOpen(false); }}>
         <form className="kb-form" onSubmit={(e) => void onCreate(e)}>
           <label className="field">
             <span>要沉淀的内容</span>
@@ -323,18 +348,18 @@ export function KnowledgePage() {
             />
           </label>
 
-          <p className={tooLong ? 'kb-char-count err-text' : 'kb-char-count'}>
-            {trimmed.length} / {KNOWLEDGE_MAX_INPUT_CHARS} 字
-          </p>
-
+          {tooLong && <p className="kb-char-count err-text">
+            已输入 {trimmed.length} 字，上限 {KNOWLEDGE_MAX_INPUT_CHARS} 字。
+          </p>}
+          <ConsentBar checked={consent} onCheckedChange={onConsentChange} disabled={creating}
+            pending="生成草案会将本次输入发往 DeepSeek" granted="已授权将本次输入发往 DeepSeek">
+            <p>云端模型生成草案。确认时在本地索引。正式知识在问答中被检索命中后，相关片段可能发送给云端模型。</p>
+          </ConsentBar>
           <div className="kb-form-foot">
-            <button type="submit" disabled={creating || !consent || trimmed.length < KNOWLEDGE_MIN_INPUT_CHARS}>
+            <button type="submit" className="btn-primary" disabled={creating || !consent || tooLong || trimmed.length < KNOWLEDGE_MIN_INPUT_CHARS}>
               {creating ? '整理中…' : '生成草案'}
             </button>
-            <span className="dim kb-hint">
-              {KNOWLEDGE_MIN_INPUT_CHARS}–{KNOWLEDGE_MAX_INPUT_CHARS} 字。
-              它可能整理出多条，也可能一条都整理不出（这段内容里没有可沉淀的东西）。
-            </span>
+            <button type="button" className="link-btn" disabled={creating} onClick={() => setNewDraftOpen(false)}>取消</button>
           </div>
         </form>
 
@@ -344,15 +369,11 @@ export function KnowledgePage() {
           </div>
         )}
         {createError !== null && <ErrorNotice error={createError} onRetry={() => setCreateError(null)} />}
-        {!consent && (
-          <p className="dim kb-hint">勾选上方确认后才能生成草案。</p>
-        )}
-      </div>
+      </Modal>
 
-      <div className="card">
+      <section className="card knowledge-list-card" aria-label="知识条目">
         <h2>
           {canReview ? '全部知识条目' : '我的知识条目'}
-          {items !== null && `（${items.length} 条）`}
           <span className="card-actions">
             <button type="button" className="link-btn" onClick={() => void loadList()}>
               刷新
@@ -365,36 +386,27 @@ export function KnowledgePage() {
             <div className="tabs" role="group" aria-label="筛选知识状态">
               {([
                 ['all', '全部'], ['proposed', '待确认'], ['active', '已生效'],
-                ['conflicted', '存在冲突'], ['other', '其他状态'],
-              ] as const).map(([key, label]) => (
-                <button key={key} type="button" className={statusFilter === key ? 'tab active' : 'tab'}
+                ['conflicted', '待审核'], ['other', '历史'],
+              ] as const).map(([key, label]) => {
+                const count = key === 'all' ? items.length : items.filter((entry) => key === 'other'
+                  ? !['proposed', 'active', 'conflicted'].includes(entry.status) : entry.status === key).length;
+                return <button key={key} type="button" className={statusFilter === key ? 'tab active' : 'tab'}
                   aria-pressed={statusFilter === key} onClick={() => setStatusFilter(key)}>
                   {label}
-                  <span className="tab-count">{key === 'all' ? items.length : items.filter((entry) => key === 'other'
-                    ? !['proposed', 'active', 'conflicted'].includes(entry.status) : entry.status === key).length}</span>
-                </button>
-              ))}
+                  {count > 0 && <span className="tab-count">{count}</span>}
+                </button>;
+              })}
             </div>
-            <label className="field kb-list-search">
-              <span>搜索条目</span>
-              <input type="search" value={listQuery} placeholder="标题或内容" onChange={(event) => setListQuery(event.target.value)} />
-            </label>
+            <input className="kb-list-search" type="search" aria-label="搜索条目" value={listQuery}
+              placeholder="搜索条目" onChange={(event) => setListQuery(event.target.value)} />
           </div>
         )}
 
         {listError !== null && <ErrorNotice error={listError} onRetry={() => void loadList()} />}
         {items === null && listError === null && <SkeletonList rows={3} />}
         {items !== null && items.length === 0 && (
-          <EmptyState
-            icon="capture"
-            action={
-              <button type="button" className="link-btn" onClick={() => textRef.current?.focus()}>
-                去上面的输入框写第一句
-              </button>
-            }
-          >
-            还没有知识条目。用上面的输入框写一句白话，它整理出的草案会出现在这里 ——
-            <b>要等你点过确认，它才会进索引</b>，所以刚生成就搜不到是正常的。
+          <EmptyState icon="capture">
+            还没有知识条目。草稿生成后会出现在这里。
           </EmptyState>
         )}
 
@@ -408,13 +420,14 @@ export function KnowledgePage() {
               <Batch
                 key={g.groupId}
                 entries={g.entries}
-                consent={consent}
-                busy={busyGroup === g.groupId}
+                busy={busyGroup !== null}
                 outcome={confirmOutcome !== null && confirmOutcome.groupId === g.groupId ? confirmOutcome.results : null}
                 canActOn={canActOn}
                 canEdit={(entry) => entry.createdById !== null && entry.createdById === me}
-                onEditSaved={loadList}
-                onConfirm={() => void onConfirmGroup(g.groupId)}
+                onEditSaved={onDraftSaved}
+                entryProblems={entryProblems}
+                onConfirm={listQuery.trim() ? undefined : (count) => openConfirmation({groupId:g.groupId,count})}
+                onConfirmEntry={(entry) => openConfirmation({groupId:entry.groupId,entry})}
                 onReject={(entry) => {
                   setRejectError(null);
                   setReason('');
@@ -431,7 +444,24 @@ export function KnowledgePage() {
             ))}
           </div>
         )}
-      </div>
+      </section>
+
+      <ConfirmDialog
+        open={confirming !== null}
+        title={selectedEntry ? '确认此条知识入库？' : '确认这批知识入库？'}
+        confirmLabel="确认入库"
+        busyLabel="正在入库…"
+        cancelLabel="返回草稿"
+        busy={busyGroup !== null}
+        danger={false}
+        onCancel={() => { if (busyGroup === null) setConfirming(null); }}
+        onConfirm={() => { if (confirming) void onConfirmGroup(confirming.groupId, selectedEntry ?? undefined); }}
+      >
+        <p>{confirming && 'count' in confirming ? `提交本批 ${confirming.count} 条草稿进行入库检查。` : '确认这条知识入库。'}
+          {' '}入库后可供有权限的成员检索，问答命中时可能发送给云端模型。</p>
+        {selectedEntry && <p className="kb-entry-body">{selectedEntry.content}</p>}
+        {confirmError && <p className="notice err" role="alert">{confirmError}</p>}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={rejecting !== null}
@@ -444,12 +474,7 @@ export function KnowledgePage() {
         onConfirm={() => void onRejectConfirm()}
         onCancel={() => setRejecting(null)}
       >
-        <p>
-          驳回后这条知识<b>不会进索引</b>，状态落成「已驳回」，也不会再出现在待确认里。
-          记录会留着（谁在什么时候驳回过它是唯一的留痕）；
-          如果只是要改一版，可以用同一条上的
-          <b>「重新提交」</b>把它作为一条新草案提回来，不必重打一遍。
-        </p>
+        <p>草稿将移到历史记录。以后可从「重新提交」开始新一版。</p>
         {rejecting !== null && <p className="dim kb-reject-title">{rejecting.title}</p>}
         <label className="field">
           <span>驳回原因（可留空）</span>
@@ -479,15 +504,7 @@ export function KnowledgePage() {
         onConfirm={() => void onWithdrawConfirm()}
         onCancel={() => setWithdrawing(null)}
       >
-        <p>
-          撤回后这条知识<b>立刻不再被检索到</b>（它对应的那份文档会从索引里撤下）。
-          这是一条<b>不可撤销</b>的操作 —— 要把它放回去，只能用同一条上的
-          <b>「重新提交」</b>重新走一遍确认。
-        </p>
-        <p className="dim">
-          如果相同内容还有另一条已生效的知识在引用，索引不会撤下（撤了会把那条也弄丢）；
-          那一步的结果会在撤回后如实告诉你。
-        </p>
+        <p>撤回后，这条知识将移出正式知识。其他生效条目引用的相同内容仍可检索。再次入库需要重新提交。</p>
         {withdrawing !== null && <p className="dim kb-reject-title">{withdrawing.title}</p>}
         <label className="field">
           <span>撤回原因（可留空）</span>
@@ -509,61 +526,52 @@ export function KnowledgePage() {
   );
 }
 
-/**
- * 一批草案（同一次输入产出的那几条）。
- *
- * 「确认整组」放在组头上，而不是每条一个：确认接口本身以组为单位，
- * 而用户心里的一次动作也是"这一批我看过了"。逐条处理的结果由回执逐条说清。
- */
 function Batch({
   entries,
-  consent,
   busy,
   outcome,
   canActOn,
   canEdit,
   onEditSaved,
+  entryProblems,
   onConfirm,
+  onConfirmEntry,
   onReject,
   onWithdraw,
   onResubmit,
   resubmittingId,
 }: {
   entries: readonly KnowledgeEntry[];
-  consent: boolean;
   busy: boolean;
   outcome: ConfirmKnowledgeGroupResponse['results'] | null;
   canActOn: (entry: KnowledgeEntry) => boolean;
   canEdit: (entry: KnowledgeEntry) => boolean;
-  onEditSaved: () => Promise<void>;
-  onConfirm: () => void;
+  onEditSaved: (entryId: string) => Promise<void>;
+  entryProblems: Record<string, EntryProblem>;
+  onConfirm: ((count: number) => void) | undefined;
+  onConfirmEntry: (entry: KnowledgeEntry) => void;
   onReject: (entry: KnowledgeEntry) => void;
   onWithdraw: (entry: KnowledgeEntry) => void;
   onResubmit: (entry: KnowledgeEntry) => void;
   resubmittingId: string | null;
 }) {
-  const first = entries[0];
-  // 有得确认才显示按钮。全都处理过之后按钮自己消失 —— 留一个点了没反应的
-  // 按钮，比没有按钮更让人怀疑。
-  const actionable = entries.filter((e) => e.status === 'proposed' && canActOn(e));
+  const pending = entries.filter((e) => e.status === 'proposed' && canActOn(e));
+  const actionable = pending.filter((entry) => !needsDraftReview(entry));
+  const isBatch = entries.length > 1;
 
   return (
     <div className="kb-group">
-      <div className="kb-group-head">
-        <span className="kb-group-time mono">{first === undefined ? '' : fmtDateTime(first.observedAt)}</span>
-        <span className="dim">这一批 {entries.length} 条</span>
-        {actionable.length > 0 && (
+      {isBatch && <div className="kb-group-head">
+        <span className="dim">同批 {entries.length} 条</span>
+        {actionable.length > 1 && onConfirm !== undefined && (
           <span className="kb-group-actions">
-            <button type="button" className="link-btn" disabled={busy || !consent} onClick={onConfirm}>
-              {busy ? '处理中…' : `确认整组（${actionable.length} 条）`}
+            <button type="button" className="link-btn" disabled={busy} onClick={() => onConfirm(actionable.length)}>
+              {busy ? '处理中…'
+                : `${pending.length === actionable.length ? '确认整组' : '批量确认'}（${actionable.length} 条）`}
             </button>
           </span>
         )}
-      </div>
-
-      {actionable.length > 0 && !consent && (
-        <p className="dim kb-hint">勾选上方的确认后才能确认入库。</p>
-      )}
+      </div>}
 
       <ul className="kb-entries">
         {entries.map((entry) => (
@@ -572,7 +580,9 @@ function Batch({
             entry={entry}
             canAct={canActOn(entry)}
             canEdit={canEdit(entry)}
-            onEditSaved={onEditSaved}
+            onEditSaved={() => onEditSaved(entry.id)}
+            confirmProblem={entryProblems[entry.id]}
+            onConfirm={busy ? undefined : () => onConfirmEntry(entry)}
             onReject={() => onReject(entry)}
             onWithdraw={() => onWithdraw(entry)}
             onResubmit={() => onResubmit(entry)}
@@ -581,7 +591,7 @@ function Batch({
         ))}
       </ul>
 
-      {outcome !== null && <ConfirmOutcome results={outcome} />}
+      {outcome !== null && outcome.length > 1 && <ConfirmOutcome results={outcome} />}
     </div>
   );
 }
@@ -591,6 +601,8 @@ function EntryRow({
   canAct,
   canEdit,
   onEditSaved,
+  confirmProblem,
+  onConfirm,
   onReject,
   onWithdraw,
   onResubmit,
@@ -600,6 +612,8 @@ function EntryRow({
   canAct: boolean;
   canEdit: boolean;
   onEditSaved: () => Promise<void>;
+  confirmProblem: EntryProblem | undefined;
+  onConfirm: (() => void) | undefined;
   onReject: () => void;
   onWithdraw: () => void;
   onResubmit: () => void;
@@ -609,117 +623,63 @@ function EntryRow({
   const reason = entry.note?.reason;
   const withdrawn = entry.note?.withdrawn;
   const resubmittedFrom = entry.note?.resubmittedFrom;
+  const awaitingEvidence = entry.status === 'proposed' && needsDraftReview(entry);
+  const {can} = useAuth();
 
   return (
-    <li className={`kb-entry kb-entry-${entry.status}`}>
+    <li className={`kb-entry kb-entry-${entry.status}`} data-evidence-pending={awaitingEvidence || undefined}>
       <div className="kb-entry-head">
-        {/* kind 是受控词表里的四类之一，用一个小标签固定在最左 ——
-            它决定了这条知识该怎么被采信（"决定"和"未决事项"的分量完全不同）。 */}
         <span className="kb-kind">{KNOWLEDGE_KIND_LABELS[entry.kind]}</span>
-        <span className="kb-entry-title">{entry.title}</span>
-        <span className={`pill ${knowledgeStatusTone(entry.status)}`}>{KNOWLEDGE_STATUS_LABELS[entry.status]}</span>
+        <span className={`pill ${awaitingEvidence ? 'warn' : knowledgeStatusTone(entry.status)}`}>
+          {awaitingEvidence ? '待补充依据' : entry.status === 'conflicted' ? '待审核' : KNOWLEDGE_STATUS_LABELS[entry.status]}
+        </span>
       </div>
 
       <p className="kb-entry-body">{entry.content}</p>
-      <DraftProvenance entry={entry} />
-      {entry.status === 'proposed' && canEdit && <DraftEditor entry={entry} onSaved={onEditSaved} />}
-
-      <p className="kb-entry-meta">
-        <span className="record-field-label">提交人</span> <span className="record-person-value">{entry.createdByName ?? '未记录'}</span>
-        {' · '}
-        <span className="record-date-value">{fmtDateTime(entry.observedAt)}</span>
-        {entry.confirmedByName !== null && (
-          <>
-            {' · '}
-            <span className="record-person-value">{entry.confirmedByName}</span> 确认
-            {entry.confirmedAt !== null && <> 于 <span className="record-date-value">{fmtDateTime(entry.confirmedAt)}</span></>}
-          </>
-        )}
-      </p>
-
-      {entry.status === 'conflicted' && entry.neighbor !== null && (
-        <div className="kb-conflict">
-          <p className="kb-conflict-head">
-            与一条已有知识相似度 <b>{entry.neighbor.score.toFixed(3)}</b>
-            {conflict !== undefined && <>（阈值 {conflict.threshold}）</>}
-          </p>
-          <p className="kb-conflict-body">{entry.neighbor.excerpt}</p>
-          <p className="dim kb-hint">
-            已交给导师 / 管理员裁决 —— 在裁决之前，这条不会进索引，也不算流标。
-          </p>
+      <DraftSource entry={entry} />
+      <DraftEvidenceNotice entry={entry} />
+      {entry.status === 'conflicted' && <p className="kb-status-line">通过审核后入库。{can('knowledge.review') && <> <Link to="/admin/review">去知识审核</Link></>}</p>}
+      {entry.status === 'active' && reason && <p className="kb-status-line">本次冲突检测未完成，详情见「来源与记录」。</p>}
+      {entry.status === 'proposed' && confirmProblem && (!awaitingEvidence || !confirmProblem.message.includes('仍需补充原文依据')) &&
+        <div className="notice warn kb-entry-confirm-problem">
+          <p role="alert">{confirmProblem.message}</p>
+          {confirmProblem.comparison && <div className="kb-record-quote">
+            <strong>相似的正式知识</strong>
+            <blockquote>{confirmProblem.comparison.excerpt}</blockquote>
+            {confirmProblem.comparison.chunkId && <Link to={'/chunk/' + encodeURIComponent(confirmProblem.comparison.chunkId)}>查看相似条目</Link>}
+          </div>}
+        </div>}
+      <div className="kb-entry-footer">
+        <div className="kb-actions">
+          {entry.status === 'proposed' && canAct && !awaitingEvidence &&
+            <button type="button" className="btn-primary btn-sm" disabled={onConfirm === undefined} onClick={onConfirm}>确认此条</button>}
+          {entry.status === 'proposed' && canEdit && <DraftEditor entry={entry} onSaved={onEditSaved} />}
+          {entry.status === 'proposed' && canAct && <button type="button" className="link-btn danger" onClick={onReject}>驳回</button>}
+          {entry.status === 'proposed' && !canAct && <span className="kb-hint">由提交人或审核人处理</span>}
+          {entry.status === 'active' && entry.firstChunkId !== null &&
+            <Link className="link-btn" to={`/chunk/${entry.firstChunkId}`}>查看已入库知识点</Link>}
+          {(entry.status === 'deleted' || entry.status === 'withdrawn') && canAct &&
+            <button type="button" className="link-btn" disabled={resubmitting} onClick={onResubmit}>
+              {resubmitting ? '提交中…' : '重新提交'}
+            </button>}
         </div>
-      )}
-
-      {/* 驳回原因与"这次没做冲突检测"共用 note.reason 这一格，
-          但两者对用户的意思完全不同，所以分别写。 */}
-      {reason !== undefined && (
-        <p className="kb-note">
-          {entry.status === 'deleted' ? <>驳回原因：{reason}</> : reason}
-        </p>
-      )}
-
-      {/* 撤回留痕：谁在什么时候撤的（原因可留空）。 */}
-      {withdrawn !== undefined && (
-        <p className="kb-note">
-          撤回原因：{withdrawn.reason ?? <span className="dim">未填写</span>}
-          {' · '}
-          {fmtDateTime(withdrawn.at)}
-        </p>
-      )}
-
-      {/* 重新提交出来的那一条，说清它的来历 —— 否则用户会奇怪
-          "我明明没写过这条，它怎么冒出来的"。 */}
-      {resubmittedFrom !== undefined && (
-        <p className="dim kb-hint">由一条已驳回 / 已撤回的知识重新提交而来。</p>
-      )}
-
-      <div className="kb-actions">
-        {entry.status === 'proposed' && canAct && (
-          <button type="button" className="link-btn" onClick={onReject}>
-            驳回
-          </button>
-        )}
-        {/* 动不了的不留一个点了必然 404 的按钮，而是说清**为什么动不了**：
-            归属为 NULL 的历史条目没有提交人可问，只有审核者能处理。 */}
-        {entry.status === 'proposed' && !canAct && (
-          <span className="dim kb-hint">
-            {entry.createdById === null
-              ? '这条草案没有记录提交人（历史条目），只有导师或管理员能确认它。'
-              : '这条草案不是你提交的，只有提交人本人或导师 / 管理员能确认它。'}
-          </span>
-        )}
-        {/* 撤回：已生效的条目才能撤。判据与确认/驳回同一条（owner-or-review），
-            动不了的照样说清为什么。 */}
-        {entry.status === 'active' && canAct && (
-          <button type="button" className="link-btn" onClick={onWithdraw}>
-            撤回
-          </button>
-        )}
-        {entry.status === 'active' && !canAct && (
-          <span className="dim kb-hint">
-            {entry.createdById === null
-              ? '这条没有记录提交人（历史条目），只有导师或管理员能撤回它。'
-              : '这条不是你提交的，只有提交人本人或导师 / 管理员能撤回它。'}
-          </span>
-        )}
-        {entry.status === 'active' &&
-          (entry.firstChunkId === null ? (
-            <span className="dim kb-hint">已进索引，但这份文档没有切出可跳转的块。</span>
-          ) : (
-            <Link className="side-link" to={`/chunk/${entry.firstChunkId}`}>
-              查看入库的原文 →
-            </Link>
-          ))}
-
-        {/* 重新提交：已驳回 / 已撤回的条目。产出一条新草案，原行留着。 */}
-        {(entry.status === 'deleted' || entry.status === 'withdrawn') && canAct && (
-          <button type="button" className="link-btn" disabled={resubmitting} onClick={onResubmit}>
-            {resubmitting ? '提交中…' : '重新提交'}
-          </button>
-        )}
-        {(entry.status === 'deleted' || entry.status === 'withdrawn') && !canAct && (
-          <span className="dim kb-hint">只有提交人本人或导师 / 管理员能重新提交它。</span>
-        )}
+        <details className="kb-entry-record">
+          <summary>来源与记录</summary>
+          <div className="kb-entry-record-body">
+            <p>{entry.createdByName ? `${entry.createdByName} 提交于 ` : '提交于 '}{fmtDateTime(entry.observedAt)}</p>
+            {entry.confirmedByName && <p>{entry.confirmedByName} 确认{entry.confirmedAt && `于 ${fmtDateTime(entry.confirmedAt)}`}</p>}
+            <DraftSourceRecord entry={entry} />
+            {entry.neighbor && <div className="kb-record-quote">
+              <strong>相似知识</strong>
+              <blockquote>{entry.neighbor.excerpt}</blockquote>
+              <p>相似度 {entry.neighbor.score.toFixed(3)}{conflict && ` · 阈值 ${conflict.threshold}`}</p>
+            </div>}
+            {reason && <p>{entry.status === 'deleted' ? '驳回原因 ' : ''}{reason}</p>}
+            {withdrawn && <p>撤回于 {fmtDateTime(withdrawn.at)}{withdrawn.reason && ` · ${withdrawn.reason}`}</p>}
+            {resubmittedFrom && <p>由历史条目重新提交</p>}
+            {entry.status === 'active' && canAct && <button type="button" className="link-btn" onClick={onWithdraw}>撤回</button>}
+          </div>
+        </details>
       </div>
     </li>
   );
@@ -738,13 +698,6 @@ function ConfirmOutcome({ results }: { results: ConfirmKnowledgeGroupResponse['r
         {conflicted > 0 && <span className="pill warn">已挂起 {conflicted}</span>}{' '}
         {skipped > 0 && <span className="pill">未处理 {skipped}</span>}
       </p>
-      <ul className="notice-list">
-        {results.map((r) => (
-          <li key={r.entryId}>
-            <span className="mono dim">{r.entryId.slice(0, 8)}</span> {r.message}
-          </li>
-        ))}
-      </ul>
     </div>
   );
 }

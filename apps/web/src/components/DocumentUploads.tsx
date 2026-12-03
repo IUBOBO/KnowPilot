@@ -72,6 +72,17 @@ function UploadQueue({ children, enabled }: { children: ReactNode; enabled: bool
 
   useEffect(() => {
     if (!enabled) return;
+    const resume = () => { if (document.visibilityState === 'visible') refresh(); };
+    window.addEventListener('focus', resume);
+    document.addEventListener('visibilitychange', resume);
+    return () => {
+      window.removeEventListener('focus', resume);
+      document.removeEventListener('visibilitychange', resume);
+    };
+  }, [enabled, refresh]);
+
+  useEffect(() => {
+    if (!enabled) return;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
@@ -98,7 +109,7 @@ function UploadQueue({ children, enabled }: { children: ReactNode; enabled: bool
       } catch (error) {
         if (!isAbort(error)) setPollError(toApiError(error).message);
       } finally {
-        if (!abort.signal.aborted) timer = setTimeout(poll, panel || hasPending ? 1500 : 8000);
+        if (!abort.signal.aborted && hasPending) timer = setTimeout(poll, 1500);
       }
     }
     void poll();
@@ -196,7 +207,7 @@ function UploadQueue({ children, enabled }: { children: ReactNode; enabled: bool
             <div className="document-jobs-panel-actions">
               <button type="button" className="link-btn" onClick={() => setPanel(false)}>关闭</button>
             </div>
-            {pollError !== '' && <p className="notice err" role="alert">暂时无法更新解析状态。{pollError}</p>}
+            {pollError !== '' && <p className="notice err" role="alert">暂时无法更新解析状态。{pollError} <button onClick={refresh}>重新读取任务</button></p>}
             {transfers.length + jobs.length === 0 && pollError === '' && <p className="dim">暂无文档后台任务。</p>}
             <ul className="document-jobs-list">
               {transfers.map((item) => (

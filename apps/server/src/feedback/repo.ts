@@ -115,15 +115,23 @@ const ADMIN_FEEDBACK_SELECT = `SELECT f.run_id, f.user_id, f.rating, f.reasons, 
  * 运行记录若因任何原因不在了，反馈仍然要出现在列表里 —— 它本来就是
  * "这次运行被打了分"的独立证据。问题列显示为缺失，而不是整行消失。
  */
+// A changed rating/comment becomes actionable again.
+const pendingFeedback = "f.rating='down' AND NOT EXISTS (SELECT 1 FROM feedback_reviews v WHERE v.run_id=f.run_id AND v.feedback_updated_at=f.updated_at)";
+export function countPendingFeedback(db: Db): number {
+  return Number(db.prepare('SELECT COUNT(*) AS n FROM answer_feedback f WHERE ' + pendingFeedback).get()?.n);
+}
+
 export function listAdminFeedback(
   db: Db,
   rating: FeedbackRating | null,
   limit: number,
+  pending = false,
+  offset = 0,
 ): AdminFeedbackItem[] {
-  const where = rating === null ? '' : 'WHERE f.rating = ?';
+  const where = pending ? 'WHERE ' + pendingFeedback : rating === null ? '' : 'WHERE f.rating = ?';
   const rows = db
-    .prepare(`${ADMIN_FEEDBACK_SELECT} ${where} ORDER BY f.updated_at DESC LIMIT ?`)
-    .all(...(rating === null ? [limit] : [rating, limit])) as unknown as AdminFeedbackRow[];
+    .prepare(`${ADMIN_FEEDBACK_SELECT} ${where} ORDER BY f.updated_at DESC,f.run_id LIMIT ? OFFSET ?`)
+    .all(...(pending || rating === null ? [limit, offset] : [rating, limit, offset])) as unknown as AdminFeedbackRow[];
   return rows.map(toAdminItem);
 }
 

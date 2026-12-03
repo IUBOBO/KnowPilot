@@ -10,7 +10,7 @@ import {
   type Permission,
 } from '@knowpilot/shared';
 import { apiGet, isAbort, toApiError, type ApiError } from '../api.ts';
-import { roleLabel } from '../auth.tsx';
+import { roleLabel, useAuth } from '../auth.tsx';
 import { EmptyState } from '../components/EmptyState.tsx';
 import { ErrorNotice } from '../components/ErrorNotice.tsx';
 import { SkeletonLines, SkeletonList } from '../components/Skeleton.tsx';
@@ -40,6 +40,7 @@ export function AdminHomePage() {
           真发生的时候，`LockedCard` 自己会点名缺哪个权限点，比这里预解释一遍有用。 */}
       <p className="lead">系统账号、知识库索引与近期问答运行总览。</p>
 
+      <AttentionQueue />
       <AdminStats />
       <SystemHealth />
     </>
@@ -50,6 +51,34 @@ type State =
   | { kind: 'loading' }
   | { kind: 'ok'; data: AdminOverviewResponse }
   | { kind: 'error'; error: ApiError };
+
+function AttentionLink({label, path, query, field}: {label: string; path: string; query: string; field: string}) {
+  const [count, setCount] = useState<number | null>(null);
+  const [error, setError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const ac = new AbortController();
+    setError(false);
+    setCount(null);
+    apiGet<Record<string, unknown>>(query, ac.signal, {cache:'no-store'}).then(data => {
+      if (!ac.signal.aborted) {
+        const value = data[field];
+        if (typeof value === 'number') setCount(value); else setError(true);
+      }
+    }).catch(err => { if (!isAbort(err)) setError(true); });
+    return () => ac.abort();
+  }, [attempt, field, query]);
+  return <div className="attention-item"><Link to={path}>{label} <strong>{error ? '读取失败' : count ?? '…'}</strong></Link>
+    {error && <button type="button" onClick={() => setAttempt(n=>n+1)}>重试读取</button>}</div>;
+}
+
+function AttentionQueue() {
+  const {can} = useAuth();
+  return <section className="card"><h2>待处理</h2><div className="attention-links">
+    {can('knowledge.read') ? <AttentionLink label="索引或解析失败" path="/docs?status=failed" query="/api/v1/documents?status=failed&limit=1" field="total" /> : <span className="dim">索引或解析失败 · 无查看权限</span>}
+    {can('feedback.manage') ? <AttentionLink label="待处理反馈" path="/admin/feedback?status=pending" query="/api/v1/admin/feedback?status=pending&limit=1" field="pendingTotal" /> : <span className="dim">待处理反馈 · 无查看权限</span>}
+  </div></section>;
+}
 
 function AdminStats() {
   const [state, setState] = useState<State>({ kind: 'loading' });

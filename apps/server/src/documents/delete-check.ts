@@ -127,6 +127,26 @@ export async function verifyDocumentDeletion({ db, config, first, corrupt, call,
   const partial = await remove(recover.document.id);
   assert.equal(partial.status, 202);
   assert.equal((await partial.json() as DocumentDeletionResult).status, 'cleanup');
+  // The search entry is already gone. Repeated filesystem cleanup must not reload
+  // the full embedding matrix on searches for unrelated documents.
+  const keptChunk = 'cleanup-cache-retained-chunk';
+  db.prepare("INSERT INTO doc_chunks(id,doc_id,ordinal,text,text_seg) VALUES(?,?,0,?,'保留')")
+    .run(keptChunk, knowledge.document.id, '保留的合成向量');
+  saveEmbeddings(db, 'cleanup-cache', [{chunkId:keptChunk, vec:new Float32Array([1,0])}], 2, '2026-01-01');
+  let matrixReads = 0;
+  const measured = new Proxy(db,{get(target,key) {
+    if(key==='prepare') return (sql:string)=>{
+      if (/SELECT chunk_id, dim, vec FROM chunk_embeddings/i.test(sql)) matrixReads++;
+      return target.prepare(sql);
+    };
+    return Reflect.get(target,key);
+  }});
+  for(let i=0;i<3;i++) {
+    assert.equal(rankChunksWithVector(measured,'cleanup-cache',[1,0],1)[0]?.chunkId,keptChunk);
+    db.prepare('UPDATE document_deletion_requests SET retry_after=0 WHERE document_id=?').run(recover.document.id);
+    resumeDocumentDeletions(db,config);
+  }
+  assert.equal(matrixReads,1,'disk cleanup retries must reuse the vector matrix');
   db.exec('DROP TRIGGER pause_cleanup');
   db.prepare('UPDATE document_deletion_requests SET retry_after=0 WHERE document_id=?').run(recover.document.id);
   resumeDocumentDeletions(db, config);

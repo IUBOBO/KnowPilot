@@ -16,7 +16,7 @@ export async function prepareNextMeeting(ctx) {
   try {
     await student.waitForFunction(async occ=>(await (await fetch('/api/v1/meeting-notifications')).json()).items.some(i=>i.kind==='preparation'&&i.occurrenceId===occ),next.id);
   } finally {stop();}
-  await student.getByRole('link',{name:/组会通知/}).click();
+  await student.goto('/meeting-notifications');
   await student.locator('a[href="'+path+'"]').click();
   await student.getByRole('heading',{name:'组会准备报告',exact:true}).waitFor();
   const initial=await read(student);

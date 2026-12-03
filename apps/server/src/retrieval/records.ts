@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
-  hasPermission, PATENT_FILTER_LABELS, PERSON_STATUS_LABELS, SUBMISSION_STATUS_LABELS, isUnverifiedSource,
+  hasPermission, PATENT_FILTER_LABELS, PERSON_STATUS_LABELS, SUBMISSION_STATUS_LABELS, rankingSourceLabel,
   type AuthUser, type CitationField, type Patent, type PatentFilter, type Person, type PersonStatus,
   type RecordType, type Submission, type SubmissionStatus, type Thesis,
 } from '@knowpilot/shared';
@@ -191,12 +191,10 @@ export function submissionFields(s: Submission): CitationField[] {
   // 分区连同**年份与维度**一起给，不能只给档位：分区一年一更，"1区"单独出现
   // 无法判断是哪一年的（04 号 §4 的分区表硬约束）；而同一本刊的大类分区与
   // 小类分区可以不同，不说维度也会变成另一件事。
-  // 「未经核对」看**来源**、不看 verified —— 官方分区表导进来的那条 verified
-  // 也是 0，按 verified 判断会给权威数据打上"未经核对"，那是句假话。
   if (s.ranking !== null) {
     const cat = s.ranking.category === '' ? '' : `（${s.ranking.category}）`;
     const top = s.ranking.top ? ' Top' : '';
-    const unverified = isUnverifiedSource(s.ranking.source) ? '（未经核对）' : '';
+    const unverified = '（'+rankingSourceLabel(s.ranking.source,s.ranking.sourceUrl)+' · '+(s.ranking.verified?'已核对':'待核实')+'）';
     fields.push({
       label: '分区',
       value: `${s.ranking.system} ${s.ranking.year} 年${cat} ${s.ranking.rank}${top}${unverified}`,

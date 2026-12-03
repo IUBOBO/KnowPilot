@@ -32,6 +32,8 @@ import { OUTCOME_LABELS, outcomeTone } from '../outcome.ts';
 export function AdminFeedbackPage() {
   const [params] = useSearchParams();
   const raw = params.get('rating');
+  const pending = params.get('status') === 'pending';
+  const offset = Math.max(0,Number(params.get('offset')) || 0);
   // 认不出的值按"全部"处理：地址栏可以被手工改，这里不该因此白屏。
   // 真正发给服务端的只有 up / down / all 三档之一。
   const rating: 'up' | 'down' | null = raw === 'up' || raw === 'down' ? raw : null;
@@ -47,7 +49,7 @@ export function AdminFeedbackPage() {
       try {
         setData(
           await apiGet<ListAdminFeedbackResponse>(
-            `/api/v1/admin/feedback?rating=${rating ?? 'all'}`,
+            `/api/v1/admin/feedback?rating=${rating ?? 'all'}${pending ? '&status=pending&offset='+offset : ''}`,
             signal,
           ),
         );
@@ -57,7 +59,7 @@ export function AdminFeedbackPage() {
         setError(toApiError(err));
       }
     },
-    [rating],
+    [rating, pending, offset],
   );
 
   useEffect(() => {
@@ -107,7 +109,8 @@ export function AdminFeedbackPage() {
         {/* 筛选落 URL：能收藏、能贴给别人、后退键能回到上一档。
             计数是全量计数，不跟着筛选走 —— 否则切到"赞"时"踩"会显示成 0。 */}
         <nav className="tabs" aria-label="按评分筛选">
-          <Link to="/admin/feedback" className={rating === null ? 'tab active' : 'tab'}>
+          <Link to="/admin/feedback?status=pending" className={pending ? 'tab active' : 'tab'}>待处理 {data?.pendingTotal ?? '…'}</Link>
+          <Link to="/admin/feedback" className={rating === null && !pending ? 'tab active' : 'tab'}>
             全部 {counts.all}
           </Link>
           <Link
@@ -122,11 +125,15 @@ export function AdminFeedbackPage() {
         </nav>
 
         {error !== null && <ErrorNotice error={error} onRetry={() => void load()} />}
+        {pending && <div className="note-buttons">
+          {offset > 0 && <Link to={'/admin/feedback?status=pending&offset='+Math.max(0,offset-200)}>上一页</Link>}
+          {(data?.pendingTotal ?? 0) > offset+200 && <Link to={'/admin/feedback?status=pending&offset='+(offset+200)}>下一页</Link>}
+        </div>}
         {data === null && error === null && <SkeletonTable rows={4} cols={7} />}
 
         {data !== null && data.items.length === 0 && (
           <EmptyState icon="feedback">
-            {rating === 'down'
+            {pending ? '当前没有待处理的负面反馈。' : rating === 'down'
               ? '还没有人点过「没帮助」—— 这不一定是好消息，也可能是大家没在用下面的反馈按钮。'
               : rating === 'up'
                 ? '还没有人点过「有帮助」。'
@@ -145,7 +152,7 @@ export function AdminFeedbackPage() {
                 <th style={{ width: 200 }}>说明</th>
                 <th>问题</th>
                 <th style={{ width: 120 }}>运行结果</th>
-                <th style={{ width: 100 }}>导出</th>
+                  <th style={{ width: 100 }}>操作</th>
               </tr>
             </thead>
             <tbody>
@@ -188,6 +195,10 @@ export function AdminFeedbackPage() {
                     )}
                   </td>
                   <td>
+                    {pending && <button type="button" onClick={async () => {
+                      try { await apiPost('/api/v1/admin/feedback/'+encodeURIComponent(item.runId)+'/review',{updatedAt:item.updatedAt}); await load(); }
+                      catch(err) { setError(toApiError(err)); }
+                    }}>标记已处理</button>}
                     <button
                       type="button"
                       className="link-btn"

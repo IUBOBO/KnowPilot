@@ -151,6 +151,9 @@ export function UsersPage() {
                 {USER_STATUSES.map((status) => <option key={status} value={status}>{USER_STATUS_LABELS[status]}</option>)}
               </select>
             </label>
+            {(query || roleFilter !== 'all' || statusFilter !== 'all') && <button type="button" className="link-btn" onClick={()=>{
+              setQuery(''); setRoleFilter('all'); setStatusFilter('all');
+            }}>清空筛选</button>}
           </div>
         )}
 

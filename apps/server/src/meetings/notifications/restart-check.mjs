@@ -25,8 +25,15 @@ changeOccurrence(db,group,series,occ.id,'mentor',{action:'hold',expectedRevision
 savePreferences(db,'student',{record:true,recordAfterHours:1,progress:false,progressAfterDays:7,preparation:false,preparationBeforeHours:24});
 const token=createSession(db,{userId:'student',now:new Date(t),idleDays:1,maxDays:1,ip:null,userAgent:null}).token;
 const id=JSON.stringify(['record',series,0,'student']);
-db.exec("CREATE TRIGGER fail_fixture BEFORE UPDATE ON meeting_notification_outbox WHEN NEW.state='delivered' BEGIN SELECT RAISE(ABORT,'fixture incident'); END");
-const outbox=()=>db.prepare('SELECT state,attempts,ready_at FROM meeting_notification_outbox WHERE job_id=?').get(id);
+// Seed a pending delivery, a leased scan, and a previously delivered notice using the legacy contract.
+db.prepare("INSERT INTO meeting_notification_jobs(id,kind,recipient,series_id,sequence_no,occurrence_id,due_at,ready_at,state) VALUES(?,'record','student',?,0,?,?,?,'finished')")
+  .run(id,series,occ.id,t-10000,t-10000);
+db.prepare("INSERT INTO meeting_notification_jobs(id,kind,recipient,series_id,sequence_no,occurrence_id,due_at,ready_at,state) VALUES('old','record','student',?,0,?,?,?,'finished')")
+  .run(series,occ.id,t-10000,t-10000);
+db.prepare("INSERT INTO meeting_notification_jobs(id,kind,due_at,ready_at,state,lease_token,lease_until) VALUES('scan','scan',?,?,'leased','expired',?)").run(t-100,t-100,t-100);
+db.prepare("INSERT INTO meeting_notification_outbox(job_id,state,ready_at) VALUES(?,'pending',?)").run(id,t-10000);
+db.prepare("INSERT INTO meeting_notification_outbox(job_id,state,ready_at,delivered_at) VALUES('old','delivered',?,?)").run(t-20000,t-20000);
+const before=db.prepare('SELECT count(*) n FROM meeting_occurrences').get().n;
 async function choosePort(){
   const sock=createServer().listen(0,'127.0.0.1');
   await once(sock,'listening');
@@ -60,24 +67,16 @@ async function stop(r){
   if(r.child.exitCode===null&&r.child.signalCode===null){const done=once(r.child,'exit');r.child.kill('SIGKILL');await done;}
 }
 try {
-  const initial=await start();
-  await awaitEvent(()=>outbox()?.attempts===1,'first service did not consume the due job');
-  assert.equal(outbox().state,'pending');
-  assert((await list(initial)).items.length===0);
-  await stop(initial);
-  assert(outbox().ready_at>Date.now());
-  db.exec('DROP TRIGGER fail_fixture');
-  const script="const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(process.env.TEST_DB); db.exec('BEGIN IMMEDIATE');db.prepare(\"UPDATE meeting_notification_outbox SET state='delivered',delivered_at=? WHERE job_id=?\").run(Date.now(),process.env.TEST_ID);process.send('uncommitted');setInterval(()=>{},1000);";
-  const mid={child:spawn(process.execPath,['-e',script],{cwd:process.cwd(),stdio:['ignore','pipe','pipe','ipc'],windowsHide:true,env:{...process.env,TEST_DB:file,TEST_ID:id}})};
-  runs.push(mid);
-  assert.equal((await Promise.race([once(mid.child,'message'),once(mid.child,'exit'),delay(5000).then(()=>['TIMEOUT'])]))[0],'uncommitted');
-  assert.equal(outbox().state,'pending');
-  await stop(mid);
-  assert.equal(outbox().state,'pending');
-  const others=await Promise.all([start(),start()]);
-  await awaitEvent(async()=> (await Promise.all(others.map(list))).every(x=>x.items?.length===1),'both workers did not expose the one recovered notification',34000);
-  assert.equal(db.prepare("SELECT count(*) AS n FROM meeting_notification_audit WHERE job_id=? AND action='delivered'").get(id).n,1);
-  assert.equal(db.prepare("SELECT count(*) AS n FROM meeting_notification_audit WHERE job_id=? AND action='delivery_retry'").get(id).n,1);
-  for(const r of others) assert(r.log.includes('\u5b9a\u65f6\u5de1\u68c0\u5df2\u542f\u52a8'),r.log);
-  console.log('PASS real service forced restart after a persistent retry; force-killed uncommitted outbox write rolled back; two competing servers recovered exactly one inbox row; V2 patrol started on both.');
+  // Start twice against the same old database. Historical notices stay available after retirement.
+  for (let restart=0;restart<2;restart++) {
+    const server=await start();
+    await awaitEvent(async()=> (await fetch(server.url+'/health')).ok,'server did not start');
+    assert.equal(db.prepare('SELECT state FROM meeting_notification_outbox WHERE job_id=?').get(id).state,'cancelled');
+    assert.equal(db.prepare("SELECT count(*) n FROM meeting_notification_jobs WHERE state IN ('queued','leased')").get().n,0);
+    assert.equal((await list(server)).items.length,1);
+    assert.equal(db.prepare("SELECT state FROM meeting_notification_outbox WHERE job_id='old'").get().state,'delivered');
+    assert.equal(db.prepare("SELECT count(*) n FROM meeting_occurrences").get().n,before);
+    await stop(server);
+  }
+  console.log('PASS legacy schedule preserved on restart; pending reminder and leased scan cancelled, delivered history remains accessible.');
 } finally {await Promise.all(runs.map(stop));db.close();}
