@@ -1,63 +1,57 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  KNOWLEDGE_CLAIM_LABELS, KNOWLEDGE_KINDS, KNOWLEDGE_KIND_LABELS,
+  KNOWLEDGE_KINDS, KNOWLEDGE_KIND_LABELS,
   KNOWLEDGE_MAX_EVIDENCE_CHARS, KNOWLEDGE_MAX_INPUT_CHARS, needsDraftDocumentEvidence,
   type KnowledgeEntry, type KnowledgeKind,
 } from '@knowpilot/shared';
 import { apiPatch, toApiError, type ApiError } from '../../api.ts';
 import { ErrorNotice } from '../../components/ErrorNotice.tsx';
+import { Modal } from '../../components/Modal.tsx';
 
-const SOURCE_LABELS = { manual: '手动输入', ask: '问答选段', note: '研究笔记', document: '上传文档' };
-
-export function DraftProvenance({ entry }: { entry: KnowledgeEntry }) {
+export function DraftSource({ entry }: { entry: KnowledgeEntry }) {
   const origin = entry.note?.draftSource;
   const details = entry.note?.draftDetails;
   const context = origin?.kind === 'document' ? origin.documentContext : undefined;
-  if (origin === undefined && details === undefined) return null;
-  return <>
-    {context !== undefined && origin?.kind === 'document' && <div className="kb-draft-source">
-      {context.heading && context.heading !== context.title && <p><strong>原文标题或章节</strong> {context.heading}</p>}
-      <p><strong>原资料</strong> {context.title}
+  if (origin?.kind === 'document') {
+    return <p className="kb-draft-source">
+      {context && <span>{context.heading || context.title}
         {context.page !== null && <> · 第 {context.page} 页</>}
-        {' · '}<Link to={'/chunk/' + encodeURIComponent(origin.chunkId)}>查看原文上下文</Link>
-      </p>
+      </span>}
+      <Link to={'/chunk/' + encodeURIComponent(origin.chunkId)}>查看原文上下文</Link>
+      {details?.evidenceCheckedByAuthor && <span>已人工核对原文</span>}
+    </p>;
+  }
+  if (origin?.kind === 'ask') {
+    return <p className="kb-draft-source">{origin.excerptVerification === 'submitted'
+      ? '问答选段 · 原答复待核验' : '问答选段'}</p>;
+  }
+  return null;
+}
+
+export function DraftSourceRecord({ entry }: { entry: KnowledgeEntry }) {
+  const origin = entry.note?.draftSource;
+  const details = entry.note?.draftDetails;
+  const quote = details?.evidence ?? origin?.excerpt;
+  const context = origin?.kind === 'document' ? origin.documentContext : undefined;
+  return <>
+    {context?.heading && context.title !== context.heading && <p>原文件 <strong>{context.title}</strong></p>}
+    {origin?.kind === 'note' && <p>来源 研究笔记</p>}
+    {origin?.kind === 'manual' && <p>来源 手动输入</p>}
+    {quote && quote.trim() !== entry.content.trim() && <div className="kb-record-quote">
+      <strong>{details?.evidenceCheckedByAuthor ? '已核对的原文摘录' : '来源摘录'}</strong>
+      <blockquote>{quote}</blockquote>
     </div>}
-    <details className="kb-note">
-      <summary>{origin === undefined ? '来源摘要' : SOURCE_LABELS[origin.kind]}
-        {details?.evidenceCheckedByAuthor ? ' · 已人工核对原文'
-          : details === undefined ? '' : ' · ' + KNOWLEDGE_CLAIM_LABELS[details.claim]}</summary>
-      {details?.evidenceCheckedByAuthor && details.evidence && <>
-        <p>已核对的原文摘录</p><blockquote>{details.evidence}</blockquote>
-      </>}
-      {origin !== undefined && <>
-        {origin.kind === 'ask' && origin.excerptVerification === 'submitted' &&
-          <p>摘录由作者提交，原答复未独立核验。</p>}
-        {origin.kind === 'document' && context === undefined && <p>
-          <Link to={'/chunk/' + encodeURIComponent(origin.chunkId)}>查看原文上下文</Link>
-        </p>}
-        <p>来源版本 {origin.version.length > 40 ? origin.version.slice(0, 12) : origin.version}</p>
-        <blockquote>{origin.excerpt}</blockquote>
-      </>}
-      {details?.question !== undefined && <p>问题：{details.question}</p>}
-      {details?.conclusion !== undefined && <p>结论：{details.conclusion}</p>}
-      {details?.conditions !== undefined && <p>适用条件：{details.conditions}</p>}
-      {details?.tags !== undefined && <p>标签：{details.tags.join('、')}</p>}
-    </details>
+    {details?.conditions && !entry.content.includes(details.conditions) && <p>适用条件 {details.conditions}</p>}
   </>;
 }
 
 export function DraftEvidenceNotice({entry}: {entry: KnowledgeEntry}) {
   const needsDocumentEvidence = needsDraftDocumentEvidence(entry);
   if (entry.status !== 'proposed' || (!needsDocumentEvidence && entry.note?.draftDetails?.claim !== 'unclassified')) return null;
-  const details = entry.note?.draftDetails;
   return <aside className="notice warn kb-evidence-notice" aria-label="待补充依据">
-    <strong>待补充依据 · 暂不能入库</strong>
-    {needsDocumentEvidence ? <>
-      <p>{details?.evidence ? '这条草稿有候选原文摘录，需要作者核对摘录和上下文是否支持改写后的表述。'
-        : '这条草稿缺少经核对的原文摘录。'}</p>
-      <p>点「补充依据」，保留或粘贴原文中支持这一条的完整句子或连续数行。核对研究对象、数字和适用条件，再勾选并保存。</p>
-    </> : <p>请编辑草稿，补齐你能确认的对象、事实和适用条件，再保存。</p>}
+    {needsDocumentEvidence ? '先核对支持这条表述的原文，再确认入库。'
+      : '先补齐对象、事实和适用条件，再确认入库。'}
   </aside>;
 }
 
@@ -91,17 +85,19 @@ export function DraftEditor({ entry, onSaved }: { entry: KnowledgeEntry; onSaved
     }
   }
 
-  if (!editing) return <button type="button" className={needsEvidence ? 'btn-outline kb-evidence-cta' : 'link-btn'} onClick={() => {
-    setContent(entry.content);
-    setKind(entry.kind);
-    setRevision(entry.note?.revision ?? 1);
-    setEvidence(entry.note?.draftDetails?.evidence ?? '');
-    setEvidenceReviewed(false);
-    setError(null);
-    setEditing(true);
-  }}>{needsEvidence ? '补充依据' : '编辑草稿'}</button>;
-
-  return <form className="kb-draft-editor" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+  const label = needsEvidence ? '补充依据' : '编辑草稿';
+  return <>
+    <button type="button" className={needsEvidence ? 'btn-primary btn-sm' : 'link-btn'} onClick={() => {
+      setContent(entry.content);
+      setKind(entry.kind);
+      setRevision(entry.note?.revision ?? 1);
+      setEvidence(entry.note?.draftDetails?.evidence ?? '');
+      setEvidenceReviewed(false);
+      setError(null);
+      setEditing(true);
+    }}>{label}</button>
+    <Modal open={editing} title={label} onClose={() => { if (!busy) setEditing(false); }}>
+    <form className="kb-draft-editor" onSubmit={(event) => { event.preventDefault(); void save(); }}>
     <label className="field"><span>知识类型</span>
       <select value={kind} onChange={(event) => {
         const value = KNOWLEDGE_KINDS.find((option) => option === event.target.value);
@@ -121,7 +117,7 @@ export function DraftEditor({ entry, onSaved }: { entry: KnowledgeEntry; onSaved
           onChange={event => { setEvidence(event.target.value); setEvidenceReviewed(false); }} />
       </label>
       <p className="kb-hint"><Link to={'/chunk/' + encodeURIComponent(document.chunkId)} target="_blank" rel="noopener noreferrer">打开原文核对（新标签页）</Link>
-        {' · '}摘录应包含支撑草稿表述的内容。核对前后文里的否定、限定条件和例外后，勾选并保存摘录。</p>
+        {' · '}摘录支持本条的完整句子，核对数字、条件和例外。</p>
       <label className="kb-evidence-check">
         <input type="checkbox" checked={evidenceReviewed} disabled={busy || evidence.trim() === ''}
           onChange={event => setEvidenceReviewed(event.target.checked)} />
@@ -133,5 +129,7 @@ export function DraftEditor({ entry, onSaved }: { entry: KnowledgeEntry; onSaved
       <button type="submit" disabled={busy}>{busy ? '保存中…' : evidenceReviewed ? '保存并标记已核对' : '保存修改'}</button>
       <button type="button" disabled={busy} onClick={() => setEditing(false)}>取消</button>
     </div>
-  </form>;
+    </form>
+    </Modal>
+  </>;
 }

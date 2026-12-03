@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { serve } from '@hono/node-server';
+import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
 import { build, preview } from 'vite';
 import { createApp } from '../../server/src/app.ts';
 import { createSession, SESSION_COOKIE } from '../../server/src/auth/session.ts';
@@ -12,6 +13,7 @@ import { openDb } from '../../server/src/db/index.ts';
 import { ingestDocument } from '../../server/src/documents/ingest.ts';
 import { uploadDocument } from '../../server/src/documents/upload.ts';
 import { createKnowledgeDrafts } from '../../server/src/knowledge/drafts.ts';
+import { insertEntries } from '../../server/src/knowledge/repo.ts';
 import { fixtureDeps } from '../../../scripts/fixtures/growth/fixture.mjs';
 
 const root = await mkdtemp(join(tmpdir(),'kp-knowledge-single-'));
@@ -19,6 +21,21 @@ const shots = process.env.KP_KNOWLEDGE_SHOTS ?? join(root,'screenshots');
 await mkdir(shots,{recursive:true});
 const {db,migration} = openDb(':memory:');
 const deps = fixtureDeps(db,root);
+const manualText = '现场常温观测开始前，先用标样检查光谱仪。';
+deps.models.streamSimple = (model, context) => {
+  assert(JSON.stringify(context.messages).includes(manualText));
+  const stream = createAssistantMessageEventStream();
+  const message = {
+    role:'assistant',api:model.api,provider:model.provider,model:model.id,
+    timestamp:Date.now(),stopReason:'toolUse',
+    usage:{input:10,output:10,cacheRead:0,cacheWrite:0,totalTokens:20,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}},
+    content:[{type:'toolCall',id:'know-compact-fixture',name:'submit_entries',arguments:{entries:[
+      {kind:'fact',content:manualText,evidence:manualText,claim:'experience'},
+    ]}}],
+  };
+  queueMicrotask(()=>stream.push({type:'done',reason:'toolUse',message}));
+  return stream;
+};
 const user = {id:'review-author',username:'review-author',displayName:'演示成员',role:'member',groupId:null};
 const timestamp = new Date().toISOString();
 db.prepare("INSERT INTO users(id,username,display_name,role,password_hash,created_at,updated_at) VALUES(?,?,?,?,'fixture',?,?)")
@@ -68,6 +85,24 @@ try {
   const selected = page.locator('.kb-entry').filter({has:page.locator('p.kb-entry-body').filter({hasText:byline})});
   const sibling = page.locator('.kb-entry').filter({has:page.locator('p.kb-entry-body').filter({hasText:paraphrase})});
   await selected.locator('.kb-draft-source').getByText(heading,{exact:false}).waitFor();
+  const record = selected.locator('details.kb-entry-record');
+  assert.equal(await selected.locator('details').count(),1);
+  assert.equal(await selected.locator('.kb-entry-title').count(),0);
+  assert.equal(await record.locator('.kb-entry-record-body').isVisible(),false);
+  await record.locator('summary').click();
+  await record.getByText('示例期刊稿件.txt',{exact:true}).waitFor();
+  await record.getByText(/演示成员 提交于/).waitFor();
+  await page.screenshot({path:join(shots,'来源与记录-1280.png'),animations:'disabled'});
+  await record.locator('summary').click();
+  const create = page.getByRole('dialog',{name:'记一条知识',exact:true});
+  await page.getByRole('button',{name:'记一条知识',exact:true}).click();
+  await create.getByLabel('要沉淀的内容').fill('合成资料用于验证手动草稿入口。');
+  const generate = create.getByRole('button',{name:'生成草案',exact:true});
+  assert(await generate.isDisabled());
+  await create.getByRole('checkbox',{name:'我已阅读并理解'}).check();
+  assert(!(await generate.isDisabled()));
+  await create.getByRole('button',{name:'取消',exact:true}).click();
+  assert.equal(await create.count(),0);
   await selected.getByText('第 1 页',{exact:false}).waitFor();
   await selected.getByRole('link',{name:'查看原文上下文'}).click();
   await page.getByText('同页摘要用来核对原文顺序。',{exact:false}).waitFor();
@@ -80,15 +115,20 @@ try {
     await page.setViewportSize({width,height:900});
     await selected.scrollIntoViewIfNeeded();
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
-    await page.screenshot({path:join(shots,'草稿与原文上下文-'+width+'.png')});
+    await page.screenshot({path:join(shots,'草稿与原文上下文-'+width+'.png'),animations:'disabled'});
   }
+  await page.emulateMedia({colorScheme:'dark'});
+  await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  await page.screenshot({path:join(shots,'草稿与原文上下文-360-dark.png'),animations:'disabled'});
+  await page.emulateMedia({colorScheme:'light'});
   await selected.getByRole('button',{name:'确认此条',exact:true}).click();
   const dialog = page.getByRole('dialog',{name:'确认此条知识入库？'});
   await dialog.getByText(byline,{exact:true}).waitFor();
   await page.screenshot({path:join(shots,'确认此条-360.png')});
   await dialog.getByRole('button',{name:'确认入库',exact:true}).click();
   await selected.getByText('已生效',{exact:true}).waitFor();
-  await sibling.getByText('待确认',{exact:true}).waitFor();
+  await sibling.getByText('待补充依据',{exact:true}).waitFor();
   await selected.getByRole('link',{name:/查看已入库知识点/}).click();
   await page.getByText(heading,{exact:false}).first().waitFor();
   const stored = db.prepare('SELECT status FROM knowledge_entries WHERE group_id=? ORDER BY status').all(group.groupId);
@@ -96,26 +136,27 @@ try {
   await page.goBack();
   await page.setViewportSize({width:1280,height:960});
   const warning = sibling.getByLabel('待补充依据',{exact:true});
-  await warning.getByText('待补充依据 · 暂不能入库',{exact:true}).waitFor();
-  assert(await sibling.getByRole('button',{name:'确认此条',exact:true}).isDisabled());
+  await warning.waitFor();
+  assert.equal(await sibling.getByRole('button',{name:'确认此条',exact:true}).count(),0);
   for (const toast of await page.getByRole('button',{name:'关闭这条提示',exact:true}).all()) await toast.click();
   await sibling.scrollIntoViewIfNeeded();
   await page.screenshot({path:join(shots,'待补充依据-1280.png'),animations:'disabled'});
   await sibling.getByRole('button',{name:'补充依据',exact:true}).click();
-  const evidence = sibling.getByRole('textbox',{name:'原文摘录'});
-  const reviewed = sibling.getByRole('checkbox',{name:/我已核对原文及上下文/});
+  const edit = page.getByRole('dialog',{name:'补充依据',exact:true});
+  const evidence = edit.getByRole('textbox',{name:'原文摘录'});
+  const reviewed = edit.getByRole('checkbox',{name:/我已核对原文及上下文/});
   assert.equal(await evidence.inputValue(),byline);
   await evidence.fill('这一段是用于验证错误提示的伪造证据。');
   await reviewed.check();
-  await sibling.getByRole('button',{name:'保存并标记已核对',exact:true}).click();
-  await sibling.getByText('这段摘录无法逐字匹配原资料的引用段落或同页正文。请打开原文，复制相关句子再试。',{exact:false}).first().waitFor();
+  await edit.getByRole('button',{name:'保存并标记已核对',exact:true}).click();
+  await edit.getByText('这段摘录无法逐字匹配原资料的引用段落或同页正文。请打开原文，复制相关句子再试。',{exact:false}).first().waitFor();
   await evidence.fill(fundingExcerpt);
   assert.equal(await reviewed.isChecked(),false);
   await reviewed.check();
   await page.setViewportSize({width:360,height:900});
   await evidence.scrollIntoViewIfNeeded();
   await page.screenshot({path:join(shots,'核对原文摘录-360.png'),animations:'disabled'});
-  await sibling.getByRole('button',{name:'保存并标记已核对',exact:true}).click();
+  await edit.getByRole('button',{name:'保存并标记已核对',exact:true}).click();
   await sibling.getByText('已人工核对原文',{exact:false}).first().waitFor();
   assert.equal(await warning.count(),0);
   assert.equal(await sibling.getByRole('button',{name:'确认此条',exact:true}).isDisabled(),false);
@@ -135,8 +176,42 @@ try {
   ]);
   const retryResult = (await retry.json()).results[0];
   assert(['active','conflicted'].includes(retryResult.outcome),retryResult.message);
+  await dialog.waitFor({state:'hidden'});
+
+  const bulkId = 'compact-layout-bulk';
+  const bulkContent = ['每周五记录低温培养箱的实际温度以备交接。','会议纪要放在工作区对应项目的资料目录。'];
+  insertEntries(db,bulkContent.map((content,index)=>({
+    id:bulkId+'-'+index, kind:'fact',content,sourceType:'manual',sourceId:null,sessionId:null,
+    observedAt:new Date().toISOString(),groupId:bulkId,createdBy:user.id,
+  })));
+  await page.goto('/knowledge');
+  await page.evaluate(()=>localStorage.removeItem('knowpilot.knowledge.consent.v1'));
+  await page.reload();
+  const groupDialog = page.getByRole('dialog',{name:'确认这批知识入库？'});
+  const bulk = page.getByRole('button',{name:'确认整组（2 条）',exact:true});
+  await bulk.click();
+  await groupDialog.getByText(/提交本批 2 条草稿/).waitFor();
+  await groupDialog.getByRole('button',{name:'返回草稿',exact:true}).click();
+  await bulk.click();
+  const [batchReply] = await Promise.all([
+    page.waitForResponse(response=>response.request().method()==='POST' && response.url().endsWith('/'+bulkId+'/confirm')),
+    groupDialog.getByRole('button',{name:'确认入库',exact:true}).click(),
+  ]);
+  assert.deepEqual((await batchReply.json()).results.map(item=>item.outcome),['active','active']);
+  await groupDialog.waitFor({state:'hidden'});
+  await page.getByRole('button',{name:'记一条知识',exact:true}).click();
+  await create.getByLabel('要沉淀的内容').fill(manualText);
+  assert(await generate.isDisabled());
+  await create.getByRole('checkbox',{name:'我已阅读并理解'}).check();
+  const [created] = await Promise.all([
+    page.waitForResponse(response=>response.request().method()==='POST' && response.url().endsWith('/api/v1/knowledge/drafts')),
+    generate.click(),
+  ]);
+  assert.equal(created.status(),201,await created.text());
+  await create.waitFor({state:'hidden'});
+  await page.locator('.kb-entry-proposed').getByText(manualText,{exact:true}).waitFor();
   assert.deepEqual(errors,[]);
-  console.log('PASS 原文上下文、逐条入库、宽窄屏待补证提示、原文不匹配反馈、人工核对和确认失败的行内回执。');
+  console.log('PASS 正文只展示一次、合并来源与记录、按需打开录入和编辑、桌面和窄屏、单条/批量确认、补证及失败反馈。');
 } finally {
   await browser?.close();
   if (web) await new Promise(done=>web.httpServer.close(done));

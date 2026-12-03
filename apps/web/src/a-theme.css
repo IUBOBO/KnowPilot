@@ -324,41 +324,73 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .ask-history-more .ask-history-source-list { margin-top: 5px; padding-inline-start: 15px; }
 .ask-history-pagination { display: flex; justify-content: center; align-items: center; gap: 14px; margin-top: 16px; }
 
-/* 知识沉淀：输入长度、条目状态和批次确认始终可见。 */
-.kb-draft-source { margin: 8px 0; padding: 8px 11px; background: var(--surface-2); border-radius: 6px; overflow-wrap: anywhere; }
-.kb-draft-source p { margin: 0; font-size: .8125rem; }
-.kb-draft-source p + p { margin-top: 4px; }
-.kb-evidence-notice { margin: 10px 0; padding: 10px 12px; color: var(--ink); animation: none; }
-.kb-evidence-notice strong { display: block; color: var(--warn-ink); }
-.kb-evidence-notice p { margin: 4px 0 0; font-size: .875rem; }
+.page-head.knowledge-page-head { align-items: center; margin-bottom: 13px; }
+.knowledge-page-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
+.knowledge-list-card.card { background: transparent; border: 0; box-shadow: none; padding: 0; }
+.knowledge-list-card > h2 { margin-block-end: 0; }
+.knowledge-list-card .kb-group { padding: 0; overflow: clip; }
+.knowledge-list-card .kb-group-head { margin: 0; align-items: center; padding: 8px 15px; }
+.knowledge-list-card .kb-entries { gap: 0; }
+.knowledge-list-card .kb-entry { border: 0; border-radius: 0; padding: 15px 17px; }
+.knowledge-list-card .kb-entry + .kb-entry,
+.knowledge-list-card .kb-group-head + .kb-entries { border-top: 1px solid var(--line); }
+.knowledge-list-card .kb-entry-head { align-items: center; }
+.knowledge-list-card .kb-kind { border: 0; background: transparent; padding: 0; }
+.knowledge-list-card .kb-entry-body { margin: 4px 0 8px; }
+.kb-draft-source {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  color: var(--ink-3);
+  font-size: .8125rem;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.kb-draft-source a, .kb-entry-record summary { color: var(--accent-ink); }
+.kb-entry-footer { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 16px; }
+.kb-entry-footer .kb-actions { margin: 0; padding: 0; border: 0; }
+.kb-entry-footer .kb-actions:empty { display: none; }
+.kb-entry-record { margin-inline-start: auto; color: var(--ink-2); font-size: .8125rem; min-width: 0; }
+.kb-entry-record[open] { flex: 1 0 100%; }
+.kb-entry-record summary { cursor: pointer; width: fit-content; margin-inline-start: auto; padding: 5px 0; }
+.kb-entry-record-body { border-top: 1px solid var(--line); padding-top: 8px; overflow-wrap: anywhere; }
+.kb-entry-record-body p { margin: 0 0 6px; }
+.kb-record-quote { margin: 7px 0; padding-inline-start: 10px; border-inline-start: 2px solid var(--line-strong); }
+.kb-record-quote blockquote { margin: 3px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.kb-status-line { margin: 6px 0; font-size: .8125rem; color: var(--warn-ink); }
+.kb-evidence-notice { margin: 6px 0 9px; padding: 7px 10px; color: var(--warn-ink); font-size: .8125rem; animation: none; }
 .kb-evidence-fields { margin: 9px 0 12px; padding: 10px; background: var(--surface-2); border-radius: 6px; }
-.kb-evidence-cta { margin-top: 4px; }
 .kb-evidence-check { display: flex; align-items: baseline; gap: 8px; }
 .kb-entry-confirm-problem { margin: 8px 0; }
 .kb-form textarea { min-height: 128px; padding: 13px 15px; resize: vertical; }
 .kb-form textarea, .kb-draft-editor textarea { font-size: var(--reading-size); line-height: var(--reading-leading); }
 .kb-draft-editor { display: grid; gap: .625rem; margin-block: .875rem; }
-.knowledge-discovery > summary { color: var(--ink); font-weight: 650; cursor: pointer; }
-.knowledge-discovery > ul { padding-inline-start: 1.25rem; }
+.knowledge-discovery { margin: 0 0 18px; }
+.knowledge-discovery > summary { width: fit-content; color: var(--accent-ink); font-weight: 650; cursor: pointer; padding: 7px 0; }
+.knowledge-discovery[open] { padding: 0 14px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.knowledge-discovery > ul { list-style: none; padding: 0; margin: 4px 0 0; }
 .knowledge-discovery > ul > li { padding-block: .75rem; border-block-end: 1px solid var(--line); }
 .knowledge-discovery > ul > li > strong { color: var(--emphasis-ink); }
-.knowledge-discovery > ul > li > details { margin-block: .5rem; color: var(--ink-2); }
 .kb-char-count { margin: -3px 0 0; color: var(--ink-3); text-align: right; font-size: .75rem; }
 .kb-char-count.err-text { color: var(--err-ink); }
-.kb-form-foot { justify-content: space-between; }
-.kb-form-foot > button { order: 2; }
-.kb-form-foot .kb-hint { order: 1; max-width: 560px; }
+.kb-form-foot { justify-content: flex-end; }
 .kb-list-controls { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin: 10px 0 17px; border-bottom: 1px solid var(--line); }
 .kb-list-controls .tabs { display: flex; flex-wrap: wrap; margin-bottom: 0; }
 .kb-list-controls .tab { border-radius: 8px 8px 0 0; }
-.kb-list-search { margin-bottom: 10px; }
-.kb-list-search input { min-width: 180px; }
+.kb-list-search { width: min(210px,100%); margin-bottom: 7px; }
 .kb-group { border-color: var(--line); border-radius: 11px; background: var(--surface); }
 .kb-group-head { padding: 12px 15px; background: var(--surface-2); }
 .kb-group-actions .link-btn { min-height: 34px; padding: 6px 12px; border: 1px solid var(--accent); border-radius: 7px; color: var(--accent-ink); }
 .kb-entry { border-left-width: 4px; border-radius: 8px; }
 .kb-entry-title { color: var(--ink); font-size: .9375rem; font-weight: 750; }
 .kb-entry-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+@media (max-width: 480px) {
+  .knowledge-page-actions { gap: 8px 12px; }
+  .knowledge-list-card .kb-entry { padding: 12px; }
+  .kb-entry-footer { column-gap: 10px; }
+  .kb-list-controls { gap: 7px; }
+  .kb-list-search { width: 100%; }
+}
 
 /* A 版记录层级：字段名退后，人物和日期作为可扫描的值。 */
 .record-field-label { color: var(--ink-3); font-size: .75rem; font-weight: 500; }

@@ -282,7 +282,11 @@ let browser;
 try {
   await once(server, 'listening');
   process.env.KP_API_PROXY_TARGET = `http://127.0.0.1:${apiPort}`;
-  vite = await preview({ root: webRoot, preview: { host: '127.0.0.1', port: webPort, strictPort: true } });
+  vite = await preview({
+    root: webRoot,
+    ...(process.env.KP_UI_SEARCH_DIST && {build:{outDir:process.env.KP_UI_SEARCH_DIST}}),
+    preview: { host: '127.0.0.1', port: webPort, strictPort: true },
+  });
   browser = await chromium.launch({
     headless: true,
     ...(process.env.KP_UI_BROWSER === undefined ? {} : { executablePath: process.env.KP_UI_BROWSER }),
@@ -821,19 +825,18 @@ try {
   await stagePage.goto(origin + '/knowledge');
   const draftRow = stagePage.locator('.kb-entry').filter({ hasText: stageMarker });
   await draftRow.getByRole('button', { name: '编辑草稿' }).click();
-  await draftRow.getByRole('textbox', { name: '草稿正文' }).fill('已人工核对的合成知识 ' + stageMarker);
-  await draftRow.getByRole('button', { name: '保存修改' }).click();
+  const draftEdit = stagePage.getByRole('dialog', { name: '编辑草稿', exact: true });
+  await draftEdit.getByRole('textbox', { name: '草稿正文' }).fill('已人工核对的合成知识 ' + stageMarker);
+  await draftEdit.getByRole('button', { name: '保存修改' }).click();
   const revised = '已人工核对的合成知识 ' + stageMarker;
   const revisedBody = draftRow.locator('.kb-entry-body').filter({ hasText: revised });
   await revisedBody.waitFor();
   assert.equal(await revisedBody.textContent(), revised);
-  const activeGroup = stagePage.locator('.kb-group').filter({ has: draftRow });
-  const confirmPublication = activeGroup.getByRole('button', { name: '确认整组（1 条）' });
-  assert.equal(await confirmPublication.isDisabled(), true);
-  await stagePage.getByRole('checkbox', { name: '我已阅读并理解' }).check();
+  await draftRow.getByRole('button', { name: '确认此条', exact: true }).click();
+  const publicationDialog = stagePage.getByRole('dialog', { name: '确认此条知识入库？' });
   const [confirmation] = await Promise.all([
-    stagePage.waitForResponse((response) => requestPath(response) === '/api/v1/knowledge/groups/' + stageDraft.groupId + '/confirm'),
-    confirmPublication.click(),
+    stagePage.waitForResponse((response) => requestPath(response) === '/api/v1/knowledge/groups/' + stageDraft.groupId + '/confirm/' + stageDraft.id),
+    publicationDialog.getByRole('button', { name: '确认入库', exact: true }).click(),
   ]);
   assert.equal(confirmation.status(), 200);
   const confirmationBody = await confirmation.json();
@@ -1141,23 +1144,27 @@ try {
   await submitDraftFromCurrentSource(notePage, 'document');
 
   await notePage.goto(origin + '/knowledge');
-  const manualConsent = notePage.getByRole('checkbox', { name: '我已阅读并理解' });
+  await notePage.getByRole('button', { name: '记一条知识', exact: true }).click();
+  const manualForm = notePage.getByRole('dialog', { name: '记一条知识', exact: true });
+  const manualConsent = manualForm.getByRole('checkbox', { name: '我已阅读并理解' });
   await manualConsent.check();
-  await notePage.getByLabel('要沉淀的内容').fill('手动浏览器路径的合成可确认正文。');
+  await manualForm.getByLabel('要沉淀的内容').fill('手动浏览器路径的合成可确认正文。');
   const [manualResponse] = await Promise.all([
     notePage.waitForResponse((reply) => requestPath(reply) === '/api/v1/knowledge/drafts'),
-    notePage.getByRole('button', { name: '生成草案', exact: true }).click(),
+    manualForm.getByRole('button', { name: '生成草案', exact: true }).click(),
   ]);
   assert.equal(manualResponse.status(), 201);
   const manualDraft = (await manualResponse.json()).entries[0];
   assert.equal(manualDraft.note.draftSource.kind, 'manual');
   const manualRow = notePage.locator('.kb-entry').filter({ hasText: manualDraft.content });
   await manualRow.getByRole('button', { name: '编辑草稿' }).click();
-  await manualRow.getByRole('textbox', { name: '草稿正文' }).fill('手动浏览器路径人工改写的合成确认正文。');
-  await manualRow.getByRole('button', { name: '保存修改' }).click();
+  const manualEdit = notePage.getByRole('dialog', { name: '编辑草稿', exact: true });
+  await manualEdit.getByRole('textbox', { name: '草稿正文' }).fill('手动浏览器路径人工改写的合成确认正文。');
+  await manualEdit.getByRole('button', { name: '保存修改' }).click();
   const edited = notePage.locator('.kb-entry').filter({ hasText: '手动浏览器路径人工改写的合成确认正文。' });
-  const editedGroup = notePage.locator('.kb-group').filter({ has: edited });
-  await editedGroup.getByRole('button', { name: '确认整组（1 条）' }).click();
+  await edited.getByRole('button', { name: '确认此条', exact: true }).click();
+  await notePage.getByRole('dialog', { name: '确认此条知识入库？' }).getByRole('button', { name: '确认入库', exact: true }).click();
+  await notePage.getByRole('group', { name: '筛选知识状态' }).getByRole('button', { name: /^全部/ }).click();
   await edited.getByText('已生效', { exact: true }).waitFor();
   await notePage.screenshot({ path: join(output, 'knowledge-draft-review.png') });
   assert.deepEqual(pageErrors, []);
