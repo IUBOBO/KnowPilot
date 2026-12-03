@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { GrowthPerson } from '@knowpilot/shared';
 import { apiGet, isAbort, toApiError } from '../../api.ts';
+import { SearchChoice } from '../../components/SearchChoice.tsx';
 import { NavIcon, type NavIconName } from '../../nav-icons.tsx';
 export const base = '/api/v1/growth';
 export const personUrl = (id: string) => base + '/people/' + encodeURIComponent(id);
@@ -89,23 +90,20 @@ export function PersonPicker({
   value: string;
   onChange: (id: string) => void;
 }) {
+  const [query, setQuery] = useState('');
   const p = people.find((p) => p.id === value);
+  const names = new Map<string, number>();
+  for (const person of people) names.set(person.name,(names.get(person.name) ?? 0)+1);
+  const labelFor = (person: GrowthPerson) => (names.get(person.name) ?? 0) > 1
+    ? person.name + ' · ' + (person.studentNo ?? person.id.slice(-6)) : person.name;
+  const search = query.trim().toLowerCase();
+  const options = people.filter(person => [person.name,person.studentNo].some(text => text?.toLowerCase().includes(search)))
+    .map(person => ({ value:person.id, label:labelFor(person) }));
   return (
     <div className="gr-person">
-      <label className="field">
-        <span>选择学生</span>
-        <select value={value} onChange={(e) => onChange(e.target.value)}>
-          {!value && <option value="">选择可访问的学生</option>}
-          {people.map((x) => (
-            <option key={x.id} value={x.id}>
-              {x.name}
-              {people.some((y) => y.id !== x.id && y.name === x.name)
-                ? ' · ' + (x.studentNo ?? x.id.slice(-6))
-                : ''}
-            </option>
-          ))}
-        </select>
-      </label>
+      <SearchChoice label="选择学生" placeholder="搜索姓名或学号" value={value}
+        selectedLabel={p ? labelFor(p) : ''} options={options} query={query}
+        onQuery={setQuery} onSelect={onChange} />
       <span className="dim">
         {[p?.grade ? p.grade + '级' + (p.degree ?? '') : '', p?.direction].filter(Boolean).join(' · ')}
       </span>

@@ -111,7 +111,12 @@ try {
     };
     assert.deepEqual((await read(teacher, advicePath)).versions[0].items, []);
     await sidebar.getByRole('link', { name: '科研优化建议' }).click();
-    await admin.getByLabel('选择学生').selectOption('lin');
+    const studentPicker = admin.getByRole('combobox', { name: '选择学生' });
+    await studentPicker.fill('林澄');
+    await admin.getByRole('option', { name: '林澄', exact: true }).waitFor();
+    await studentPicker.press('ArrowDown');
+    await studentPicker.press('Enter');
+    assert.equal(await studentPicker.inputValue(), '林澄');
     await admin.getByRole('button', { name: '展开建议' }).first().click();
     await admin.getByRole('button', { name: '采纳建议', exact: true }).click();
     await admin.getByRole('button', { name: '取消采纳' }).waitFor();
@@ -123,7 +128,29 @@ try {
     await student.getByRole('button', { name: '停止共享给导师' }).waitFor();
 
     await sidebar.getByRole('link', { name: '个人成长档案' }).click();
-    await admin.getByLabel('选择学生').selectOption('chen25');
+    await studentPicker.click();
+    await admin.getByRole('listbox', { name: '选择学生' }).waitFor();
+    await shot(admin, '学生选择-桌面');
+    await studentPicker.fill('陈宁');
+    const firstChen = admin.getByRole('option', { name: '陈宁 · 2024018', exact: true });
+    const secondChen = admin.getByRole('option', { name: '陈宁 · 2025032', exact: true });
+    await firstChen.waitFor();
+    await secondChen.waitFor();
+    await shot(admin, '学生筛选-桌面');
+    await studentPicker.press('Escape');
+    assert.equal(await studentPicker.getAttribute('aria-expanded'), 'false');
+    await admin.emulateMedia({colorScheme:'dark', reducedMotion:'reduce'});
+    await admin.setViewportSize({width:360,height:860});
+    await studentPicker.fill('2025032');
+    await secondChen.waitFor();
+    assert.equal(await firstChen.count(), 0);
+    assert.equal(await admin.getByRole('listbox', {name:'选择学生'}).evaluate(el => getComputedStyle(el).animationName), 'none');
+    await fits(admin);
+    await shot(admin, '学生筛选-360-暗色');
+    await secondChen.click();
+    assert.equal(await studentPicker.inputValue(), '陈宁 · 2025032');
+    await admin.setViewportSize({width:1536,height:1024});
+    await admin.emulateMedia({colorScheme:'light', reducedMotion:'no-preference'});
     const dialog = admin.getByRole('dialog');
     for (const [side, text] of [['mentor', '需复核对照样本。'], ['student', '学生记录了对照实验。']]) {
       await admin.getByRole('button', { name: '导入组会意见' }).click();

@@ -443,7 +443,6 @@ export function Layout() {
   const userNav = USER_NAV;
   const { button: documentJobsButton } = useDocumentUploads();
   const { pathname, state } = useLocation();
-  const workspaceControls = /^\/(admin|people|imports|submissions|journals|patents|theses)(\/|$)/.test(pathname);
   const showAsk = pathname === '/ask' || pathname === '/ask/';
   const [askVisited, setAskVisited] = useState(showAsk);
   const [askActivity, setAskActivity] = useState<AskActivity>('idle');
@@ -602,15 +601,15 @@ export function Layout() {
           </div>
         </header>
         <div className={`content${showRail ? '' : ' content-no-rail'}${railOpen ? ' rail-open' : ''}`}>
-          <main className="main" data-route={pathname} data-workspace-controls={workspaceControls || undefined}
-            onChangeCapture={workspaceControls ? event => {
+          <main className="main" data-route={pathname}
+            onChangeCapture={event => {
               const picker = event.target;
               if (picker instanceof HTMLSelectElement && !picker.multiple && picker.size <= 1 &&
-                  window.matchMedia('(prefers-reduced-motion: no-preference)').matches) {
-                picker.animate([{backgroundColor:'var(--accent-soft)'},{backgroundColor:'var(--surface)'}],
+                  window.matchMedia('(prefers-reduced-motion: no-preference)').matches && typeof picker.animate === 'function') {
+                picker.animate([{backgroundColor:'var(--accent-soft)'},{backgroundColor:'var(--field)'}],
                   {duration:180,easing:'ease-out'});
               }
-            } : undefined}>
+            }}>
             {(askVisited || showAsk) && user !== null && (
               <div className="ask-page-slot" hidden={!showAsk}>
                 <Suspense fallback={<p className="dim" role="status">正在加载问答…</p>}>

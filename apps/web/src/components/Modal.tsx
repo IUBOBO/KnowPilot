@@ -104,6 +104,7 @@ export function Modal({
       if (event.key === 'Escape') {
         // An expanded combobox uses the first Escape to dismiss its own suggestions.
         if (event.target instanceof HTMLElement && event.target.matches('[role="combobox"][aria-expanded="true"]')) return;
+        if (CSS.supports('selector(select:open)') && dialogRef.current?.querySelector('select:open')) return;
         event.preventDefault();
         onClose();
         return;

@@ -654,10 +654,10 @@ function EntryRow({
           {entry.status === 'proposed' && canAct && !awaitingEvidence &&
             <button type="button" className="btn-primary btn-sm" disabled={onConfirm === undefined} onClick={onConfirm}>确认此条</button>}
           {entry.status === 'proposed' && canEdit && <DraftEditor entry={entry} onSaved={onEditSaved} />}
-          {entry.status === 'proposed' && canAct && <button type="button" className="link-btn" onClick={onReject}>驳回</button>}
+          {entry.status === 'proposed' && canAct && <button type="button" className="link-btn danger" onClick={onReject}>驳回</button>}
           {entry.status === 'proposed' && !canAct && <span className="kb-hint">由提交人或审核人处理</span>}
           {entry.status === 'active' && entry.firstChunkId !== null &&
-            <Link to={`/chunk/${entry.firstChunkId}`}>查看已入库知识点</Link>}
+            <Link className="link-btn" to={`/chunk/${entry.firstChunkId}`}>查看已入库知识点</Link>}
           {(entry.status === 'deleted' || entry.status === 'withdrawn') && canAct &&
             <button type="button" className="link-btn" disabled={resubmitting} onClick={onResubmit}>
               {resubmitting ? '提交中…' : '重新提交'}

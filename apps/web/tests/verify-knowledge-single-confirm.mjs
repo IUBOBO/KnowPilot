@@ -88,6 +88,9 @@ try {
   const selected = page.locator('.kb-entry').filter({has:page.locator('p.kb-entry-body').filter({hasText:byline})});
   const sibling = page.locator('.kb-entry').filter({has:page.locator('p.kb-entry-body').filter({hasText:paraphrase})});
   await selected.locator('.kb-draft-source').getByText(heading,{exact:false}).waitFor();
+  const entryActions = await selected.locator('.kb-actions button').evaluateAll(buttons =>
+    buttons.map(button => Math.round(button.getBoundingClientRect().height)));
+  assert(entryActions.length >= 2 && new Set(entryActions).size === 1);
   const record = selected.locator('details.kb-entry-record');
   assert.equal(await selected.locator('details').count(),1);
   assert.equal(await selected.locator('.kb-entry-title').count(),0);
@@ -250,8 +253,46 @@ try {
   assert.equal(created.status(),201,await created.text());
   await create.waitFor({state:'hidden'});
   await page.locator('.kb-entry-proposed').getByText(manualText,{exact:true}).waitFor();
+
+  // Reuse the isolated fixture for the document table's normal and generated rows.
+  db.prepare("UPDATE users SET role='admin' WHERE id=?").run(user.id);
+  await page.setViewportSize({width:1280,height:960});
+  await page.goto('/docs');
+  const docs = page.locator('.document-table');
+  const original = docs.getByRole('row').filter({hasText:'示例期刊稿件.txt'});
+  await original.getByRole('button',{name:'删除',exact:true}).waitFor();
+  for (const metric of await original.locator('.document-metric').all()) {
+    assert.equal(await metric.evaluate(el=>getComputedStyle(el).whiteSpace),'nowrap');
+  }
+  const generated = docs.getByRole('row').filter({has:page.getByRole('link',{name:'知识撤回',exact:true})}).first();
+  await generated.waitFor();
+  for (const row of [original, generated]) {
+    const controls = await row.locator('.document-row-actions > *').evaluateAll(items =>
+      items.map(item => ({width:Math.round(item.getBoundingClientRect().width),
+        height:Math.round(item.getBoundingClientRect().height), wrap:getComputedStyle(item).whiteSpace})));
+    assert.equal(controls.length,2);
+    assert.deepEqual(controls[0],controls[1]);
+    assert.equal(controls[0].wrap,'nowrap');
+  }
+  await page.screenshot({path:join(shots,'文档列表-1280.png'),animations:'disabled'});
+  await page.getByRole('button',{name:'+ 上传文档',exact:true}).click();
+  const upload = page.getByRole('dialog',{name:'上传文档',exact:true});
+  const material = upload.getByRole('combobox');
+  if (await material.evaluate(el => CSS.supports('appearance','base-select') && getComputedStyle(el).appearance === 'base-select')) {
+    await material.click();
+    assert.equal(await material.evaluate(el => el.matches(':open')),true);
+    await page.screenshot({path:join(shots,'材料短下拉-1280.png'),animations:'disabled'});
+    await page.keyboard.press('Escape');
+    assert.equal(await upload.isVisible(),true);
+    assert.equal(await material.evaluate(el => el.matches(':open')),false);
+  }
+  await page.keyboard.press('Escape');
+  await upload.waitFor({state:'hidden'});
+  await page.setViewportSize({width:360,height:900});
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth + 1));
+  await page.screenshot({path:join(shots,'文档列表-360.png'),animations:'disabled'});
   assert.deepEqual(errors,[]);
-  console.log('PASS 正文只展示一次、合并来源与记录、按需打开录入和编辑、桌面和窄屏、单条/批量确认、补证及失败反馈。');
+  console.log('PASS 知识沉淀、单条/批量确认、补证与失败反馈、文档操作等宽等高、窄屏和短下拉。');
 } finally {
   await browser?.close();
   if (web) await new Promise(done=>web.httpServer.close(done));

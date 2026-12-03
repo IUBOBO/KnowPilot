@@ -18,8 +18,23 @@
   gap: 8px 12px;
 }
 .gr-person { margin-bottom: 16px; align-items: flex-end; }
-.gr-person select { min-width: min(11rem, 100%); }
-.gr-person .field { max-width: 100%; }
+.gr-person .kp-choice { width: min(100%, 19rem); z-index: 2; }
+.gr-person .kp-choice .field { position: relative; }
+.gr-person .kp-choice .field::after {
+  content: '';
+  position: absolute;
+  inset-inline-end: 1rem;
+  inset-block-end: 1rem;
+  width: .45rem;
+  height: .45rem;
+  border: solid var(--ink-3);
+  border-width: 0 2px 2px 0;
+  rotate: 45deg;
+  pointer-events: none;
+}
+.gr-person .kp-choice[data-open] .field::after { rotate: 225deg; border-color: var(--accent-ink); }
+.gr-person .kp-choice input[role="combobox"] { padding-inline-end: 2.4rem; }
+.gr-person .kp-choice-list { position: absolute; inset-inline: 0; inset-block-start: 100%; }
 .gr-person .dim { align-self: flex-end; padding-block: 8px; }
 .gr-overview, .gr-evidence, .gr-import-grid, .gr-pair {
   display: grid;
