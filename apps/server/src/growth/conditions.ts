@@ -35,10 +35,12 @@ export function worksFor(db: Db, u: AuthUser, id: string, search?: string): Grow
     search === undefined ? `(k.applicant_person_id=? OR ${linked('专利', 'k')})` : 'instr(k.name,?)>0';
   const rows = db
     .prepare(
-      `SELECT s.id,'论文' AS kind,s.title,s.status FROM submissions s JOIN people p ON p.id=?
+      `SELECT s.id,'论文' AS kind,s.title,s.status,NULL AS patent_no,NULL AS substantive_exam_on
+    FROM submissions s JOIN people p ON p.id=?
     WHERE s.deleted_at IS NULL AND ${paper} AND ${scope.sql}
     UNION ALL SELECT k.id,'专利',k.name, CASE WHEN k.granted_on IS NOT NULL THEN '已授权' WHEN k.substantive_exam_on IS NOT NULL THEN '实审中'
-      WHEN k.published_on IS NOT NULL THEN '已公开' WHEN k.first_submitted_on IS NOT NULL THEN '已提交' ELSE '待核实' END
+      WHEN k.published_on IS NOT NULL THEN '已公开' WHEN k.first_submitted_on IS NOT NULL THEN '已提交' ELSE '待核实' END,
+      k.patent_no, k.substantive_exam_on
     FROM patents k WHERE ${patent} AND k.deleted_at IS NULL AND (? OR k.owner_user_id IS ?) ORDER BY title,id ${search === undefined ? '' : 'LIMIT 50'}`,
     )
     .all(
@@ -67,6 +69,10 @@ export function worksFor(db: Db, u: AuthUser, id: string, search?: string): Grow
           ? '已录用'
           : (SUBMISSION_STATUS_LABELS[r.status as SubmissionStatus] ?? String(r.status)),
       href: (kind === '论文' ? '/submissions' : '/patents') + '?focus=' + encodeURIComponent(key),
+      ...(kind === '专利' ? {patent: {
+        patentNo: r.patent_no === null ? null : String(r.patent_no),
+        substantiveExamOn: r.substantive_exam_on === null ? null : String(r.substantive_exam_on),
+      }} : {}),
       rank: proof?.rank == null ? null : Number(proof.rank),
       proof: proof?.id
         ? { id: String(proof.id), name: String(proof.name), href: fileUrl(id, String(proof.id)) }

@@ -85,6 +85,7 @@ export interface GrowthWork {
   href: string;
   rank: number | null;
   proof: GrowthFile | null;
+  patent?: Pick<import('./patents.ts').Patent, 'patentNo' | 'substantiveExamOn'>;
 }
 export interface RuleResult {
   rule: ProgramRule;

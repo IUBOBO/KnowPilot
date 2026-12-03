@@ -103,6 +103,12 @@
 .gr-ok { color: var(--ok-ink); }
 .gr-drawer > details, .gr-drawer > form { margin-block: 16px; }
 .gr-workspace details > summary { padding-block: 6px; }
+.gr-patent-counts { display: flex; flex-wrap: wrap; gap: 4px; }
+.gr-patent-counts .gr-patent-count { min-height: var(--compact-control-height); background: var(--accent-softer); }
+.gr-patent-details { margin: 12px 0 0; padding: 0; list-style: none; }
+.gr-patent-details > li { padding-block: 10px; border-block-end: 1px solid var(--line); overflow-wrap: anywhere; }
+.gr-patent-details > li > a { color: var(--accent-ink); font-weight: 650; }
+.gr-patent-details p { display: flex; flex-wrap: wrap; gap: 3px 16px; margin: 4px 0 0; color: var(--ink-3); }
 .gr-table-wrap { max-width: 100%; overflow-x: auto; margin-block: 10px; }
 .gr-table-wrap .table { min-width: 32rem; }
 .gr-table-wrap :is(th, td) { text-align: start; vertical-align: top; }

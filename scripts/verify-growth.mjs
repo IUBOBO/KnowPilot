@@ -256,6 +256,10 @@ test('科研成长 Hono、SQLite 与 Pi Agent', async (t) => {
     const read = async () => (await req('lin', p)).data.conditions,
       first = await read();
     assert.equal(first.works.length, 2);
+    const registeredPatent = first.works.find(w => w.kind === '专利');
+    assert.equal(registeredPatent.href,'/patents?focus=demo-patent');
+    assert.deepEqual(registeredPatent.patent,{patentNo:null,substantiveExamOn:'2026-10-06'});
+    assert.equal(first.works.find(w => w.kind === '论文').patent,undefined);
     const samePaper = (await outcomes('mentor','lin')).filter(w=>w.id==='demo-paper');
     assert.equal(samePaper.length,1);
     assert.equal(samePaper[0].role,'投稿人、作者（第 1 位）');

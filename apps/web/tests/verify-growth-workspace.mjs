@@ -19,6 +19,7 @@ const { db, migration } = openDb(join(root, 'ui.sqlite')),
   d = fixtureDeps(db, root),
   pw = 'Growth-Synthetic-UI-2026';
 await seedGrowth(d, pw);
+db.prepare("UPDATE patents SET patent_no='SYNTHETIC-2026' WHERE id='demo-patent'").run();
 const stop = startGrowthWorker(d);
 let api, web, browser;
 try {
@@ -191,6 +192,25 @@ try {
   await shot(teacher, '01-档案概览');
   await fits(teacher);
   console.log('PASS 双角色真实登录、档案首页与稳定人员绑定');
+  await teacher.getByRole('button', { name: '实审中 1 件', exact: true }).click({timeout:2500});
+  const patentDialog = teacher.getByRole('dialog', { name: '专利 · 实审中', exact: true });
+  await patentDialog.getByText('2026-10-06', { exact: true }).waitFor();
+  await patentDialog.getByText('专利号 SYNTHETIC-2026', { exact: true }).waitFor();
+  await shot(teacher, '专利实审明细');
+  const focusedPatent = teacher.waitForResponse(res =>
+    new URL(res.url()).pathname === '/api/v1/patents/demo-patent' && res.request().method() === 'GET');
+  await patentDialog.getByRole('link', {name:'遥感反演样本分层标定方法',exact:true}).click();
+  assert.equal((await focusedPatent).status(), 200);
+  await teacher.waitForURL('**/patents?focus=demo-patent');
+  await teacher.locator('#patent-demo-patent').getByText('2026-10-06', {exact:true}).waitFor();
+  await teacher.getByRole('button',{name:'返回专利列表',exact:true}).click();
+  await teacher.waitForURL('**/patents');
+  await teacher.goto('/patents?focus=demo-patent&filter=granted&q=does-not-match');
+  await teacher.locator('#patent-demo-patent').getByText('2026-10-06', {exact:true}).waitFor();
+  await teacher.goto('/patents?focus=missing-patent');
+  await teacher.getByText('没有这条专利记录。',{exact:true}).waitFor();
+  await teacher.getByRole('button',{name:'返回专利列表',exact:true}).click();
+  await teacher.goto('/research-history?person=lin');
   await teacher.getByRole('button', { name: '导入组会意见' }).click();
   const modal = teacher.getByRole('dialog');
   await modal
@@ -276,12 +296,17 @@ try {
   await teacher.getByText('落实本次意见', { exact: true }).waitFor();
   console.log('PASS 批量文件导入、重名选择、排除未匹配条目、归档后自动生成');
   await student.goto('/research-history?person=lin');
+  await student.setViewportSize({ width: 360, height: 800 });
+  await student.getByRole('button', { name: '实审中 1 件', exact: true }).click();
+  await student.getByRole('dialog',{name:'专利 · 实审中'}).getByText('2026-10-06',{exact:true}).waitFor();
+  await fits(student);
+  await shot(student, '专利实审明细-窄屏');
+  await student.keyboard.press('Escape');
   await student.getByRole('button', { name: '导入组会意见' }).click();
   await student.getByLabel('组会原文', { exact: true }).fill('请复核个人阶段结果。');
   await student.getByRole('button', { name: '预览归档' }).click();
   await student.getByRole('button', { name: '确认归档' }).click();
   await student.getByText('已归档，涉及 1 名学生。').waitFor();
-  await student.setViewportSize({ width: 360, height: 800 });
   await fits(student);
   await student.getByRole('button', { name: '成果与毕业条件' }).click();
   await fits(student);

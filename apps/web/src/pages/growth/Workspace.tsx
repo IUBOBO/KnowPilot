@@ -162,9 +162,11 @@ function Profile({
   );
 }
 function Overview({ view, go }: { view: GrowthRecordView; go: (tab: string, id?: string) => void }) {
+  const [patentStatus, setPatentStatus] = useState<string | null>(null);
   const latest = view.entries.find((e) => !e.versions[0]!.withdrawn),
     v = latest?.versions[0],
     c = view.conditions;
+  const shownPatents = c.works.filter(work => work.kind === '专利' && work.status === patentStatus);
   const historical = view.past.find(
     (e) => e.kind === 'feedback' && (!latest || e.at.slice(0, 10) > latest.date),
   );
@@ -205,19 +207,17 @@ function Overview({ view, go }: { view: GrowthRecordView; go: (tab: string, id?:
                   <NavIcon name={kind === '论文' ? 'docs' : 'patents'} />
                   {kind}
                 </b>
-                <span>
-                  {works.length
-                    ? states
-                        .map(
-                          (s) =>
-                            s +
-                            ' ' +
-                            works.filter((w) => w.status === s).length +
-                            (kind === '论文' ? ' 篇' : ' 件'),
-                        )
-                        .join(' · ')
-                    : '暂无登记'}
-                </span>
+                {works.length === 0 ? <span>暂无登记</span> : kind === '专利' ? (
+                  <div className="gr-patent-counts">
+                    {states.map(status => (
+                      <button type="button" key={status} className="link-btn gr-patent-count"
+                        aria-haspopup="dialog" onClick={() => setPatentStatus(status)}>
+                        {status} {works.filter(work => work.status === status).length} 件
+                        <span aria-hidden="true">›</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : <span>{states.map(status => status + ' ' + works.filter(work => work.status === status).length + ' 篇').join(' · ')}</span>}
               </div>
             );
           })}
@@ -261,6 +261,26 @@ function Overview({ view, go }: { view: GrowthRecordView; go: (tab: string, id?:
           {c.direction.title}
         </button>
       </Card>
+      {patentStatus !== null && (
+        <Modal open title={'专利 · ' + patentStatus}
+          onClose={() => setPatentStatus(null)}
+          footer={<button type="button" onClick={() => setPatentStatus(null)}>关闭</button>}>
+          <ul className="gr-patent-details">
+            {shownPatents.map(work => (
+              <li key={work.id}>
+                <SourceLink href={work.href}>{work.title}</SourceLink>
+                <p>
+                  <span>专利号 {work.patent?.patentNo || '未登记'}</span>
+                  {work.patent?.substantiveExamOn && (
+                    <span>进入实审 <time dateTime={work.patent.substantiveExamOn}>{work.patent.substantiveExamOn}</time></span>
+                  )}
+                </p>
+              </li>
+            ))}
+          </ul>
+          {shownPatents.length === 0 && <p>暂无该状态的专利记录。</p>}
+        </Modal>
+      )}
     </div>
   );
 }
