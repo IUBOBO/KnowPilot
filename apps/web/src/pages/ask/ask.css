@@ -89,3 +89,16 @@
 .ask-scope h2 { margin-top: 0; font-size: 1rem; }
 .ask-scope ul { padding-inline-start: 1.25rem; }
 .ask-scope li { margin-block: 0.25rem; overflow-wrap: anywhere; }
+
+.research-topics { margin-block: 16px; padding: 18px; }
+.research-topic-selector, .research-topic-selector form { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.research-topic-selector select, .research-topic-selector input { max-width: 100%; min-height: 36px; }
+.research-topics details { margin-block: 12px; }
+.research-task-status { padding: 12px; border: 1px solid var(--border); border-radius: 8px; margin-block: 12px; }
+.research-task-status button, .research-memory button { margin: 6px 8px 4px 0; }
+.research-memory li { border-block-end: 1px solid var(--border); margin-block: 12px; padding-block: 10px; }
+.research-memory p { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
+.research-memory textarea { display: block; width: 100%; min-height: 80px; }
+@media(max-width: 600px) { .research-topic-selector { display: block; } .research-topic-selector form { margin-top: 10px; } .research-topic-selector input { width: min(100%, 210px); } }
+.research-topics details > ol { max-height: 280px; overflow-y: auto; padding-inline: 24px 10px; }
+.research-memory > ul { max-height: 420px; overflow-y: auto; padding-inline: 24px 10px; }

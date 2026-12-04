@@ -1,3 +1,6 @@
+import { registerResearchRoutes } from './research/routes.ts';
+import { admitRun, runFor, topicFor } from './research/repo.ts';
+import { researchRuntime } from './research/runtime.ts';
 /**
  * HTTP 应用组装。只负责"接线"，不含业务逻辑。
  */
@@ -437,7 +440,7 @@ export interface AppDeps {
   models: MutableModels;
 }
 
-type Env = {
+export type Env = {
   Variables: {
     requestId: string;
     /**
@@ -1391,6 +1394,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
     };
   }
 
+  registerResearchRoutes(app, deps);
+
   app.post('/api/v1/ask/document-scope', async (c) => {
     const value = await readJsonBody(c);
     const body = typeof value === 'object' && value !== null ? value as Record<string, unknown> : {};
@@ -1401,7 +1406,12 @@ export function createApp(deps: AppDeps): Hono<Env> {
   });
 
   app.post('/api/v1/ask', async (c) => {
-    const { question, history, documentScope } = await readAskBody(c);
+    const { question, history, documentScope, conversationId, clientRequestId } = await readAskBody(c);
+    if (conversationId !== undefined) {
+      const user = c.get('user')!;
+      const { run } = admitRun(deps.db, user, conversationId, clientRequestId!, question, documentScope);
+      return c.json(await researchRuntime(deps).execute(user.id, run.id));
+    }
     const askedAt = new Date().toISOString();
 
     const result = await runAsk(
@@ -1434,7 +1444,25 @@ export function createApp(deps: AppDeps): Hono<Env> {
     // 请求体校验必须在进入流之前完成。一旦 streamSSE 返回，响应头就已经是
     // 200 + text/event-stream 了，那时再发现参数不对也改不了状态码 ——
     // 只能变成一个"先 200 再在流里报参数错"的怪东西。
-    const { question, history, documentScope } = await readAskBody(c);
+    const { question, history, documentScope, conversationId, clientRequestId } = await readAskBody(c);
+
+    if (conversationId !== undefined) {
+      const user = c.get('user')!;
+      const { run } = admitRun(deps.db, user, conversationId, clientRequestId!, question, documentScope);
+      const completion = researchRuntime(deps).execute(user.id, run.id);
+      return streamSSE(c, async (stream) => {
+        // Disconnect only releases the subscription. Explicit cancel has its own endpoint.
+        try {
+          const response = await completion;
+          if (!stream.aborted && !stream.closed) await stream.writeSSE({ event: 'partial', data: JSON.stringify({type:'partial',response}) });
+        } catch (error) {
+          if (!stream.aborted && !stream.closed) {
+            const d = describe(error);
+            await stream.writeSSE({ event:'failed',data:JSON.stringify({type:'failed',error:{error:{...d,requestId:c.get('requestId')}}}) });
+          }
+        }
+      });
+    }
 
     return streamSSE(c, async (stream) => {
       const requestId = c.get('requestId');
@@ -1565,6 +1593,13 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const user = c.get('user');
     // 闸门要求 chat.use，理论上必有 user；显式判一次，免得规则日后放宽。
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
+    const durable = deps.db.prepare('SELECT id FROM research_runs WHERE id=? AND owner_id=?').get(c.req.param('taskId'),user.id);
+    if (durable) {
+      const run=runFor(deps.db,user.id,c.req.param('taskId'));
+      return c.json({taskId:run.id,question:run.question,status:run.status==='admitted'?'paused':run.status,stopReason:run.error,
+        resumeAvailable:run.status==='paused'||run.status==='running',evidenceCount:0,checkpointVersion:run.revision,coverage:'unknown',coverageRatio:0,rewriteRounds:0,
+        createdAt:run.started_at,updatedAt:run.updated_at,expiresAt:new Date(Date.parse(run.started_at)+7*86400000).toISOString(),engineVersion:topicFor(deps.db,user.id,run.topic_id).engine_version});
+    }
     const view = taskViewOf(c.req.param('taskId'), user.id);
     if (view === null) throw new AppError('not_found', '没有这个任务，或它不属于当前账号。');
     return c.json(view satisfies AgentTaskView);
@@ -1574,6 +1609,14 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
     const taskId = c.req.param('taskId');
+    if (deps.db.prepare('SELECT id FROM research_runs WHERE id=? AND owner_id=?').get(taskId,user.id)) {
+      const raw=await readJsonObject(c);
+      if(raw['consentConfirmed']!==true)throw new AppError('invalid_argument','继续前须确认云端处理。');
+      return streamSSE(c,async stream=>{
+        const response=await researchRuntime(deps).execute(user.id,taskId,true);
+        if(!stream.aborted&&!stream.closed)await stream.writeSSE({event:'partial',data:JSON.stringify({type:'partial',response})});
+      });
+    }
     const attemptId = randomUUID();
     const claimed = claimResume(deps.db, {
       taskId,
@@ -1805,7 +1848,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
         answer.trim() === '' || answer.length > ASK_REVIEW_MAX_CHARS) {
       throw new AppError('invalid_argument', '请确认云端处理授权，并提交可复核的回答正文。');
     }
-    return c.json(await reviewAnswer(deps, { runId, answer, user, signal: c.req.raw.signal }));
+    return c.json(await reviewAnswer(deps, { runId, answer, user, signal: c.req.raw.signal, ...(typeof raw['clientRequestId']==='string'?{clientRequestId:raw['clientRequestId'].slice(0,128)}:{}), ...(raw['pilotReread']===true?{pilotReread:true}:{}) }));
   });
 
   // ── 回答反馈（O5）───────────────────────────────────────────
@@ -4567,6 +4610,8 @@ async function readAskBody(c: Context<Env>): Promise<{
   question: string;
   history: readonly AskHistoryTurn[];
   documentScope?: AskDocumentScopeV1;
+  conversationId?: string;
+  clientRequestId?: string;
 }> {
   const raw = await readJsonBody(c);
 
@@ -4596,7 +4641,14 @@ async function readAskBody(c: Context<Env>): Promise<{
   if (rawScope !== undefined && documentScope === undefined) {
     throw new AppError('invalid_argument', '问答资料范围格式无效，请重新选择。');
   }
+  const conversationId = body['conversationId'];
+  const clientRequestId = body['clientRequestId'];
+  if (conversationId !== undefined && (typeof conversationId !== 'string' || conversationId.length > 128 ||
+      typeof clientRequestId !== 'string' || clientRequestId.length < 1 || clientRequestId.length > 128)) {
+    throw new AppError('invalid_argument', '科研主题或请求标识无效。');
+  }
   return { question, history: parseAskHistory(body['history']),
+    ...(typeof conversationId === 'string' && typeof clientRequestId === 'string' ? { conversationId, clientRequestId } : {}),
     ...(documentScope === undefined ? {} : { documentScope }) };
 }
 

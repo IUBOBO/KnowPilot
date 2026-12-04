@@ -1,3 +1,5 @@
+import { installationLease, backupBeforeMigration } from './research/backup.ts';
+import { researchRuntime } from './research/runtime.ts';
 /**
  * 服务入口。启动顺序刻意固定为：读配置 → 开库（含迁移）→ 起 HTTP。
  * 顺序颠倒会出现"服务已经在收请求，但表还没建好"的窗口。
@@ -32,6 +34,9 @@ async function main(): Promise<void> {
     throw new Error('缺少前端构建，请先运行 npm run build -w @knowpilot/web。');
   }
 
+  const releaseInstallation = await installationLease(cfg.dbPath);
+  const backupPath = await backupBeforeMigration(cfg.dbPath);
+  if (backupPath) console.log('迁移前联合备份：' + backupPath);
   const { db, migration } = openDb(cfg.dbPath);
   retireMeetingNotifications(db);
 
@@ -115,11 +120,12 @@ async function main(): Promise<void> {
   const shutdown = (signal: string): void => {
     console.log(`收到 ${signal}，正在关闭...`);
     stopPatrol();
-    const ingestStopped = Promise.all([stopDocumentIngest(),stopPrivateMaterials(),stopProgress(),stopGrowth()]);
+    const ingestStopped = Promise.all([researchRuntime({db,config:cfg,models}).shutdown(),stopDocumentIngest(),stopPrivateMaterials(),stopProgress(),stopGrowth()]);
     server.close(async () => {
       await ingestStopped;
       try {
         db.close();
+        await releaseInstallation();
       } catch (err) {
         console.error('关闭数据库时出错：', err);
       }

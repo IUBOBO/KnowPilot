@@ -23,7 +23,7 @@ CREATE TABLE research_budgets (
 CREATE TABLE research_requests (
  id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES research_runs(id), purpose TEXT NOT NULL,
  reserved_tokens INTEGER NOT NULL, actual_tokens INTEGER, cost_usd REAL, status TEXT NOT NULL,
- started_at TEXT NOT NULL, settled_at TEXT
+ started_at TEXT NOT NULL, settled_at TEXT, usage_revision INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE research_memories (
  id TEXT PRIMARY KEY, topic_id TEXT NOT NULL REFERENCES research_topics(id), owner_id TEXT NOT NULL REFERENCES users(id),
