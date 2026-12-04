@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "verify-document-sources": "node --import tsx src/documents/source-path-check.ts",
     "dev": "node --env-file-if-exists=../../.env --import tsx --watch src/index.ts",
     "start": "node --env-file-if-exists=../../.env --import tsx src/index.ts",
     "migrate": "node --env-file-if-exists=../../.env --import tsx src/migrate.ts",

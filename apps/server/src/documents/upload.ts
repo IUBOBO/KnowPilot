@@ -135,7 +135,7 @@ export async function prepareDocumentUpload(cfg: AppConfig, input: UploadInput):
   // 绝对路径在项目目录整体挪走后全部失效；相对 cwd 的路径会随入口变化
   // （阶段 0 踩过的坑：npm -w 会把 cwd 切到子包）。显式转成 POSIX 分隔符，
   // 避免数据库里出现 `data\uploads\...` 这种只有 Windows 认识的写法。
-  const sourcePath = relative(cfg.repoRoot, absPath).split('\\').join('/');
+  const sourcePath = relative(cfg.documentSourceRoot ?? cfg.repoRoot, absPath).split('\\').join('/');
 
   const id = randomUUID();
   function stageOriginal(): StagedDocumentOriginal {
@@ -143,7 +143,7 @@ export async function prepareDocumentUpload(cfg: AppConfig, input: UploadInput):
     const directory = mkdtempSync(join(cfg.uploadDir, '.draft-'));
     const path = join(directory, 'original' + ext);
     const finalPath = join(cfg.uploadDir, id + ext);
-    const finalSourcePath = relative(cfg.repoRoot, finalPath).split('\\').join('/');
+    const finalSourcePath = relative(cfg.documentSourceRoot ?? cfg.repoRoot, finalPath).split('\\').join('/');
     let ownsFinal = false;
     const dispose = () => rmSync(directory, { recursive: true, force: true });
     const rollbackPromotion = () => { if (ownsFinal) rmSync(finalPath, { force: true }); };

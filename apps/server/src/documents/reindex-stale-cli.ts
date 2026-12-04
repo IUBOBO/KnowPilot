@@ -1,9 +1,9 @@
+import { resolveDocumentSource } from './source-path.ts';
 /**
  * Offline maintenance: preview by default; pass --apply only after stopping the service
  * and backing up the database. Changed chunks legitimately receive new evidence IDs.
  */
 import { existsSync } from 'node:fs';
-import { isAbsolute, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { INDEX_VERSION } from '@knowpilot/shared';
 import { loadConfig } from '../config.ts';
@@ -18,7 +18,7 @@ const stale = read.prepare(
   'SELECT id, source_path FROM documents WHERE status = ? AND index_version < ? ORDER BY created_at, id',
 ).all('ready', INDEX_VERSION) as { id: string; source_path: string | null }[];
 const missing = stale.filter((row) => !row.source_path || !existsSync(
-  isAbsolute(row.source_path) ? row.source_path : resolve(cfg.repoRoot, row.source_path),
+  resolveDocumentSource(cfg, row.source_path),
 ));
 read.close();
 

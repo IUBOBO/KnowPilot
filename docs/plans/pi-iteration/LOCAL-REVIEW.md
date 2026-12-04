@@ -54,3 +54,15 @@ npm run backup:research -- restore "<备份目录>" "<新的恢复目录>"
 - 时间消耗每 2 秒持久化一次。强制退出可能丢失不足一个心跳周期的活动时间；未结算请求继续占用预留 Token，费用保持未知。
 - 不做多 Agent、Skill/MCP 装载平台、公开记忆索引或组会功能。
 - 人工 gold 复核、真实模型质量 / 价格、真实 Windows 数据与其他 Runtime 仍为 NOT_RUN，不用 fixture 通过替代这些证据。
+
+## 原件路径与独立代码目录
+
+复用旧数据库时，同时保留 DB_PATH、UPLOAD_DIR 和旧记录的相对路径基准。若代码目录改变，在本机 .env 中设置 DOCUMENT_SOURCE_ROOT 为原项目的绝对目录；未设置时仍沿用当前代码根目录。新上传、入库、去重、读取和删除共用这个基准，不需要批量改写旧记录。UPLOAD_DIR 的目录边界校验仍保留。
+
+本地启动也可显式传入：
+
+```sh
+npm run review:local -- --db "<已有数据库绝对路径>" --source-root "<原项目绝对目录>" --port 3087
+```
+
+先在隔离库运行 `npm run verify-document-sources -w @knowpilot/server`。该检查不读取用户材料，也不调用模型。

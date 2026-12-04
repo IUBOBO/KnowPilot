@@ -15,8 +15,16 @@ async function fetchPdf(fileUrl: string, signal: AbortSignal): Promise<Uint8Arra
     mode: 'same-origin',
     redirect: 'error',
   });
-  if (!response.ok || response.body === null) {
-    throw new PdfPreviewError('PDF 原件不可读取，可能已失效或当前账号无权查看。');
+  if (!response.ok) {
+    const requestId = response.headers.get('x-request-id');
+    const reference = requestId && /^[\w-]{1,80}$/u.test(requestId) ? ` 请求编号：${requestId}` : '';
+    const message = response.status === 401 ? '登录已失效，请重新登录后重试 PDF 预览。'
+      : response.status >= 500 ? 'PDF 原件服务异常，请稍后重试或联系管理员。'
+        : 'PDF 原件不可读取，可能已失效或当前账号无权查看。';
+    throw new PdfPreviewError(message + reference);
+  }
+  if (response.body === null) {
+    throw new PdfPreviewError('PDF 原件响应为空，请重试或联系管理员。');
   }
   const tooLarge = () => new PdfPreviewError('PDF 超过 64 MiB，已保留片段预览，可下载原件阅读。');
   if (Number(response.headers.get('Content-Length')) > maxPreviewBytes) {
@@ -84,7 +92,9 @@ export async function openPdf(fileUrl: string, signal: AbortSignal) {
 }
 
 export function pdfPreviewErrorMessage(error: unknown): string {
-  return error instanceof PdfPreviewError ? error.message : 'PDF 预览加载失败，已保留授权原文片段与下载入口。';
+  return error instanceof PdfPreviewError ? error.message
+    : error instanceof TypeError ? 'PDF 原件请求失败，请检查网络后重试。'
+      : 'PDF 预览加载失败，文件可能损坏或格式不受支持。已保留授权原文片段与下载入口。';
 }
 
 export function citationPage(page: number | null, pageCount: number): number | null {
