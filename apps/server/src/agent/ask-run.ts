@@ -1,3 +1,4 @@
+import { withRequestPreflight } from './request-preflight.ts';
 /**
  * 一次问答的完整运行：Agent 循环 + 预算控制 + 引用校验 + 组装答案。
  *
@@ -753,6 +754,11 @@ export async function runAsk(
   // 这是**唯一**一次进 runAsk 之前就发生的模型调用。它拿不到任何资料，
   // 只把「那分装呢」还原成「样品前处理规程对分装有什么要求」，之后的
   // 路由、计划、检索都用改写后的独立问题；回答里仍展示用户原话。
+  let preflightBlocked = false;
+  const requestModels = withRequestPreflight(deps.models, () => ({
+    spent: tokensOf(usage), maxTokens: budgetLimits.maxTokens, outputReserve: model.maxTokens,
+    elapsedMs: Date.now() - startedAt, maxWallMs: budgetLimits.maxWallMs, signal: deadline.signal,
+  }), () => { validateScope?.(); }, () => { preflightBlocked = true; hitDimension ??= 'tokens'; });
   const history = scopedIds === undefined ? input.history ?? []
     : (input.history ?? []).map(({ question: previous }) => ({ question: previous, answer: '（省略历史回答）' }));
   let followUpRewrite: FollowUpRewrite | undefined;
@@ -760,7 +766,7 @@ export async function runAsk(
     const followUpStarted = Date.now();
     statusStart('understanding', '正在结合上文理解追问…', 'understanding');
     const followUp = await rewriteFollowUp({
-      models: deps.models,
+      models: requestModels,
       model,
       apiKey: settings.apiKey ?? undefined,
       original: question,
@@ -876,7 +882,7 @@ export async function runAsk(
 
   const agent = new Agent({
     // 接口地址与 key 在这里注入（不是 provider 上）—— 见 stream.ts 的 ModelTransport。
-    streamFn: createStreamFn(deps.models, deadline.signal, {
+    streamFn: createStreamFn(requestModels, deadline.signal, {
       baseUrl: settings.baseUrl,
       apiKey: settings.apiKey,
     }, (context) => {
@@ -895,7 +901,7 @@ export async function runAsk(
       modelRequest = { startedAt: Date.now(), stepId: `model-${assistantTurns + 1}`, phase };
       if (!deadline.signal.aborted) lastStage = 'generation';
       statusStart(modelRequest.stepId, phase === 'quote_repair' ? '正在补全引用摘录…' : '正在组织回答…', phase);
-    }),
+    }, 8192),
     // 必须串行：`terminate` 只在同一批工具结果【全部】设置时才结束这一批。
     // 并行模式下模型一次发两个检索，我们的 block 只作用在其中一个上，
     // 提前终止就不会生效 —— 轮次上限形同虚设。
@@ -1113,6 +1119,7 @@ export async function runAsk(
         emitAnswerDelta(event.assistantMessageEvent);
         return;
       case 'turn_end':
+        if (preflightBlocked && event.message.role === 'assistant' && event.message.stopReason === 'error') return;
         if (event.message.role === 'assistant') {
           assistantTurns += 1;
           lastAssistant = event.message;
@@ -1718,6 +1725,7 @@ export async function runAsk(
     });
   }
 
+  if (preflightBlocked) failure = undefined;
   if (failure !== undefined) {
     const message = failure instanceof Error ? failure.message : String(failure);
     logRun(logId, {
@@ -1781,7 +1789,7 @@ export async function runAsk(
   }
 
   // ── 失败与超时 ─────────────────────────────────────────────
-  if (lastAssistant !== undefined) {
+  if (lastAssistant !== undefined && !preflightBlocked) {
     const appError = toAppError(lastAssistant, model.contextWindow);
     if (appError !== null) {
       logRun(logId, {
@@ -1872,7 +1880,7 @@ export async function runAsk(
   lastStage = 'assembly';
   const verificationStarted = Date.now();
   statusStart('verification', '正在核验回答与引用…', 'verification');
-  const warnings: string[] = [];
+  const warnings: string[] = preflightBlocked ? ['请求前预算不足，已停止发送模型请求；仅保留已有结果。'] : [];
   const limits: string[] = [];
   const confidenceNotes: string[] = [];
   const conflicts: string[] = [];

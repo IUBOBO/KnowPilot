@@ -313,24 +313,17 @@ console.log('预算 · 工具维：模型死循环般地调工具时，循环被
 console.log('预算 · Token 维：累计 token 越线后不再放行查询');
 
 {
-  // 每轮报 700 token，上限 1000 → 第二轮结束时越线。
+  // Full prompt + output reservation cannot fit in 1000: stop before any paid model request.
   const r = await scenario({
     budget: { maxQueryCalls: 100, maxToolCalls: 100, maxTokens: 1000, maxWallMs: 30_000 },
-    strategy: (turn) =>
-      turn < 2
-        ? { ...retrieveSpec(`第 ${turn + 1} 次检索`), usage: { input: 600, output: 100 } }
-        : { ...submitSpec('token 到顶后作答'), usage: { input: 600, output: 100 } },
+    strategy: () => { throw new Error('预算不足时不允许调用上游'); },
   });
   checkSingleTerminal('Token 维', r);
   const f = r.finalizations[0];
-  check('Token 维：stopReason 指认是 token', f?.stopReason === 'tokens', String(f?.stopReason));
-  check(
-    'Token 维：累计用量确实越过了上限',
-    (f?.budget.used.tokens ?? 0) >= (f?.budget.limits.maxTokens ?? 0),
-    `${f?.budget.used.tokens} vs ${f?.budget.limits.maxTokens}`,
-  );
-  // 这一条的判据是"第 3 次查询有没有被拦下"：拦下了才会只查 2 次。
-  check('Token 维：越线之后不再放行查询（停在 2 次）', f?.budget.used.queryCalls === 2, String(f?.budget.used.queryCalls));
+  check('Token 维：请求前拒绝被记录为 Token 停止', f?.stopReason === 'tokens', String(f?.stopReason));
+  check('Token 维：被拦请求不伪造真实用量', f?.budget.used.tokens === 0, String(f?.budget.used.tokens));
+  check('Token 维：被拦请求不记为模型轮次', f?.turn === 0, String(f?.turn));
+
 }
 
 // ── 场景 4：提问方中止 ───────────────────────────────────────────
