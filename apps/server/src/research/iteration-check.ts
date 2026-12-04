@@ -6,6 +6,7 @@ import { backupBeforeMigration } from "./backup.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, utimesSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -182,7 +183,7 @@ try {
     [
       "--import",
       "tsx",
-      new URL("./crash-worker.ts", import.meta.url).pathname,
+      fileURLToPath(new URL("./crash-worker.ts", import.meta.url)),
       dbPath,
       owner.id,
       crash.id,
