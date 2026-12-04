@@ -84,3 +84,7 @@
 所有未验证项保持待办，未用“应该可以”替代证据。
 
 Linux 安装补充：锁文件补齐六个已使用版本的 Linux 可选原生包及 registry integrity，未更换其版本；在独立干净 clone 中重新运行全套检查通过。Windows 安装仍待本机验证。
+
+## 发布证据
+
+测试代码已发布为 [0d78d63c3ba3f81f5ab251754811a3059806ad87](https://github.com/IUBOBO/KnowPilot/commit/0d78d63c3ba3f81f5ab251754811a3059806ad87)。本地实际测试提交与 GitHub 提交逐节点 tree SHA 相同，映射见 [publication.json](evidence/PI-15/publication.json)。GitHub 提交元数据改变 SHA，源代码树保持一致。集成分支已推送；此刻仍未创建 PR。

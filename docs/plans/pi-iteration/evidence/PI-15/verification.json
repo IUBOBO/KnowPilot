@@ -191,5 +191,10 @@
       "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
       "model": "not applicable"
     }
-  ]
+  ],
+  "publication": {
+    "originalLocalTestCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+    "publishedCommitForIdenticalTestedTree": "0d78d63c3ba3f81f5ab251754811a3059806ad87",
+    "verifiedTreeSha": "fbf322ee4a982d8976e798ce3883f5a5d16259b0"
+  }
 }

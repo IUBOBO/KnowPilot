@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "repository": "IUBOBO/KnowPilot",
+  "branch": "codex/pi-iteration-integration-125-139",
+  "publishedHeadBeforeEvidenceCommit": "6ce22c0539bf8154f62fb7e24c1cdba717da415b",
+  "originalLocalTestCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+  "publishedCommitForTestedTree": "0d78d63c3ba3f81f5ab251754811a3059806ad87",
+  "verifiedIdenticalTree": "fbf322ee4a982d8976e798ce3883f5a5d16259b0",
+  "method": "Each GitHub create_tree SHA was compared to the local commit tree before creating its published commit; all matched. Only commit metadata differs.",
+  "mainUnchanged": "8d19eee6e3e684160c73c586f1589fe11a7083c6",
+  "prStatus": "NOT_CREATED_PENDING_USER_CONFIRMATION",
+  "commits": [
+    {
+      "local": "6bd91106e31545b2f489b8c07b59a12e4dc5b1d9",
+      "remote": "cda3a99cfb244cad03fc610597fac1174edc09c8",
+      "tree": "5f93de00303d4c5cabd2cb3771264074d52ad581"
+    },
+    {
+      "local": "f20dd7ff610416bca389e441d6e4887e067865bf",
+      "remote": "23a7dc8acda23790b4332eccf170ff15218b7423",
+      "tree": "9be2b8b8fc4ec33f3f2e80df2d3dd924ced2a30e"
+    },
+    {
+      "local": "1d88d1135693a16cdf2babbf1c6b295c1a92e7dd",
+      "remote": "402680548fcf0118cfc69cae4010b1adab6bc8f6",
+      "tree": "de5e7e793e68189049a3b4f0e70b1e7e1f3d3b89"
+    },
+    {
+      "local": "6783c32db3567b5bc86383b56fc36c1a3934a71d",
+      "remote": "7e7780dd8df5ddff2dd92702628c64bf125da5a9",
+      "tree": "c1327c4703651a8c918dfe7b1df3475eac55cfb8"
+    },
+    {
+      "local": "2bf48a4fe730cf6dd4d41140859dbd9ab142a353",
+      "remote": "dd5c72636eeb2e3db37719a8979b4dc63dd67179",
+      "tree": "9eff588f7ccb6c7c7acacf94a8d3d00bd1f1bd42"
+    },
+    {
+      "local": "63dabba8e94075ee736dc6c639d5f790e1817fdc",
+      "remote": "0291714f58baeed903a28d466afe2ae5828e9161",
+      "tree": "86b8f25b51632d80244a23a6bc4a71b458132084"
+    },
+    {
+      "local": "a13de814b1649f641169037bacc2fbe56faf615f",
+      "remote": "b5b452f744a03b8345a1a5a09da1f3beca7deca8",
+      "tree": "fb737ba9ccfc40eef85884a85bab3897ef13b740"
+    },
+    {
+      "local": "c4e7220ef8d965cc96b8a890e1b1683da0e487e2",
+      "remote": "a854970936a18a1e7491cc53113d9708967195ba",
+      "tree": "3e59aa9982e3188a75f80647b41b2b24962e9e19"
+    },
+    {
+      "local": "98563aec12375a8987ab804fc09225376a3d90d6",
+      "remote": "97828096fa6b95e40f31c808fb98d00556f23f28",
+      "tree": "be589ad1f49f858257ade20b04e4db05d2a821db"
+    },
+    {
+      "local": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+      "remote": "0d78d63c3ba3f81f5ab251754811a3059806ad87",
+      "tree": "fbf322ee4a982d8976e798ce3883f5a5d16259b0"
+    },
+    {
+      "local": "38150cf8ffac0b3ba46f878b39fcd5e887eacc79",
+      "remote": "6ce22c0539bf8154f62fb7e24c1cdba717da415b",
+      "tree": "e31d62371a1b7221978aca1db52d25f45f8525a2"
+    }
+  ]
+}
