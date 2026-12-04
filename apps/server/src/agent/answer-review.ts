@@ -488,10 +488,11 @@ export async function reviewAnswer(
   deps: AskDeps,
   input: ReviewInput,
 ): Promise<AskEvidenceReview> {
-  currentUser(deps.db,input.user.id);
+  currentUser(deps.db, input.user.id);
   const trace = getRunTrace(deps.db, input.runId);
   if (!trace || trace.userId !== input.user.id)
     throw new AppError("not_found", "没有找到这次问答。");
+  currentUser(deps.db, input.user.id);
   const key = input.clientRequestId ?? randomUUID();
   const prior = deps.db
     .prepare(
@@ -518,9 +519,19 @@ export async function reviewAnswer(
     runningReviews.set(deps.db, active);
   }
   if (prior?.status === "completed" && prior.result_json) {
-    const cached=JSON.parse(prior.result_json) as AskEvidenceReview;
-    const stale=(JSON.parse(prior.source_versions_json) as SourceDependency[]).some(dep=>!sourceValid(deps.db,currentUser(deps.db,input.user.id),dep,deps.config.codeRoots));
-    return stale?{...cached,status:'stale'}:cached;
+    const cached = JSON.parse(prior.result_json) as AskEvidenceReview;
+    const stale = (
+      JSON.parse(prior.source_versions_json) as SourceDependency[]
+    ).some(
+      (dep) =>
+        !sourceValid(
+          deps.db,
+          currentUser(deps.db, input.user.id),
+          dep,
+          deps.config.codeRoots,
+        ),
+    );
+    return stale ? { ...cached, status: "stale" } : cached;
   }
   const existing = prior ? active.get(prior.id) : undefined;
   if (existing) return existing;

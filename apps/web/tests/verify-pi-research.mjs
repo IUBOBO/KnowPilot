@@ -128,6 +128,9 @@ try {
     .getByText("温度保持在 8 C 以下，尚未验证部署。", { exact: true })
     .waitFor();
   await page.reload();
+  await page
+    .getByRole("option", { name: "持续研究 A", exact: true })
+    .waitFor({ state: "attached" });
   assert.equal(
     await page
       .getByRole("combobox", { name: "科研主题", exact: true })

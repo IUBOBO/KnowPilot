@@ -1,3 +1,4 @@
+import { markStoppedResearchRuns } from './research/repo.ts';
 import { installationLease, backupBeforeMigration } from './research/backup.ts';
 import { researchRuntime } from './research/runtime.ts';
 /**
@@ -38,6 +39,7 @@ async function main(): Promise<void> {
   const backupPath = await backupBeforeMigration(cfg.dbPath);
   if (backupPath) console.log('迁移前联合备份：' + backupPath);
   const { db, migration } = openDb(cfg.dbPath);
+  markStoppedResearchRuns(db);
   retireMeetingNotifications(db);
 
   if (migration.applied.length > 0) {

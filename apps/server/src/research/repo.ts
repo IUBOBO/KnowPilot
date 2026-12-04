@@ -151,3 +151,18 @@ export function responseOf(run: ResearchRun): AskResponse | null {
     ? (JSON.parse(run.response_json) as AskResponse)
     : null;
 }
+
+/** Called only at process startup while holding the installation writer lease. No Harness is opened. */
+export function markStoppedResearchRuns(db: Db): void {
+  withWriteTransaction(db, () => {
+    db.prepare(
+      "UPDATE research_runs SET status='paused',error='服务已重启，执行已暂停，请显式继续或取消。',revision=revision+1,updated_at=? WHERE status IN ('admitted','running')",
+    ).run(now());
+    db.prepare(
+      "UPDATE research_requests SET status='unknown' WHERE status='pending' AND actual_tokens IS NULL",
+    ).run();
+    db.prepare(
+      "UPDATE answer_reviews SET status='failed',reason='服务已重启，本次复核未完成；不会自动重新请求。',updated_at=? WHERE status='running'",
+    ).run(now());
+  });
+}

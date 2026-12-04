@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { MIGRATIONS } from "../db/migrations.ts";
+import { markStoppedResearchRuns } from "./repo.ts";
 import { backupBeforeMigration } from "./backup.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, utimesSync, existsSync } from "node:fs";
@@ -209,6 +210,11 @@ try {
   check(
     runFor(db, owner.id, crash.id).status === "running",
     "hard crash leaves recoverable business identity",
+  );
+  markStoppedResearchRuns(db);
+  check(
+    runFor(db, owner.id, crash.id).status === "paused",
+    "startup shows paused state without opening a Harness",
   );
   const reservation = db
     .prepare(
