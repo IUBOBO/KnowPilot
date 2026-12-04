@@ -375,7 +375,7 @@ try {
   const denied = desktop.waitForResponse((response) => response.url().endsWith('/documents/main/file'));
   await openPreview.click();
   assert.equal((await denied).status(), 401);
-  await pane.getByText(/PDF 原件不可读取/u).waitFor();
+  await pane.getByText(/登录已失效，请重新登录/u).waitFor();
   assert.equal(await pane.getByRole('img').count(), 0);
   await workers(0);
   await source('other').click();
