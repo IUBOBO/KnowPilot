@@ -59,7 +59,7 @@ export async function backupInstallation(
   await mkdir(dest, { recursive: true, mode: 0o700 });
   const sources = [
     dbPath,
-    ...(await sqliteFiles(join(dirname(dbPath), "research-runtime"))),
+    ...(await sqliteFiles(dbPath + ".research-runtime")),
   ];
   const manifest: Manifest = {
     version: 1,
@@ -76,13 +76,18 @@ export async function backupInstallation(
         ? "business.sqlite"
         : join(
             "research-runtime",
-            relative(join(dirname(dbPath), "research-runtime"), source),
+            relative(dbPath + ".research-runtime", source),
           );
     const target = join(dest, output);
     await mkdir(dirname(target), { recursive: true, mode: 0o700 });
     const db = new DatabaseSync(source, { readOnly: true });
     try {
-      if (source === dbPath)
+      if (
+        source === dbPath &&
+        db
+          .prepare("SELECT 1 FROM sqlite_master WHERE name='schema_migrations'")
+          .get()
+      )
         manifest.schemaVersion = Number(
           (
             db
@@ -170,7 +175,15 @@ export async function restoreInstallation(
   }
   await mkdir(dest, { recursive: true, mode: 0o700 });
   for (const file of manifest.files) {
-    const target = join(dest, file.path);
+    const target =
+      file.path.startsWith("research-runtime/") ||
+      file.path.startsWith("research-runtime\\")
+        ? join(
+            dest,
+            "business.sqlite.research-runtime",
+            file.path.slice("research-runtime".length + 1),
+          )
+        : join(dest, file.path);
     await mkdir(dirname(target), { recursive: true, mode: 0o700 });
     await copyFile(join(bundle, file.path), target);
     await chmod(target, 0o600);

@@ -1,3 +1,7 @@
+import { DatabaseSync } from "node:sqlite";
+import { createHash } from "node:crypto";
+import { MIGRATIONS } from "../db/migrations.ts";
+import { backupBeforeMigration } from "./backup.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, utimesSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -437,6 +441,30 @@ try {
     ).n === 1,
     "usage correction never inserts a second physical call",
   );
+  check(
+    partitionPath(config, owner.id, topic.id) !==
+      partitionPath(
+        { ...config, dbPath: join(root, "second.sqlite") },
+        owner.id,
+        topic.id,
+      ),
+    "same-folder business databases have distinct Durable roots",
+  );
+  const restoreTopic = createTopic(db, owner.id, "restore pending outbox"),
+    restoreRun = admitRun(
+      db,
+      owner,
+      restoreTopic.id,
+      "restore-outbox",
+      "恢复投影",
+    ).run;
+  const restoreFault = new ResearchRuntime(deps, {
+    afterDurableResult: () => {
+      throw new Error("fixture pending projection");
+    },
+  });
+  await assert.rejects(restoreFault.execute(owner.id, restoreRun.id));
+  const beforeRestoreCalls = calls;
   const backupPath = join(root, "joint-backup"),
     release = await installationLease(dbPath);
   await assert.rejects(installationLease(dbPath));
@@ -460,9 +488,69 @@ try {
     ).n >= 4,
     "joint restore preserves task map",
   );
+  const restoredRuntime = new ResearchRuntime({
+    db: restored.db,
+    config: { ...config, dbPath: restoredPath },
+    models,
+  });
+  await restoredRuntime.execute(owner.id, restoreRun.id, true);
+  check(
+    calls === beforeRestoreCalls,
+    "restored Durable partition replays canonical outbox without another model call",
+  );
+  await restoredRuntime.shutdown();
   restored.db.close();
   await assert.rejects(restoreInstallation(backupPath, join(root, "restored")));
   check(true, "restore refuses overwrite");
+  const legacyPath = join(root, "legacy-v60.sqlite"),
+    legacy = new DatabaseSync(legacyPath);
+  legacy.exec(
+    "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,checksum TEXT NOT NULL,applied_at TEXT NOT NULL)",
+  );
+  for (const migration of MIGRATIONS.filter((m) => m.version <= 60)) {
+    legacy.exec(migration.sql);
+    const checksum = createHash("sha256")
+      .update(migration.sql.replace(/\s+/g, " ").trim())
+      .digest("hex");
+    legacy
+      .prepare("INSERT INTO schema_migrations VALUES(?,?,?,?)")
+      .run(migration.version, migration.name, checksum, at);
+  }
+  legacy
+    .prepare(
+      "INSERT INTO users(id,username,display_name,password_hash,role,created_at,updated_at) VALUES('legacy','legacy','Legacy','unused','member',?,?)",
+    )
+    .run(at, at);
+  legacy.close();
+  const releaseLegacy = await installationLease(legacyPath);
+  const legacyBackup = await backupBeforeMigration(legacyPath);
+  await releaseLegacy();
+  const upgraded = openDb(legacyPath);
+  check(
+    upgraded.migration.fromVersion === 60 &&
+      upgraded.migration.toVersion === 61 &&
+      !!upgraded.db.prepare("SELECT 1 FROM users WHERE id='legacy'").get(),
+    "real v60 schema migrates once without replacing users",
+  );
+  upgraded.db.close();
+  check(
+    legacyBackup !== null,
+    "startup migration creates a pre-migration backup",
+  );
+  const oldRestored = await restoreInstallation(
+    legacyBackup!,
+    join(root, "legacy-restored"),
+  );
+  const oldDb = new DatabaseSync(oldRestored, { readOnly: true });
+  check(
+    (
+      oldDb
+        .prepare("SELECT MAX(version) AS v FROM schema_migrations")
+        .get() as { v: number }
+    ).v === 60,
+    "rollback restores the actual v60 schema into a new directory",
+  );
+  oldDb.close();
   console.log(
     `PI integration passed: ${assertions} assertions; actual SQLite/Harness, mock model, no external model requests.`,
   );

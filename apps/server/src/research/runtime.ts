@@ -150,8 +150,7 @@ export function partitionPath(
   topic: string,
 ): string {
   return join(
-    dirname(config.dbPath),
-    "research-runtime",
+    config.dbPath + ".research-runtime",
     hash(owner),
     hash(topic) + ".sqlite",
   );
