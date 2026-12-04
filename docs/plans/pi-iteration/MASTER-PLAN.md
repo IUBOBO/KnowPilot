@@ -52,6 +52,6 @@
 
 ## 本轮集成交付状态（2026-12-04T18:44:47+08:00）
 
-#125–#139 代码已统一实现；测试提交 `c4e7220ef8d965cc96b8a890e1b1683da0e487e2`，21 项命令通过。详见 [IMPLEMENTATION-REPORT.md](IMPLEMENTATION-REPORT.md) 与 [LOCAL-REVIEW.md](LOCAL-REVIEW.md)。
+#125–#139 代码已统一实现；测试提交 `3f93e556543c28ebe5ceced08844feebcbcc42ec`，21 项命令通过。详见 [IMPLEMENTATION-REPORT.md](IMPLEMENTATION-REPORT.md) 与 [LOCAL-REVIEW.md](LOCAL-REVIEW.md)。
 
 没有合入 main 或创建 PR。用户将在全部代码完成后提供本机目录、SQLite 路径与执行环境，随后真实网页审查，确认后再提交 PR。人工 gold、真实模型、真实 Windows 库与 #138 补读质量收益保持未验证；不把替代模型和合成材料结果冒充这些门槛通过。

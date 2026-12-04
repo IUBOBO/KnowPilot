@@ -1,6 +1,6 @@
 # 本轮代码交付与验收证据
 
-检查时间：2026-12-04T18:44:47+08:00。仓库 IUBOBO/KnowPilot，集成分支 `codex/pi-iteration-integration-125-139`。main 复核为 `8d19eee6e3e684160c73c586f1589fe11a7083c6`；代码测试提交 `c4e7220ef8d965cc96b8a890e1b1683da0e487e2`。最终文档提交不会改变已验证代码。发布映射另见 evidence/PI-15/publication.json。
+检查时间：2026-12-04T18:44:47+08:00。仓库 IUBOBO/KnowPilot，集成分支 `codex/pi-iteration-integration-125-139`。main 复核为 `8d19eee6e3e684160c73c586f1589fe11a7083c6`；代码测试提交 `3f93e556543c28ebe5ceced08844feebcbcc42ec`。最终文档提交不会改变已验证代码。发布映射另见 evidence/PI-15/publication.json。
 
 代码与自动检查已完成，等待用户真实本地库网页审查。未合入 main，未创建 PR，所有 Issue 保持开放。用户已明确在代码全部完成后再提供本机目录、数据库和执行环境。
 
@@ -26,31 +26,32 @@
 
 ## 自动检查
 
-环境：Linux、Node 24.22.3、真实 node:sqlite 与 Pi Durable SQLite，替代模型，Chromium 158 / Playwright 1.57.0。21 个命令全部退出 0。实际命令、耗时与对应 SHA 见 [verification.json](evidence/PI-15/verification.json)。浏览器命令使用 KP_UI_PLAYWRIGHT、KP_UI_BROWSER 指向可用安装；截图保存在同一目录。
+环境：Linux、Node 24.22.3、真实 node:sqlite 与 Pi Durable SQLite，替代模型，Chromium 158 / Playwright 1.57.0。干净 clone 中 `npm ci --ignore-scripts` 安装 366 个包成功，没有手工复制原生包；随后 21 个主体命令全部退出 0。实际命令、耗时与对应 SHA 见 [verification.json](evidence/PI-15/verification.json)。浏览器命令使用 KP_UI_PLAYWRIGHT、KP_UI_BROWSER 指向可用安装；截图保存在同一目录。
 
 | 命令 | 结果 |
 |---|---|
-| `node --import tsx apps/web/tests/verify-pi-research.mjs` | PASS / 6.36s |
-| `node --import tsx apps/web/tests/verify-review-flows.mjs` | PASS / 7.63s |
-| `npm run typecheck` | PASS / 25.73s |
-| `npm run verify-answer-review -w @knowpilot/server` | PASS / 2.34s |
-| `npm run verify-auth -w @knowpilot/server` | PASS / 5.97s |
-| `npm run verify-budget -w @knowpilot/server` | PASS / 2.69s |
-| `npm run verify-citations -w @knowpilot/server` | PASS / 0.42s |
-| `npm run verify-context -w @knowpilot/server` | PASS / 0.52s |
-| `npm run verify-document-ingest-jobs -w @knowpilot/server` | PASS / 5.36s |
-| `npm run verify-durable -w @knowpilot/server` | PASS / 1.57s |
-| `npm run verify-eval -w @knowpilot/server` | PASS / 2.3s |
-| `npm run verify-journal -w @knowpilot/server` | PASS / 0.57s |
-| `npm run verify-knowledge -w @knowpilot/server` | PASS / 4.53s |
-| `npm run verify-live -w @knowpilot/server` | PASS / 0.67s |
-| `npm run verify-organize -w @knowpilot/server` | PASS / 2.99s |
-| `npm run verify-pi-baseline -w @knowpilot/server -- --report docs/plans/pi-iteration/evidence/PI-15/fixture-report.json` | PASS / 2.12s |
-| `npm run verify-pi-iteration -w @knowpilot/server` | PASS / 4.81s |
-| `npm run verify-resume -w @knowpilot/server` | PASS / 5.93s |
-| `npm run verify-rewrite -w @knowpilot/server` | PASS / 0.68s |
-| `npm run verify-trace -w @knowpilot/server` | PASS / 3.81s |
-| `npm run build -w @knowpilot/web` | PASS / 1.27s |
+| `npm ci --ignore-scripts`（独立干净 clone） | PASS |
+| `node --import tsx apps/web/tests/verify-pi-research.mjs` | PASS / 7.97s |
+| `node --import tsx apps/web/tests/verify-review-flows.mjs` | PASS / 8.52s |
+| `npm run typecheck` | PASS / 24.19s |
+| `npm run verify-answer-review -w @knowpilot/server` | PASS / 2.19s |
+| `npm run verify-auth -w @knowpilot/server` | PASS / 5.77s |
+| `npm run verify-budget -w @knowpilot/server` | PASS / 3.04s |
+| `npm run verify-citations -w @knowpilot/server` | PASS / 0.83s |
+| `npm run verify-context -w @knowpilot/server` | PASS / 0.92s |
+| `npm run verify-document-ingest-jobs -w @knowpilot/server` | PASS / 5.99s |
+| `npm run verify-durable -w @knowpilot/server` | PASS / 2.03s |
+| `npm run verify-eval -w @knowpilot/server` | PASS / 2.76s |
+| `npm run verify-journal -w @knowpilot/server` | PASS / 0.72s |
+| `npm run verify-knowledge -w @knowpilot/server` | PASS / 3.77s |
+| `npm run verify-live -w @knowpilot/server` | PASS / 0.88s |
+| `npm run verify-organize -w @knowpilot/server` | PASS / 3.75s |
+| `npm run verify-pi-baseline -w @knowpilot/server -- --report docs/plans/pi-iteration/evidence/PI-15/fixture-report.json` | PASS / 2.79s |
+| `npm run verify-pi-iteration -w @knowpilot/server` | PASS / 5.73s |
+| `npm run verify-resume -w @knowpilot/server` | PASS / 7.07s |
+| `npm run verify-rewrite -w @knowpilot/server` | PASS / 0.82s |
+| `npm run verify-trace -w @knowpilot/server` | PASS / 4.27s |
+| `npm run build -w @knowpilot/web` | PASS / 1.22s |
 
 `verify-pi-iteration` 包含实际强制终止子进程、重开 Harness、取消、投影故障重放、最终发送前来源撤销、延迟用量校正、开关回退、真实 v60 schema 迁移及联合恢复。模型请求始终使用替代实现，不把工程断言作为语义质量证据。
 
@@ -81,3 +82,5 @@
 - 时长每 2 秒保存一次，硬退出可能少记不足一个周期；未结算上游请求继续占用预留 Token，费用保持未知。
 
 所有未验证项保持待办，未用“应该可以”替代证据。
+
+Linux 安装补充：锁文件补齐六个已使用版本的 Linux 可选原生包及 registry integrity，未更换其版本；在独立干净 clone 中重新运行全套检查通过。Windows 安装仍待本机验证。
