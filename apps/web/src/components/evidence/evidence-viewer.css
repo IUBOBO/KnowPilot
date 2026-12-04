@@ -4,7 +4,7 @@
   gap: 1.25rem;
 }
 .evidence-reader-workspace.has-evidence-reader:has(.evidence-reader-dock) {
-  grid-template-columns: minmax(0, 1fr) minmax(19rem, 30%);
+  grid-template-columns: minmax(0, 1fr) clamp(20rem, 35%, 28rem);
 }
 .evidence-reader-host, .evidence-reader-dock { min-width: 0; }
 .evidence-reader-dock {
@@ -40,9 +40,29 @@
 .evidence-reader-fields div { padding-block: .375rem; border-bottom: 1px solid var(--line-soft); }
 .evidence-reader-fields dt { font-size: .8125rem; font-weight: 600; color: var(--ink-3); }
 .evidence-reader-fields dd { margin: .25rem 0 0; }
-.dialog:has(.evidence-reader-expanded) {
-  width: min(96vw, 75rem);
-  height: 94dvh;
-  max-height: 94dvh;
+.dialog.evidence-reader-dialog {
+  width: min(92vw, 80rem);
+  max-width: none;
+  height: 92dvh;
+  max-height: 92dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.evidence-reader-dialog > .dialog-body {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+.evidence-reader-dialog > .dialog-actions { flex: none; }
+.evidence-reader-dialog .evidence-reader-excerpt {
+  max-inline-size: 52rem;
+  margin-inline: auto;
+}
+.dialog.evidence-reader-dialog.dialog-drawer {
+  width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 0;
 }
 .evidence-reader-controls [aria-disabled="true"] { opacity: .55; cursor: default; }

@@ -9,7 +9,7 @@
 }
 
 .ask-workspace-with-reader {
-  grid-template-columns: minmax(0, 1fr) minmax(15rem, min(30%, 22rem));
+  grid-template-columns: minmax(0, 1fr) clamp(20rem, 35%, 28rem);
 }
 
 .ask-conversation,
@@ -20,6 +20,11 @@
 
 .ask-answer-article {
   padding-inline: clamp(12px, 2.2vw, 28px);
+}
+
+.ask-answer-article .answer-body,
+.ask-answer-article .ask-answer-list {
+  max-inline-size: none;
 }
 
 .ask-answer-title {
