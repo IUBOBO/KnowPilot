@@ -1,17 +1,6 @@
-import { useEffect, useId, useRef, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react';
 import { Modal } from '../../components/Modal.tsx';
-
-const DOCKED_QUERY = '(min-width: 1080px)';
-
-function subscribeToWidth(onChange: () => void) {
-  const query = window.matchMedia(DOCKED_QUERY);
-  query.addEventListener('change', onChange);
-  return () => query.removeEventListener('change', onChange);
-}
-
-function canDockReader() {
-  return window.matchMedia(DOCKED_QUERY).matches;
-}
+import { useReaderDock } from '../../components/evidence/use-reader-dock.ts';
 
 interface ReaderProps {
   title: string;
@@ -50,9 +39,9 @@ function DockedReader({ title, triggerRef, onClose, children }: ReaderProps) {
 }
 
 export function AskWorkspace({ reader, children }: { reader: ReaderProps; children: ReactNode }) {
-  const docked = useSyncExternalStore(subscribeToWidth, canDockReader);
+  const { docked, workspaceRef } = useReaderDock();
   return (
-    <div className={docked && reader.open ? 'ask-workspace ask-workspace-with-reader' : 'ask-workspace'}>
+    <div ref={workspaceRef} className={docked && reader.open ? 'ask-workspace ask-workspace-with-reader' : 'ask-workspace'}>
       <div className="ask-conversation">{children}</div>
       {reader.open && (docked ? <DockedReader {...reader} /> : (
         <Modal

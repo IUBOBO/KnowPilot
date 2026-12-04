@@ -18,6 +18,8 @@ import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom';
 
 export interface ModalProps {
+  /** Local presentation variant; focus and keyboard behavior remain shared. */
+  className?: string;
   open: boolean;
   title: string;
   onClose: () => void;
@@ -68,6 +70,7 @@ export function Modal({
   children,
   footer,
   wide = false,
+  className = '',
   variant = 'dialog',
   returnFocusTo,
   initialFocusTo,
@@ -145,6 +148,7 @@ export function Modal({
       <div
         className={[
           'dialog',
+            className,
           wide ? 'dialog-wide' : '',
           variant === 'drawer' ? 'dialog-drawer' : '',
         ]

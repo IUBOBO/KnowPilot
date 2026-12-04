@@ -402,7 +402,9 @@ try {
     await reviewConfirm.evaluate((button) => { button.click(); button.click(); });
     const reviewCall = await receivedReview;
     assert.equal(reviewCall.pathname, '/api/v1/ask-records/fixture-report/review');
-    assert.deepEqual(reviewCall.posted, { answer: report, consentConfirmed: true });
+    const { clientRequestId, ...reviewBody } = reviewCall.posted;
+    assert.match(clientRequestId, /^[a-f\d-]{36}$/u);
+    assert.deepEqual(reviewBody, { answer: report, consentConfirmed: true });
     const busy = reviewDialog.getByRole('status');
     await focusIs(busy);
     await desktop.keyboard.press('Tab');
