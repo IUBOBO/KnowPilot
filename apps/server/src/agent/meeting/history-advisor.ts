@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {Agent,type AgentTool} from '@earendil-works/pi-agent-core';
-import {StringEnum,Type} from '@earendil-works/pi-ai';
+import { StringEnum, Type } from '../tool-schema.ts';
 import {AppError,type AdviceItem,type AdvicePreview} from '@knowpilot/shared';
 import type {KnowledgeDeps} from '../../knowledge/generate.ts';
 import {createStreamFn} from '../stream.ts';

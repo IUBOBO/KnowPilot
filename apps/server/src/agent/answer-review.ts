@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { StringEnum, Type, type Static } from '@earendil-works/pi-ai';
+import { StringEnum, Type, type Static } from './tool-schema.ts';
 import { AppError, hasPermission, type AskEvidenceReview, type AuthUser } from '@knowpilot/shared';
 import { submissionScope } from '../auth/scope.ts';
 import { getChunkContext } from '../documents/repo.ts';

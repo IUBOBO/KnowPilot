@@ -1,14 +1,18 @@
 {
   "schemaVersion": 1,
   "baseline": "8d19eee6e3e684160c73c586f1589fe11a7083c6",
-  "activeIssue": 125,
-  "branch": "codex/pi-01-offline-baseline-125",
-  "status": "ready_for_user_review",
+  "activeIssue": 126,
+  "branch": "codex/pi-iteration-integration-125-139",
+  "status": "bulk_implementation",
   "mergedNodes": [],
   "releasedDownstream": [],
   "humanGoldReview": "NOT_RUN",
   "durableProductRecovery": "NOT_IMPLEMENTED",
   "realModel": "NOT_RUN",
   "automatedChecks": "PASS",
-  "legacyBrowserRegression": "PASS"
+  "legacyBrowserRegression": "PASS",
+  "reviewPolicy": "all code and integration first; user web review; PRs after confirmation",
+  "validatedIntegrationNodes": [
+    "PI-01"
+  ]
 }

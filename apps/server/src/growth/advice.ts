@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Type } from '@earendil-works/pi-ai';
+import { Type } from '../agent/tool-schema.ts';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import {
   AppError,

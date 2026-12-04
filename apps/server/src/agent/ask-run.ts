@@ -9,14 +9,8 @@
  *   A 的 [E1] 指向 B 检索到的文档，而单机小规模下这种 bug 极难复现。
  */
 import { randomUUID } from 'node:crypto';
-import {
-  contentText,
-  Type,
-  type AssistantMessage,
-  type AssistantMessageEvent,
-  type MutableModels,
-  type Usage,
-} from '@earendil-works/pi-ai';
+import { Type } from './tool-schema.ts';
+import { contentText, type AssistantMessage, type AssistantMessageEvent, type MutableModels, type Usage } from '@earendil-works/pi-ai';
 import {
   Agent,
   type AgentEvent,
