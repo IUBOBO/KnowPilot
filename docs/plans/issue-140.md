@@ -19,7 +19,7 @@
 - [x] 核对样式与组件，确认失败状态 460px、成功状态 1200px 的宽度分歧。
 - [x] 新浏览器回归先失败后修复：原代码可用宽度 1276px 而正文约 585px，修复后填满可用内容宽度。
 - [x] 类型/构建与既有回归、截图通过；本地部署随两项集成进行。
-- [ ] 用户网页实测；Issue 保持开放。
+- [x] 用户网页实测确认；Issue 保持开放。
 
 ## 实测记录
 
@@ -37,3 +37,13 @@ Windows / Node 22.23.2 / Edge，真实浏览器、合成 PDF 和隔离 SQLite；
 旧问答测试的复核请求断言仍使用 Pi 升级前格式，漏掉 clientRequestId；本次仅同步断言并校验 UUID，保留原业务字段的精确比较。没有因此改动业务请求。
 
 截图存本机输出目录，同回答同视口有修复前后对照；已人工查看桌面全屏。用户真实库网页实测仍待进行，不自动关闭 Issue。
+
+## 本地集成与部署
+
+集成 #141 后重新通过类型/构建、新布局及 PDF 错误浏览器检查。修复已进入原本地预览目录，3087 提供构建页面及 API，5173 提供前端并代理同一 API，两个首页及健康检查均为 200。用户原目录与此前未提交修改保留。Issue #140 与 #141 保持开放，等待用户人工实测，不自动关闭或合并。
+
+## 2026-12-05 人工确认
+
+用户已确认本地网页无问题，授权合并 main 并同步本地最新版本。下列代表截图仅含合成测试内容，展示同视口的改动前后、全屏错误和窄屏，不包含用户资料。Issue 保持开放，不自动关闭。
+
+[修改前](../verification/reader-layout/answer-before-1366.png) · [修改后](../verification/reader-layout/answer-after-1366.png) · [全屏](../verification/reader-layout/reader-expanded-1366.png) · [失败状态](../verification/reader-layout/reader-error-1366.png) · [窄屏](../verification/reader-layout/reader-mobile-360.png)
