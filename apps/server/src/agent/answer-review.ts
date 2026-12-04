@@ -488,7 +488,6 @@ export async function reviewAnswer(
   deps: AskDeps,
   input: ReviewInput,
 ): Promise<AskEvidenceReview> {
-  currentUser(deps.db, input.user.id);
   const trace = getRunTrace(deps.db, input.runId);
   if (!trace || trace.userId !== input.user.id)
     throw new AppError("not_found", "没有找到这次问答。");
