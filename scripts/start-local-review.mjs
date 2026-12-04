@@ -19,6 +19,13 @@ const env = {
   HOST: "127.0.0.1",
   SERVE_WEB: "1",
 };
+const sourceArg = process.argv.indexOf("--source-root");
+if (sourceArg >= 0) {
+  const sourceRoot = process.argv[sourceArg + 1];
+  if (!sourceRoot || !isAbsolute(sourceRoot) || !existsSync(sourceRoot) || !statSync(sourceRoot).isDirectory())
+    throw new Error("--source-root 必须指向已有原件相对路径的绝对基准目录。");
+  env.DOCUMENT_SOURCE_ROOT = resolve(sourceRoot);
+}
 if (!existsSync(join(root, "apps/web/dist/index.html")))
   throw new Error("先运行 npm run build -w @knowpilot/web。");
 console.log(

@@ -331,6 +331,7 @@ import {
 import { embeddingModelKey, type AppConfig } from './config.ts';
 import type { Db } from './db/index.ts';
 import { isInside } from './paths.ts';
+import { resolveDocumentSource } from './documents/source-path.ts';
 import { deleteDocument, getDocumentDeletion } from './documents/delete.ts';
 import { ingestDocument } from './documents/ingest.ts';
 import { enqueueDocumentUpload, getDocumentIngestJob, listDocumentIngestJobs, retryDocumentIngestJob } from './documents/ingest-jobs.ts';
@@ -1314,7 +1315,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
       );
     }
 
-    const abs = resolve(deps.config.repoRoot, doc.sourcePath);
+    const abs = resolveDocumentSource(deps.config, doc.sourcePath);
     // 路径必须落在上传目录内。source_path 是我们自己写的相对路径，
     // 正常不可能越界；但这条链路是「用户给的 id → 读磁盘文件」，
     // 一旦库被手工改过就是一次任意文件读取，值得三行拦一下。
@@ -1328,6 +1329,10 @@ export function createApp(deps: AppDeps): Hono<Env> {
     try {
       bytes = await readFile(abs);
     } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.error(`[${c.get('requestId')}] 原件读取失败：`, err);
+        throw new AppError('internal', '原件服务暂时无法读取此文件，请把请求 ID 提供给管理员。');
+      }
       throw new AppError(
         'not_found',
         '原件已不在磁盘上。可能是被清理过，或这份记录是从别的机器迁移过来的。',

@@ -1,3 +1,4 @@
+import { resolveDocumentSource } from './source-path.ts';
 /**
  * 入库流水线：解析 → 切块 → 建索引 → 改状态。
  *
@@ -23,7 +24,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { basename, isAbsolute, resolve } from 'node:path';
+import { basename } from 'node:path';
 import { AppError, INDEX_VERSION, segmentForIndex, type IngestReport } from '@knowpilot/shared';
 import { embeddingModelKey, type AppConfig } from '../config.ts';
 import type { Db } from '../db/index.ts';
@@ -84,10 +85,8 @@ async function runIngest(
     throw new AppError('internal', `文档 ${documentId} 没有原件路径，无法解析。`);
   }
 
-  // source_path 存的是相对仓库根的路径（见 upload.ts），这里还原成绝对路径。
-  const absPath = isAbsolute(row.source_path)
-    ? row.source_path
-    : resolve(cfg.repoRoot, row.source_path);
+  // source_path 相对稳定原件根保存；未配置时兼容原来的仓库根。
+  const absPath = resolveDocumentSource(cfg, row.source_path);
 
   if (!existsSync(absPath)) {
     const note = `原件不在磁盘上：${row.source_path}。请重新上传这份文件。`;
