@@ -42,6 +42,7 @@
     "verify-feedback": "node --import tsx src/feedback/feedback-check.ts",
     "verify-trace": "node --import tsx src/trace/trace-check.ts",
     "verify-eval": "node --import tsx src/eval/eval-check.ts",
+    "verify-pi-baseline": "node --import tsx src/eval/pi-iteration/check.ts",
     "eval": "node --env-file-if-exists=../../.env --import tsx src/eval/run.ts",
     "eval-rerank": "node --env-file-if-exists=../../.env --import tsx src/eval/rerank-experiment.ts",
     "eval-reviewed-retrieval": "node --env-file-if-exists=../../.env --import tsx src/eval/reviewed-retrieval.ts",
