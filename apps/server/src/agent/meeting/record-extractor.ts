@@ -1,5 +1,5 @@
 import { Agent, type AgentTool } from '@earendil-works/pi-agent-core';
-import { StringEnum,Type,type Static } from '@earendil-works/pi-ai';
+import { StringEnum, Type, type Static } from '../tool-schema.ts';
 import { AppError,RECORD_FIELDS,type RecordItem } from '@knowpilot/shared';
 import type { KnowledgeDeps } from '../../knowledge/generate.ts';
 import { createStreamFn } from '../stream.ts';

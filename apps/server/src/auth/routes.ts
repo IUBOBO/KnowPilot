@@ -1,3 +1,4 @@
+import { researchPermissions } from '../research/routes.ts';
 /**
  * 「路由 → 需要什么」的唯一事实来源，以及启动时的覆盖自检。
  *
@@ -39,6 +40,7 @@ export interface RoutePermission {
  * 顺序与 app.ts 里的注册顺序一致，便于对着看。
  */
 export const ROUTE_PERMISSIONS: readonly RoutePermission[] = [
+  ...researchPermissions,
   ...channelPermissions,
   ...taskPermissions,
   ...historyPermissions,

@@ -1,3 +1,5 @@
+import { apiPost } from '../api.ts';
+import { ResearchTopics } from './ask/ResearchTopics.tsx';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -17,7 +19,7 @@ import { ApiError, apiGet, apiPostSse, isAbort, toApiError } from '../api.ts';
 import { ConsentBar } from '../components/ConsentBar.tsx';
 import { ErrorNotice } from '../components/ErrorNotice.tsx';
 import { EvidenceViewer, useEvidenceViewer } from '../components/evidence/EvidenceViewer.tsx';
-import { answerEvidenceSources } from '../components/evidence/evidence-reader.ts';
+import { answerEvidenceSources, type EvidenceReaderSources } from '../components/evidence/evidence-reader.ts';
 import { NavGlyph } from '../nav-icons.tsx';
 import { useAuth } from '../auth.tsx';
 import { historyForAsk, readAskSession, writeAskSession, type AskActivity, type AskTabTurn, type SearchContext } from '../ask-session.ts';
@@ -63,6 +65,14 @@ export function AskPage({ active, scope, onActivity, slots }: {
   slots?: AskPageSlots;
 }) {
   const { user } = useAuth();
+  const [topicId, setTopicId] = useState<string | null>(() => sessionStorage.getItem('knowpilot.research-topic.v1:'+(user?.id??scope)));
+  const [reviewSources, setReviewSources] = useState<EvidenceReaderSources>([]);
+  const [memorySources, setMemorySources] = useState<EvidenceReaderSources>([]);
+  const [topicRefresh, setTopicRefresh] = useState(0);
+  const [pendingResearch, setPendingResearch] = useState<{id:string;status:string;revision:number}|null>(null);
+  const selectTopic = useCallback((id:string|null) => { setTopicId(id); setResult(null); setCurrentQuestion('');const key='knowpilot.research-topic.v1:'+(user?.id??scope);if(id)sessionStorage.setItem(key,id);else sessionStorage.removeItem(key); }, [user?.id,scope]);
+  const showResearchResult = useCallback((response:AskResponse) => {setResult(response);setCurrentQuestion(response.question);setLoading(false);onActivity('answered');}, [onActivity]);
+  const receiveResearchPending = useCallback((run:{id:string;status:string;revision:number}|null) => {setPendingResearch(run);}, []);
   const [turns, setTurns] = useState(() => readAskSession(scope));
   const [consent, setConsent] = useState(() => localStorage.getItem(CONSENT_KEY) === '1');
   const [question, setQuestion] = useState('');
@@ -278,6 +288,19 @@ export function AskPage({ active, scope, onActivity, slots }: {
       questionRef.current = text;
       searchContextRef.current = documentSelection.origin;
 
+      if (topicId !== null) {
+        try {
+          const submitted = await apiPost<{id:string;status:string}>(`/api/v1/research-topics/${topicId}/ask`, {
+            question:text,consentConfirmed:true,clientRequestId:crypto.randomUUID(),
+            ...(documentSelection.documentScope ? {documentScope:documentSelection.documentScope} : {}),
+          }, ac.signal);
+          setPendingResearch({id:submitted.id,status:submitted.status,revision:1});
+          setTopicRefresh(value=>value+1);
+        } catch (err) {if(!isAbort(err))setError(toApiError(err));}
+        finally {setLoading(false);abortRef.current=null;questionRef.current=null;}
+        return;
+      }
+
       try {
         await apiPostSse(
           '/api/v1/ask/stream',
@@ -310,7 +333,7 @@ export function AskPage({ active, scope, onActivity, slots }: {
         questionRef.current = null;
       }
     },
-    [documentSelection.ready, documentSelection.documentScope, documentSelection.origin, handleStreamEvent, onActivity, relevantTurns],
+    [topicId, documentSelection.ready, documentSelection.documentScope, documentSelection.origin, handleStreamEvent, onActivity, relevantTurns],
   );
 
   /**
@@ -440,10 +463,10 @@ export function AskPage({ active, scope, onActivity, slots }: {
   );
   const sources = result?.answer.citations ?? [];
   const catalog = useMemo(
-    () => !active || result === null ? [] : answerEvidenceSources(result.runId, result.answer.citations, sourceHref),
-    [active, result],
+    () => !active ? [] : [...memorySources, ...reviewSources, ...(result === null ? [] : answerEvidenceSources(result.runId, result.answer.citations, sourceHref))],
+    [active, result, memorySources, reviewSources],
   );
-  const evidence = useEvidenceViewer(catalog, JSON.stringify([active, scope, result?.runId]));
+  const evidence = useEvidenceViewer(catalog, JSON.stringify([active, scope, result?.runId, topicId]));
   const openEvidence: OpenEvidence = (request) => {
     if (!evidence.onOpenEvidence(request)) return false;
     setDrawerOpen(false);
@@ -490,6 +513,9 @@ export function AskPage({ active, scope, onActivity, slots }: {
         </div>
       </div>
 
+      {user && <ResearchTopics key={user.id} owner={user.id} active={active} selected={topicId} onSelect={selectTopic}
+        onMemorySources={setMemorySources} onOpenEvidence={evidence.onOpenEvidence} onResult={showResearchResult} onPending={receiveResearchPending} refresh={topicRefresh} consent={consent} />}
+
       {/* 常驻告知：不论勾没勾过都显示 —— 只勾一次就永久记住的话，
           换了台机器的人、或者看到同事屏幕的人，完全看不到"内容会出网"这件事。
           但**勾过之后收成一行**（原先那块 6 行的黄框天天挡在这里，用一周就没人读了）。 */}
@@ -528,7 +554,7 @@ export function AskPage({ active, scope, onActivity, slots }: {
 
       <AskComposer
         question={question} questionInputRef={questionInputRef} consent={consent} loading={loading}
-        scopeReady={documentSelection.ready}
+        scopeReady={documentSelection.ready && (topicId === null || pendingResearch === null || ['completed','cancelled'].includes(pendingResearch.status))}
         isFollowUp={isFollowUp} showSuggestions={result === null && turns.length === 0 && !loading}
         suggestions={suggestions} onQuestionChange={setQuestion} onSubmit={onSubmit} onStop={stopRun}
       />
@@ -569,7 +595,7 @@ export function AskPage({ active, scope, onActivity, slots }: {
         <>
           <AskAnswer
             result={result}
-            onOpenEvidence={openEvidence}
+            onOpenEvidence={openEvidence} onReviewSources={setReviewSources}
             byId={byId}
             consent={consent}
             reviewActive={active}
@@ -599,7 +625,7 @@ export function AskPage({ active, scope, onActivity, slots }: {
         </>
       )}
 
-      <AskHistory turns={relevantTurns} selectedRunId={result?.runId} loading={loading} onSelect={showTurn} onClear={clearHistory} />
+      {topicId === null && <AskHistory turns={relevantTurns} selectedRunId={result?.runId} loading={loading} onSelect={showTurn} onClear={clearHistory} />}
     </AskWorkspace></EvidenceViewer>
   );
 }

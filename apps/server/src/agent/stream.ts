@@ -64,6 +64,7 @@ export function createStreamFn(
   runSignal?: AbortSignal,
   transport?: ModelTransport,
   onRequestStart?: (context: Parameters<StreamFn>[1]) => void,
+  maxOutputTokens?: number,
 ): StreamFn {
   return (model, context, options?: SimpleStreamOptions) => {
     const signal = mergeSignals(runSignal, options?.signal);
@@ -82,6 +83,6 @@ export function createStreamFn(
         : withSignal;
 
     onRequestStart?.(context);
-    return models.streamSimple(requestModel, context, requestOptions);
+    return models.streamSimple(requestModel, context, maxOutputTokens === undefined ? requestOptions : { ...requestOptions, maxTokens: Math.min(requestOptions?.maxTokens ?? maxOutputTokens, maxOutputTokens) });
   };
 }

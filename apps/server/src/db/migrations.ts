@@ -1,3 +1,4 @@
+import { researchSql } from '../research/schema.ts';
 /**
  * 数据库迁移定义。
  *
@@ -1769,4 +1770,5 @@ export const MIGRATIONS: readonly Migration[] = [
     ALTER TABLE journal_rankings ADD COLUMN category_level TEXT NOT NULL DEFAULT 'unknown'
       CHECK(category_level IN ('major','minor','unknown'));`},
 
+  {version:61,name:'private-durable-research',sql:researchSql},
 ];

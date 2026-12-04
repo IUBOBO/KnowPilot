@@ -14,7 +14,7 @@
  *   设计文档把"模型只能引编号、不能产出结构化结论"当作防幻觉的基石
  *   （见 shared/answer.ts 开头）。联网下线后写路径也一起没了，这条约束更容易守住。
  */
-import { StringEnum, Type, type Static } from '@earendil-works/pi-ai';
+import { StringEnum, Type, type Static } from './tool-schema.ts';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 import {
   JOURNAL_SYSTEMS,

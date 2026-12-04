@@ -7,7 +7,7 @@
  *   它唯一能做的是把一组草案交到一个内存回调里。真正的落库与入库是用户在界面上
  *   单独点的 HTTP 请求（见 app.ts 的 drafts / confirm 两个 handler）。
  */
-import { StringEnum, Type, type Static } from '@earendil-works/pi-ai';
+import { StringEnum, Type, type Static } from '../agent/tool-schema.ts';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 import { KNOWLEDGE_KINDS, type KnowledgeKind } from '@knowpilot/shared';
 

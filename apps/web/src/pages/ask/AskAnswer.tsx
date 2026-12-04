@@ -1,3 +1,4 @@
+import type { EvidenceReaderSources } from '../../components/evidence/evidence-reader.ts';
 import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link, type LinkProps } from 'react-router-dom';
 import {
@@ -5,7 +6,7 @@ import {
   type Answer, type AnswerFeedback, type AskEvidenceReview, type AskResponse, type Citation,
   type FeedbackDownReason, type FeedbackRating, type OpenEvidence, type SubmitFeedbackResponse,
 } from '@knowpilot/shared';
-import { ApiError, apiPost, isAbort, toApiError } from '../../api.ts';
+import { ApiError, apiGet, apiPost, isAbort, toApiError } from '../../api.ts';
 import { ConfirmDialog } from '../../components/ConfirmDialog.tsx';
 import { ErrorNotice } from '../../components/ErrorNotice.tsx';
 import { formatCnyFromUsd } from '../../currency.ts';
@@ -29,12 +30,13 @@ interface AskAnswerProps {
   onRetry: () => void;
   blocks: ReactNode;
   onOpenEvidence?: OpenEvidence;
+  onReviewSources?: (sources: EvidenceReaderSources) => void;
   documentSearchLink?: (documentId: string) => Pick<LinkProps, 'to' | 'state'>;
 }
 
 export function AskAnswer({
   result, byId, consent, reviewActive = true, sourceCount, readerOpen, sourceButtonRef, onToggleReader, onRetry, blocks,
-  onOpenEvidence, documentSearchLink,
+  onOpenEvidence, documentSearchLink, onReviewSources,
 }: AskAnswerProps) {
   const sources = onOpenEvidence === undefined ? {} : { citationOpen: { runId: result.runId, onOpenEvidence } };
   return (
@@ -79,7 +81,7 @@ export function AskAnswer({
       ) : null}
       {result.answer.citations.length > 0 && (
         <AnswerEvidenceReview key={`review-${result.runId}`} response={result} consent={consent}
-          pageActive={reviewActive} byId={byId} {...sources} />
+          pageActive={reviewActive} byId={byId} {...sources} {...(onReviewSources===undefined?{}:{onReviewSources})} />
       )}
       {/* O16：确定性出口。服务端只在"某类记录查询 0 命中"或
           "整次回答没有任何引用且列了依据缺口"时给；前端不自己推断。 */}
@@ -111,13 +113,16 @@ export function AskAnswer({
 // Allow the server's 35-second model limit to return its own error before the client stops waiting.
 const REVIEW_WAIT_MS = 45_000;
 
-function AnswerEvidenceReview({ response, consent, pageActive, byId, citationOpen }: {
+function AnswerEvidenceReview({ response, consent, pageActive, byId, citationOpen, onReviewSources }: {
   citationOpen?: CitationOpenContext;
+  onReviewSources?: (sources:EvidenceReaderSources)=>void;
   response: AskResponse;
   consent: boolean;
   pageActive: boolean;
   byId: ReadonlyMap<string, Citation>;
 }) {
+  const [reviewState, setReviewState] = useState('not_started');
+  const reviewRequestId = useRef<string | null>(null);
   const [review, setReview] = useState<AskEvidenceReview | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [target, setTarget] = useState<AskResponse | null>(null);
@@ -150,9 +155,33 @@ function AnswerEvidenceReview({ response, consent, pageActive, byId, citationOpe
     else if (error !== null) errorRef.current?.focus();
   }, [loading, review, error]);
 
+  useEffect(() => {
+    if(!pageActive)return;
+    const ac=new AbortController();
+    void (async()=>{
+      const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(response.answer.answer)));
+      const hash=[...new Uint8Array(digest)].map(v=>v.toString(16).padStart(2,'0')).join('');
+      const data=await apiGet<{items:{status:string;answerHash:string;result:AskEvidenceReview|null}[]}>(`/api/v1/ask-records/${encodeURIComponent(response.runId)}/reviews`,ac.signal,{cache:'no-store'});
+      const latest=data.items.find(item=>item.answerHash===hash);
+      if(!ac.signal.aborted&&latest){setReviewState(latest.status);if(latest.result)setReview(latest.result);}
+    })().catch(()=>{});
+    return()=>ac.abort();
+  },[pageActive,response.runId,response.answer.answer]);
+
+  useEffect(()=>{
+    onReviewSources?.((review?.additionalCitations??[]).flatMap(citation=>citation.sourceType==='document'&&citation.sourceVersion?[{
+      request:{version:1 as const,locator:{kind:'document' as const,documentId:citation.documentId,chunkId:citation.chunkId,sourceVersion:citation.sourceVersion}},requireMatchingVersion:true,
+    }]:[]));
+    return()=>onReviewSources?.([]);
+  },[review,onReviewSources]);
+  function openExtra(id:string) {
+    const citation=review?.additionalCitations?.find(item=>item.id===id);
+    if(citation?.sourceType==='document'&&citation.sourceVersion) citationOpen?.onOpenEvidence({version:1,locator:{kind:'document',documentId:citation.documentId,chunkId:citation.chunkId,sourceVersion:citation.sourceVersion}});
+  }
   function openConfirmation() {
     if (!eligible || active.current !== null) return;
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    reviewRequestId.current=crypto.randomUUID();
     setTarget(response);
   }
 
@@ -172,16 +201,18 @@ function AnswerEvidenceReview({ response, consent, pageActive, byId, citationOpe
     const ac = new AbortController();
     active.current = ac;
     setLoading(true);
+    setReviewState('running');
     setError(null);
     const timeout = window.setTimeout(() => ac.abort(), REVIEW_WAIT_MS);
     try {
       const result = await apiPost<AskEvidenceReview>(
         `/api/v1/ask-records/${encodeURIComponent(response.runId)}/review`,
-        { answer: response.answer.answer, consentConfirmed: true }, ac.signal,
+        { answer: response.answer.answer, consentConfirmed: true, clientRequestId: reviewRequestId.current }, ac.signal,
       );
-      if (active.current === ac && !ac.signal.aborted) setReview(result);
+      if (active.current === ac && !ac.signal.aborted) {setReview(result);setReviewState(result.status??'completed');}
     } catch (err) {
       if (active.current !== ac) return;
+      setReviewState(ac.signal.aborted?'cancelled':'failed');
       if (ac.signal.aborted) {
         setError(new ApiError({ error: {
           code: 'upstream_unavailable', title: '等待复核结果超时', message: '暂时未收到复核结果。',
@@ -215,6 +246,9 @@ function AnswerEvidenceReview({ response, consent, pageActive, byId, citationOpe
           <span className="answer-review-hint" id={hintId}>{consent ? '查看范围并确认后开始复核。' : '请先确认云端处理授权。'}</span>
         </div>
       )}
+      {reviewState==='stale'&&<p role="status">引用来源已变化，原复核已过期，请重新复核。</p>}
+      {reviewState==='running'&&!loading&&<p role="status">上次复核仍在处理中。可刷新查看结果；重复确认会创建新的复核请求。</p>}
+      {!review&&reviewState==='not_started'&&<p className="dim">尚未进行语义复核；摘录匹配不代表结论得到支持。</p>}
       <ConfirmDialog open={confirmOpen} title="确认复核依据" cancelLabel="取消" confirmLabel="确认复核"
         busyLabel="正在复核…" busy={loading} danger={false} onCancel={cancelConfirmation} onConfirm={() => void submit()}>
         <p><strong>本轮问题</strong> {response.question}</p>
@@ -227,9 +261,10 @@ function AnswerEvidenceReview({ response, consent, pageActive, byId, citationOpe
       </ConfirmDialog>
       {review !== null && (
         <section ref={resultRef} tabIndex={-1} aria-label="模型复核结果">
-          <p className="ask-review-heading"><strong>模型复核</strong>
+          <p className="ask-review-heading"><strong>结论语义复核</strong>
             <span>{review.costUsd === null ? '费用未记录' : `费用估算 ${formatCnyFromUsd(review.costUsd)}`}</span>
           </p>
+          <p className="dim">摘录匹配只校验文字定位；以下判定来自模型，需要结合原文审查。</p>
           {review.unavailableSourceCount > 0 && (
             <p className="dim">有 {review.unavailableSourceCount} 个引用未纳入本次复核。</p>
           )}
@@ -243,7 +278,7 @@ function AnswerEvidenceReview({ response, consent, pageActive, byId, citationOpe
                 <p>{claim.reason}</p>
                 {claim.evidence.map((source, sourceIndex) => (
                   <blockquote key={sourceIndex}>
-                    {source.quote}{' '}{renderAnswerCitations(`[${source.citationId}]`, byId, citationOpen)}
+                    {source.quote}{' '}{review.additionalCitations?.some(citation=>citation.id===source.citationId)?<button type="button" onClick={()=>openExtra(source.citationId)}>查看补读来源 {source.citationId}</button>:renderAnswerCitations(`[${source.citationId}]`, byId, citationOpen)}
                   </blockquote>
                 ))}
               </li>

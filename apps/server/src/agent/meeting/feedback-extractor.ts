@@ -1,5 +1,5 @@
 import {Agent,type AgentTool} from '@earendil-works/pi-agent-core';
-import {Type} from '@earendil-works/pi-ai';
+import { Type } from '../tool-schema.ts';
 import {AppError} from '@knowpilot/shared';
 import type {KnowledgeDeps} from '../../knowledge/generate.ts';
 import {createStreamFn} from '../stream.ts';
