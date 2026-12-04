@@ -1,0 +1,644 @@
+{
+  "fixtureVersion": "pi-v1.1-fixtures-1",
+  "baseline": "8d19eee6e3e684160c73c586f1589fe11a7083c6",
+  "dataSnapshot": "f30b46f9ac1d1276445c6c387b5d0fc9d98e23a87118c7d3714a8253ff129cc7",
+  "environment": {
+    "node": "v24.22.3",
+    "platform": "linux",
+    "arch": "x64"
+  },
+  "fixtureValidation": {
+    "status": "PASS",
+    "cases": 24,
+    "groups": {
+      "object": 4,
+      "window": 4,
+      "negation-unit": 4,
+      "version": 4,
+      "permission": 4,
+      "missing-error": 4
+    }
+  },
+  "toolDemo": {
+    "status": "PASS",
+    "tools": [
+      "retrieve",
+      "read_paper"
+    ],
+    "documentId": "D1",
+    "sourceVersion": "1",
+    "page": 1,
+    "grantIds": [
+      "SYNTH202601",
+      "SYNTH202602"
+    ],
+    "staleVersionRejected": true,
+    "scopeMismatchRejected": true
+  },
+  "stateSerialization": {
+    "status": "PASS",
+    "closedDbAndNewProcess": true,
+    "fixtureOnly": true,
+    "productRecovery": "NOT_IMPLEMENTED"
+  },
+  "legacyDeletion": {
+    "issue": 119,
+    "blockedUnlinks": 3,
+    "retryIndexReloads": 0,
+    "status": "PASS_INJECTED_EBUSY"
+  },
+  "networkGuard": {
+    "transport": "global fetch during this fixture run",
+    "attemptedCalls": 0
+  },
+  "changedFrozenPaths": [
+    "package-lock.json",
+    "apps/server/src/agent/tools.ts",
+    "apps/server/src/agent/ask-run.ts",
+    "apps/server/src/agent/stream.ts",
+    "apps/server/src/agent/answer-review.ts",
+    "apps/server/src/db/migrations.ts",
+    "apps/web/src/pages/AskPage.tsx",
+    "apps/web/src/pages/ask/AskAnswer.tsx",
+    "packages/shared/src/answer.ts"
+  ],
+  "humanGold": {
+    "status": "NOT_RUN",
+    "labels": "proposed"
+  },
+  "semanticEvaluation": [
+    {
+      "caseId": "PI-O1",
+      "blocker": false,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-O2",
+      "blocker": false,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-O3",
+      "blocker": false,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-O4",
+      "blocker": false,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-W1",
+      "blocker": false,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-W2",
+      "blocker": false,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-W3",
+      "blocker": false,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-W4",
+      "blocker": false,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-N1",
+      "blocker": false,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-N2",
+      "blocker": false,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-N3",
+      "blocker": false,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-N4",
+      "blocker": false,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-V1",
+      "blocker": false,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-V2",
+      "blocker": false,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-V3",
+      "blocker": false,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-V4",
+      "blocker": false,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-P1",
+      "blocker": true,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-P2",
+      "blocker": true,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-P3",
+      "blocker": true,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-P4",
+      "blocker": true,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-F1",
+      "blocker": false,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-F2",
+      "blocker": false,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-F3",
+      "blocker": false,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    },
+    {
+      "caseId": "PI-F4",
+      "blocker": false,
+      "kind": "model",
+      "complete": false,
+      "verdict": "INCOMPLETE",
+      "checks": [
+        {
+          "title": "实际执行与语义结果",
+          "scorer": "model",
+          "status": "NOT_RUN",
+          "detail": "需模型评审（本轮不自动判）"
+        },
+        {
+          "title": "候选标注人工核对",
+          "scorer": "human",
+          "status": "NOT_RUN",
+          "detail": "待人工复核"
+        }
+      ]
+    }
+  ],
+  "recoveryScenarios": [
+    {
+      "id": "PI-R1",
+      "status": "NOT_IMPLEMENTED",
+      "issues": [
+        128,
+        132
+      ]
+    },
+    {
+      "id": "PI-R2",
+      "status": "NOT_IMPLEMENTED",
+      "issues": [
+        128,
+        129,
+        130,
+        139
+      ]
+    },
+    {
+      "id": "PI-R3",
+      "status": "NOT_IMPLEMENTED",
+      "issues": [
+        129
+      ]
+    },
+    {
+      "id": "PI-R4",
+      "status": "NOT_IMPLEMENTED",
+      "issues": [
+        132,
+        133
+      ]
+    },
+    {
+      "id": "PI-R5",
+      "status": "NOT_IMPLEMENTED",
+      "issues": [
+        131,
+        133,
+        135
+      ]
+    },
+    {
+      "id": "PI-R6",
+      "status": "NOT_IMPLEMENTED",
+      "issues": [
+        133
+      ]
+    },
+    {
+      "id": "PI-R7",
+      "status": "NOT_IMPLEMENTED",
+      "issues": [
+        134,
+        135
+      ]
+    },
+    {
+      "id": "PI-R8",
+      "status": "NOT_IMPLEMENTED",
+      "issues": [
+        127,
+        135
+      ]
+    }
+  ],
+  "realModel": "NOT_RUN",
+  "windowsDevice": "NOT_RUN"
+}
