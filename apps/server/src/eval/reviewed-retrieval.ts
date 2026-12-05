@@ -9,8 +9,7 @@ import { searchDocuments } from '../documents/search.ts';
 import { createRetrieveTool, type RetrieveDetails } from '../agent/tools.ts';
 import { EvidencePool } from '../agent/evidence.ts';
 
-interface Reference { documentId:string;contentHash:string;page:number|null;text:string }
-interface ReviewedCase { id:string;question:string;status:string;evidence:Reference[];review:{answer:number;evidence:number;needsContext?:boolean} }
+import { assertComparableBaseline, reviewedDatasetFingerprint, selectReviewedCases, type ReviewedCase } from './reviewed-dataset.ts';
 const repoRoot=resolve(dirname(fileURLToPath(import.meta.url)),'../../../..');
 const args=new Map<string,string>();
 for(let i=2;i<process.argv.length;i+=2){
@@ -22,6 +21,13 @@ const casesPath=args.get('--cases'),reportPath=args.get('--report');
 if(!casesPath || !reportPath)throw Error('必须指定 --cases 和 --report，避免覆盖既有基线。');
 const input=JSON.parse(readFileSync(resolve(repoRoot,casesPath),'utf8')) as {kind:string;snapshot:string;cases:ReviewedCase[]};
 if(input.kind!=='knowpilot-human-reviewed-rag-cases' || !/^[a-f0-9]{64}$/u.test(input.snapshot))throw Error('不是本项目已审核的用例文件。');
+const cases=selectReviewedCases(input.cases);
+const datasetFingerprint=reviewedDatasetFingerprint(cases);
+const baselinePath=args.get('--baseline');
+const baseline=baselinePath?JSON.parse(readFileSync(resolve(repoRoot,baselinePath),'utf8')) as {
+ snapshot?:unknown;datasetFingerprint?:unknown;cases:{id:string;firstReferenceRank:number|null}[];summary:unknown
+}:null;
+if(baselinePath)assertComparableBaseline(baseline??{},input.snapshot,datasetFingerprint);
 const cfg={...loadConfig(),rerankEnabled:false};
 const db=new DatabaseSync(cfg.dbPath,{readOnly:true});
 const results=[];
@@ -35,8 +41,6 @@ try{
  const vectors=db.prepare('SELECT COUNT(*) AS n FROM chunk_embeddings WHERE model=?').get(embeddingModelKey(cfg)) as {n:number};
  const fts=db.prepare('SELECT COUNT(*) AS n FROM doc_chunks c JOIN doc_chunks_fts_docsize f ON f.id=c.rowid').get() as {n:number};
  if(vectors.n!==chunks.length || fts.n!==chunks.length)throw Error('向量或FTS覆盖不完整，不能作为同配置混合检索基线。');
- const cases=input.cases.filter(c=>c.status==='approved_evidence');
- if(cases.length===0 || new Set(cases.map(c=>c.id)).size!==cases.length)throw Error('无已审核原文用例或题号重复。');
  for(const c of cases){
   if(c.review?.answer!==0 || c.review?.evidence!==0 || c.review?.needsContext || !c.evidence.length)throw Error(c.id+' 状态与人工标记不一致');
   const refs=new Set<string>();
@@ -76,12 +80,10 @@ const summary={cases:results.length,documentHitAt8:results.filter(c=>c.documentH
  referenceMrrAt8:results.reduce((s,c)=>s+c.referenceMrrAt8,0)/results.length,
  shownReferenceHit:results.filter(c=>c.shownReferenceHit).length,
  maxRenderedChars:Math.max(...results.map(c=>c.renderedChars))};
-const baseline=args.get('--baseline')?JSON.parse(readFileSync(resolve(repoRoot,args.get('--baseline')!),'utf8')) as {snapshot:string;cases:{id:string;firstReferenceRank:number|null}[];summary:unknown}:null;
-if(baseline && baseline.snapshot!==snapshot)throw Error('比较报告的快照不一致');
 const comparison=baseline?{before:baseline.summary,after:summary,cases:results.map(c=>({id:c.id,beforeRank:baseline.cases.find(b=>b.id===c.id)?.firstReferenceRank??null,afterRank:c.firstReferenceRank}))}:null;
 const sourceHash=createHash('sha256');
 for(const path of ['documents/search.ts','documents/retrieval-policy.ts','agent/tools.ts','agent/prompt.ts'])sourceHash.update(path).update(readFileSync(resolve(repoRoot,'apps/server/src',path)));
-const report={kind:'knowpilot-reviewed-reference-baseline',createdAt:new Date().toISOString(),snapshot,sourceFingerprint:sourceHash.digest('hex'),
+const report={kind:'knowpilot-reviewed-reference-baseline',createdAt:new Date().toISOString(),snapshot,datasetFingerprint,sourceFingerprint:sourceHash.digest('hex'),
  config:{mode:'hybrid',rerankEnabled:false,embedModelId:cfg.embedModelId,embedDtype:cfg.embedDtype},
  metricScope:'已审核参考定位覆盖；未穷举等价出处，不代表完整Recall或回答准确率；AI起草经单用户复核，非盲测集',summary,comparison,cases:results};
 const destination=resolve(repoRoot,reportPath);

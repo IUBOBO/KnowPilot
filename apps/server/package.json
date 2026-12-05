@@ -46,6 +46,7 @@
     "verify-pi-baseline": "node --import tsx src/eval/pi-iteration/check.ts",
     "eval": "node --env-file-if-exists=../../.env --import tsx src/eval/run.ts",
     "eval-rerank": "node --env-file-if-exists=../../.env --import tsx src/eval/rerank-experiment.ts",
+    "verify-reviewed-dataset": "node --import tsx src/eval/reviewed-dataset-check.ts",
     "eval-reviewed-retrieval": "node --env-file-if-exists=../../.env --import tsx src/eval/reviewed-retrieval.ts",
     "seed-journals": "node --env-file-if-exists=../../.env --import tsx src/submissions/seed-cli.ts",
     "extract": "node --env-file-if-exists=../../.env --import tsx src/documents/extract-cli.ts",
