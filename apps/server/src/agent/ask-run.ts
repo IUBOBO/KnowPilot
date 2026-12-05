@@ -1,3 +1,5 @@
+import { currentUser, dependencyOf, sourceValid } from '../research/sources.ts';
+import { withRequestPreflight } from './request-preflight.ts';
 /**
  * 一次问答的完整运行：Agent 循环 + 预算控制 + 引用校验 + 组装答案。
  *
@@ -9,14 +11,8 @@
  *   A 的 [E1] 指向 B 检索到的文档，而单机小规模下这种 bug 极难复现。
  */
 import { randomUUID } from 'node:crypto';
-import {
-  contentText,
-  Type,
-  type AssistantMessage,
-  type AssistantMessageEvent,
-  type MutableModels,
-  type Usage,
-} from '@earendil-works/pi-ai';
+import { Type } from './tool-schema.ts';
+import { contentText, type AssistantMessage, type AssistantMessageEvent, type MutableModels, type Usage } from '@earendil-works/pi-ai';
 import {
   Agent,
   type AgentEvent,
@@ -471,7 +467,7 @@ export async function runAsk(
   // 配置**每次 run 现读**（表优先、`.env` 兜底）：管理端改完即刻生效，不必重启服务。
   // 边界：正在跑的这一次仍用开始时解析到的值 —— 一次 run 内换 key 不是要支持的行为。
   const settings = requireModelSettings(deps.db, cfg);
-  const { model } = resolveRuntimeModel(deps.models, DEEPSEEK, settings.chatModel, DEFAULT_CHAT_MODEL);
+  const { model, inCatalog } = resolveRuntimeModel(deps.models, DEEPSEEK, settings.chatModel, DEFAULT_CHAT_MODEL);
 
   const runId = randomUUID();
   const startedAt = Date.now();
@@ -759,6 +755,21 @@ export async function runAsk(
   // 这是**唯一**一次进 runAsk 之前就发生的模型调用。它拿不到任何资料，
   // 只把「那分装呢」还原成「样品前处理规程对分装有什么要求」，之后的
   // 路由、计划、检索都用改写后的独立问题；回答里仍展示用户原话。
+  let preflightBlocked = false;
+  let sourceGuardError: AppError | undefined;
+  const requestModels = withRequestPreflight(deps.models, () => ({
+    spent: tokensOf(usage), maxTokens: budgetLimits.maxTokens, outputReserve: model.maxTokens,
+    elapsedMs: Date.now() - startedAt, maxWallMs: budgetLimits.maxWallMs, signal: deadline.signal,
+  }), () => {
+    try {
+      validateScope?.();
+      if(input.user !== null) {
+        const fresh=currentUser(deps.db,input.user.id);
+        if(fresh.role!==input.user.role||fresh.groupId!==input.user.groupId||pool.all().some(e=>!sourceValid(deps.db,fresh,dependencyOf(e),cfg.codeRoots)))
+          throw new AppError('permission_denied','模型请求前来源或权限已变化，请重新继续任务。');
+      }
+    } catch(error) {if(error instanceof AppError)sourceGuardError=error;throw error;}
+  }, () => { preflightBlocked = true; hitDimension ??= 'tokens'; });
   const history = scopedIds === undefined ? input.history ?? []
     : (input.history ?? []).map(({ question: previous }) => ({ question: previous, answer: '（省略历史回答）' }));
   let followUpRewrite: FollowUpRewrite | undefined;
@@ -766,7 +777,7 @@ export async function runAsk(
     const followUpStarted = Date.now();
     statusStart('understanding', '正在结合上文理解追问…', 'understanding');
     const followUp = await rewriteFollowUp({
-      models: deps.models,
+      models: requestModels,
       model,
       apiKey: settings.apiKey ?? undefined,
       original: question,
@@ -882,7 +893,7 @@ export async function runAsk(
 
   const agent = new Agent({
     // 接口地址与 key 在这里注入（不是 provider 上）—— 见 stream.ts 的 ModelTransport。
-    streamFn: createStreamFn(deps.models, deadline.signal, {
+    streamFn: createStreamFn(requestModels, deadline.signal, {
       baseUrl: settings.baseUrl,
       apiKey: settings.apiKey,
     }, (context) => {
@@ -901,7 +912,7 @@ export async function runAsk(
       modelRequest = { startedAt: Date.now(), stepId: `model-${assistantTurns + 1}`, phase };
       if (!deadline.signal.aborted) lastStage = 'generation';
       statusStart(modelRequest.stepId, phase === 'quote_repair' ? '正在补全引用摘录…' : '正在组织回答…', phase);
-    }),
+    }, 8192),
     // 必须串行：`terminate` 只在同一批工具结果【全部】设置时才结束这一批。
     // 并行模式下模型一次发两个检索，我们的 block 只作用在其中一个上，
     // 提前终止就不会生效 —— 轮次上限形同虚设。
@@ -1119,6 +1130,7 @@ export async function runAsk(
         emitAnswerDelta(event.assistantMessageEvent);
         return;
       case 'turn_end':
+        if ((preflightBlocked || sourceGuardError !== undefined) && event.message.role === 'assistant' && event.message.stopReason === 'error') return;
         if (event.message.role === 'assistant') {
           assistantTurns += 1;
           lastAssistant = event.message;
@@ -1581,7 +1593,7 @@ export async function runAsk(
         outputTokens: finiteOrNull(messageUsage.output),
         cacheRead: finiteOrNull(messageUsage.cacheRead),
         cacheCreation: finiteOrNull(messageUsage.cacheWrite),
-        costUsd: finiteOrNull(messageUsage.cost.total),
+        costUsd: inCatalog && settings.baseUrl === model.baseUrl ? finiteOrNull(messageUsage.cost.total) : null,
         durationMs: measuredMs ?? (turnStartedAt === undefined ? null : Date.now() - turnStartedAt),
         createdAt: new Date().toISOString(),
       });
@@ -1724,6 +1736,8 @@ export async function runAsk(
     });
   }
 
+  if (preflightBlocked) failure = undefined;
+  if (sourceGuardError !== undefined) failure = sourceGuardError;
   if (failure !== undefined) {
     const message = failure instanceof Error ? failure.message : String(failure);
     logRun(logId, {
@@ -1745,7 +1759,7 @@ export async function runAsk(
       deliveryStatus: 'failed',
       errors: [`运行异常：${message}`],
     });
-    if (scopedIds !== undefined && failure instanceof AppError &&
+    if ((scopedIds !== undefined || sourceGuardError !== undefined) && failure instanceof AppError &&
       (failure.code === 'invalid_argument' || failure.code === 'permission_denied')) throw failure;
     throw new AppError('internal', `问答过程中出错，请向管理员提供运行编号 ${runId}。`);
   }
@@ -1787,7 +1801,7 @@ export async function runAsk(
   }
 
   // ── 失败与超时 ─────────────────────────────────────────────
-  if (lastAssistant !== undefined) {
+  if (lastAssistant !== undefined && !preflightBlocked) {
     const appError = toAppError(lastAssistant, model.contextWindow);
     if (appError !== null) {
       logRun(logId, {
@@ -1878,7 +1892,7 @@ export async function runAsk(
   lastStage = 'assembly';
   const verificationStarted = Date.now();
   statusStart('verification', '正在核验回答与引用…', 'verification');
-  const warnings: string[] = [];
+  const warnings: string[] = preflightBlocked ? ['请求前预算不足，已停止发送模型请求；仅保留已有结果。'] : [];
   const limits: string[] = [];
   const confidenceNotes: string[] = [];
   const conflicts: string[] = [];

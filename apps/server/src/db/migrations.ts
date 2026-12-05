@@ -1,3 +1,4 @@
+import { researchSql } from '../research/schema.ts';
 /**
  * 数据库迁移定义。
  *
@@ -11,6 +12,7 @@
  */
 
 import { confirmedRecordsSql } from '../meetings/records/confirmed-schema.ts';
+import { growthArchiveSql } from '../growth/schema.ts';
 import { meetingNotificationsSql } from '../meetings/notifications/schema.ts';
 import { preparationSql } from '../meetings/preparation/schema.ts';
 import { adviceSql } from '../meetings/advice/schema.ts';
@@ -1750,4 +1752,23 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 53, name: 'durable-meeting-notifications', sql: meetingNotificationsSql },
   { version: 54, name: 'private-research-advice', sql: adviceSql },
   {version:55,name:'meeting-preparation-versions',sql:preparationSql},
+  {version:56,name:'student-growth-archive',sql:growthArchiveSql},
+  {version:57,name:'annual-journal-impact-factors',sql:`
+    CREATE TABLE journal_impact_factors (
+      journal_id TEXT NOT NULL REFERENCES journals(id) ON DELETE CASCADE,
+      year INTEGER NOT NULL CHECK(year BETWEEN 1900 AND 2100),
+      value REAL NOT NULL CHECK(value >= 0),
+      origin TEXT NOT NULL CHECK(origin IN ('publisher','reprint','manual')),
+      reference TEXT NOT NULL,
+      PRIMARY KEY(journal_id, year)
+    );`},
+  {version:58,name:'growth-response-withdrawals',sql:`
+    CREATE TABLE growth_response_withdrawals(response_id TEXT PRIMARY KEY REFERENCES growth_responses(id), actor TEXT NOT NULL REFERENCES users(id), at TEXT NOT NULL);`},
+  {version:59,name:'feedback-reviews',sql:`
+    CREATE TABLE feedback_reviews(run_id TEXT PRIMARY KEY REFERENCES answer_feedback(run_id) ON DELETE CASCADE, feedback_updated_at TEXT NOT NULL, reviewed_by TEXT NOT NULL REFERENCES users(id), reviewed_at TEXT NOT NULL);`},
+  {version:60,name:'classified-journal-subjects',sql:`
+    ALTER TABLE journal_rankings ADD COLUMN category_level TEXT NOT NULL DEFAULT 'unknown'
+      CHECK(category_level IN ('major','minor','unknown'));`},
+
+  {version:61,name:'private-durable-research',sql:researchSql},
 ];

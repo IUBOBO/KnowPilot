@@ -6,7 +6,7 @@
  */
 import ExcelJS from 'exceljs';
 import { AppError } from '@knowpilot/shared';
-import type { LedgerImportTarget, LedgerRowStatus } from '@knowpilot/shared';
+import type { LedgerImportTarget, LedgerRowStatus, LedgerSheetMapping, LedgerWorkbookPreview } from '@knowpilot/shared';
 
 export interface ParsedRow {
   sheetName: string;
@@ -183,7 +183,7 @@ function headerMap(
   return map;
 }
 
-export async function parseLedgerWorkbook(buffer: Buffer): Promise<ParsedRow[]> {
+async function readWorkbook(buffer: Buffer) {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(buffer as unknown as ArrayBuffer);
 
@@ -205,32 +205,68 @@ export async function parseLedgerWorkbook(buffer: Buffer): Promise<ParsedRow[]> 
     }
   }
 
-  const rows: ParsedRow[] = [];
+  return wb;
+}
 
-  for (const ws of wb.worksheets) {
-    // 找表头：前 10 行里命中已知列名最多的一行。
-    let headerRowNo = 0;
-    let header: string[] = [];
-    let target: LedgerImportTarget | null = null;
-    let bestScore = 0;
-    for (let r = 1; r <= Math.min(ws.rowCount, 10); r += 1) {
-      const row = ws.getRow(r);
-      // 按真实列号铺满，空表头也占位；否则后面的列号会整体左移。
-      const values: string[] = new Array(ws.columnCount).fill('');
-      row.eachCell({ includeEmpty: true }, (cell, col) => {
-        if (col <= ws.columnCount) values[col - 1] = cellText(cell.value) ?? '';
-      });
-      const detected = detectTarget(values);
-      if (detected.score > bestScore) {
-        bestScore = detected.score;
-        headerRowNo = r;
-        header = values;
-        target = detected.target;
-      }
+function inspectSheet(ws: ExcelJS.Worksheet) {
+  const headerCandidates: string[][] = [];
+  let best = 0, headerRow = 1;
+  let target: LedgerImportTarget | null = null;
+  for (let r = 1; r <= Math.min(ws.rowCount, 10); r++) {
+    const values = Array.from({ length: ws.columnCount }, (_, i) => cellText(ws.getRow(r).getCell(i + 1).value) ?? '');
+    headerCandidates.push(values);
+    const match = detectTarget(values);
+    if (match.score > best) {
+      best = match.score; headerRow = r; target = match.score >= 2 ? match.target : null;
     }
-    if (target === null || bestScore < 2) continue;
-    const map = headerMap(header, target);
-    if (map.size === 0) continue;
+  }
+  const fields = target ? Object.fromEntries(headerMap(headerCandidates[headerRow - 1]!, target)) : {};
+  return { sheetName: ws.name, headerRow, headerCandidates, target, fields };
+}
+
+export async function previewLedgerWorkbook(buffer: Buffer): Promise<LedgerWorkbookPreview> {
+  const workbook = await readWorkbook(buffer);
+  const fields = {} as LedgerWorkbookPreview['fields'];
+  for (const target of Object.keys(ALIASES) as LedgerImportTarget[]) {
+    fields[target] = Object.entries(ALIASES[target]).map(([key, names]) =>
+      ({ key, label: names[0]!, required: REQUIRED[target].includes(key) }));
+  }
+  return { fields, sheets: workbook.worksheets.filter(s => s.rowCount > 0).map(inspectSheet) };
+}
+
+export async function parseLedgerWorkbook(buffer: Buffer, override?: unknown): Promise<ParsedRow[]> {
+  const wb = await readWorkbook(buffer);
+  const rows: ParsedRow[] = [];
+  const invalidMap = (message: string): never => { throw new AppError('invalid_argument', message); };
+  const explicit = new Map<string, LedgerSheetMapping>();
+  if (override !== undefined) {
+    if (!Array.isArray(override)) return invalidMap('无法识别工作表映射。');
+    for (const x of override) {
+      if (!x || typeof x !== 'object' || typeof x.sheetName !== 'string' || explicit.has(x.sheetName) ||
+        !wb.getWorksheet(x.sheetName) || (x.target !== null && !Object.hasOwn(ALIASES, x.target)))
+        return invalidMap('工作表名称、类型无效或重复。');
+      explicit.set(x.sheetName, x);
+    }
+  }
+  for (const ws of wb.worksheets) {
+    const inspected = inspectSheet(ws);
+    const plan = override === undefined ? inspected : explicit.get(ws.name);
+    if (!plan || plan.target === null) continue;
+    const { target, headerRow: headerRowNo } = plan;
+    if (!Number.isInteger(headerRowNo) || headerRowNo < 1 || headerRowNo > inspected.headerCandidates.length ||
+      !plan.fields || typeof plan.fields !== 'object' || Array.isArray(plan.fields))
+      return invalidMap(ws.name + '：表头或字段映射无效。');
+    const header = inspected.headerCandidates[headerRowNo - 1]!;
+    const map = new Map(Object.entries(plan.fields));
+    for (const [field, col] of map) {
+      if (!Object.hasOwn(ALIASES[target], field) || !Number.isInteger(col) || col < 1 || col > header.length)
+        return invalidMap(ws.name + '：列或目标字段无效。');
+    }
+    if (new Set(map.values()).size !== map.size) return invalidMap(ws.name + '：同一列不能映射到多个字段。');
+    if (override !== undefined) {
+      for (const f of REQUIRED[target]) if (!map.has(f))
+        return invalidMap(ws.name + '：缺少必填列「' + ALIASES[target][f]![0] + '」。');
+    }
 
     for (let r = headerRowNo + 1; r <= ws.rowCount; r += 1) {
       const row = ws.getRow(r);
@@ -258,12 +294,15 @@ export async function parseLedgerWorkbook(buffer: Buffer): Promise<ParsedRow[]> 
           }
           normalized[field] = mapped ?? null;
         } else {
-          normalized[field] = value;
+          const cell = row.getCell(col);
+          normalized[field] = field === 'studentNo' && typeof cell.value === 'number' &&
+            Number.isSafeInteger(cell.value) && cell.value >= 0 && /^0{2,32}$/u.test(cell.numFmt)
+            ? String(cell.value).padStart(cell.numFmt.length, '0') : value;
         }
       }
 
       for (const field of REQUIRED[target]) {
-        if (normalized[field] === null || normalized[field] === '') {
+        if (!normalized[field]) {
           issues.push(`缺少必填字段：${field}`);
         }
       }
@@ -290,7 +329,7 @@ export async function parseLedgerWorkbook(buffer: Buffer): Promise<ParsedRow[]> 
       }
 
       const invalid = REQUIRED[target].some(
-        (f) => normalized[f] === null || normalized[f] === '',
+        (f) => !normalized[f],
       );
       rows.push({
         sheetName: ws.name,

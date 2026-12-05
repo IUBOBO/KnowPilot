@@ -11,7 +11,7 @@ await withMeetingBrowser(async({db,config,principal})=>{
   const {owner,mentor}=seedProgress({db,config,models:createLabModels()});
   const stop=startProgressWorker(db,config);
   try{
-    const a=await principal(owner);await a.goto('/research-tasks');await a.getByRole('link',{name:'周期科研进展'}).click();
+    const a=await principal(owner);await a.goto('/research-progress');
     const gate=Promise.withResolvers();
     const intercept=async route=>{
       if(route.request().method()==='POST')await gate.promise;

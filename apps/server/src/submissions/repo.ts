@@ -6,6 +6,10 @@ import { randomUUID } from 'node:crypto';
 import { AppError,
   type Journal,
   type JournalRanking,
+  rankingDimension,
+  type RankingLevel,
+  type JournalDetail,
+  type JournalImpactFactor,
   type Submission,
   type SubmissionHistoryEntry,
   type SubmissionRound,
@@ -43,6 +47,7 @@ interface SubmissionRow {
 }
 
 interface RankingRow {
+  category_level: RankingLevel;
   id: string;
   year: number;
   system: string;
@@ -64,13 +69,14 @@ interface RankingRow {
  * 少抄一处，那一处的 `top` 就永远是 false —— 界面不报错，只是 Top 徽标
  * 在某个页面上默默消失。列名集中在这儿，加列时编译器会逼着改一处。
  */
-const RANKING_COLUMNS = `id, year, system, category, rank, top, note, source, verified, source_url, fetched_at`;
+const RANKING_COLUMNS = `id, year, system, category, category_level, rank, top, note, source, verified, source_url, fetched_at`;
 
 /** 一行 → 对外契约。SQLite 没有 boolean，存的是 0/1。 */
 function toRanking(row: RankingRow): JournalRanking {
   return {
     id: row.id,
     year: row.year,
+    categoryLevel: rankingDimension(row.system, row.category, row.category_level).level,
     system: row.system,
     category: row.category,
     rank: row.rank,
@@ -293,7 +299,7 @@ function listHistory(db: Db, submissionId: string): SubmissionHistoryEntry[] {
 export function loadLatestRanking(db: Db, journalId: string): JournalRanking | null {
   const row = db
     .prepare(
-      `SELECT r.id, r.year, r.system, r.category, r.rank, r.top, r.note,
+      `SELECT r.id, r.year, r.system, r.category, r.category_level, r.rank, r.top, r.note,
               r.source, r.verified, r.source_url, r.fetched_at
        FROM journal_rankings r JOIN journals j ON j.id = r.journal_id
        WHERE r.journal_id = ?
@@ -787,6 +793,7 @@ export function updateManualRanking(
     year: number;
     system: string;
     category: string;
+    categoryLevel?: 'major' | 'minor' | 'unknown';
     rank: string;
     top: boolean;
     note: string | null;
@@ -818,16 +825,19 @@ export function updateManualRanking(
     | undefined;
   if (clash !== undefined) return { outcome: 'conflict', ranking: null };
 
+  const storedLevel = input.categoryLevel ??
+    (existing.system === input.system && existing.category === input.category ? existing.category_level : 'unknown');
   const top = input.top ? 1 : 0;
   db.prepare(
     `UPDATE journal_rankings
-     SET year = ?, system = ?, category = ?, rank = ?, top = ?, note = ?,
+     SET year = ?, system = ?, category = ?, category_level = ?, rank = ?, top = ?, note = ?,
          source_url = ?, fetched_at = ?
      WHERE id = ?`,
   ).run(
     input.year,
     input.system,
     input.category,
+    storedLevel,
     input.rank,
     top,
     input.note,
@@ -843,6 +853,7 @@ export function updateManualRanking(
       year: input.year,
       system: input.system,
       category: input.category,
+      categoryLevel: rankingDimension(input.system, input.category, storedLevel).level,
       rank: input.rank,
       top: input.top,
       note: input.note,
@@ -892,6 +903,17 @@ export function listRankings(db: Db, journalId: string, limit: number): JournalR
  * 换成一条 JOIN 会得到一个"同一份台账记录被重复 N 行"的结果集，
  * 再在 JS 里拼回去 —— 代码复杂度换来的收益基本为零。
  */
+export function journalDetail(db: Db, journal: Journal): JournalDetail {
+  const impactFactors = db.prepare('SELECT year, value, origin, reference FROM journal_impact_factors WHERE journal_id=? ORDER BY year DESC').all(journal.id) as unknown as JournalImpactFactor[];
+  return { ...journal, impactFactors, rankings: listRankings(db, journal.id, -1) };
+}
+
+export function saveImpactFactor(db: Db, id: string, metric: JournalImpactFactor) {
+  db.prepare(`INSERT INTO journal_impact_factors(journal_id,year,value,origin,reference) VALUES (?,?,?,?,?)
+    ON CONFLICT(journal_id,year) DO UPDATE SET value=excluded.value,origin=excluded.origin,reference=excluded.reference`)
+    .run(id,metric.year,metric.value,metric.origin,metric.reference);
+}
+
 function toSubmission(db: Db, row: SubmissionRow): Submission {
   const journal: Journal | null =
     row.journal_id === null
@@ -910,6 +932,7 @@ function toSubmission(db: Db, row: SubmissionRow): Submission {
     title: row.title,
     journal,
     ranking: journal === null ? null : loadLatestRanking(db, journal.id),
+    journalDetail: journal === null ? null : journalDetail(db, journal),
     status: row.status as SubmissionStatus,
     submittedAt: row.submitted_at,
     submittedOn: row.submitted_on,

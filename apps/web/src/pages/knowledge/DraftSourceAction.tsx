@@ -74,6 +74,7 @@ export function DraftSourceAction({ source, disabled = false, noteBody }: {
       </>}>
       {draft === undefined ? <>
         {current !== undefined && <p>本次素材为{SOURCE_LABELS[current.source.kind]}。</p>}
+        {current?.source.kind === 'document' && <p>提炼时会附上资料名称、页码和可核对的原文标题或章节。</p>}
         {current?.selectFrom !== undefined && <>
           <label className="field">
             <span>从已保存笔记中选择要提炼的片段</span>

@@ -147,6 +147,24 @@ export class EvidencePool {
   private readonly idByKey = new Map<string, string>();
   private nextNumber = 1;
 
+  retain(valid: ReadonlySet<string>): void {
+    for (const id of this.byId.keys()) if (!valid.has(id)) this.byId.delete(id);
+    for (const [key, id] of this.idByKey) if (!valid.has(id)) this.idByKey.delete(key);
+  }
+
+  reserveIds(ids: readonly string[]): void {
+    for (const id of ids) if (/^E\d+$/.test(id)) this.nextNumber = Math.max(this.nextNumber, Number(id.slice(1)) + 1);
+  }
+
+  /** Restore server-owned durable state; request-time authorization is checked separately. */
+  restore(entries: readonly Evidence[]): void {
+    for (const entry of entries) {
+      this.byId.set(entry.id, entry);
+      this.idByKey.set(entry.kind === 'document' ? `doc:${entry.chunkId}` : `rec:${entry.recordType}:${entry.recordId}`, entry.id);
+      this.nextNumber = Math.max(this.nextNumber, Number(entry.id.slice(1)) + 1);
+    }
+  }
+
   /** 收录一条文档命中。同一块重复命中时沿用原编号，并在这次分数更高时更新分数。 */
   addDoc(hit: SearchHit, text: string, sourceVersion = 'unknown'): AddResult {
     return this.add(`doc:${hit.chunkId}`, (id) => {

@@ -16,7 +16,7 @@
  *   存在性全部由服务端填。所以台账类引用**不可能**被编造：
  *   模型能犯的错只剩"引一个没发过的编号"，那是纯字符串比对就能拦住的。
  */
-import { StringEnum, Type, type Static } from '@earendil-works/pi-ai';
+import { StringEnum, Type, type Static } from './tool-schema.ts';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 import {
   ASSET_CHECK_LABELS,

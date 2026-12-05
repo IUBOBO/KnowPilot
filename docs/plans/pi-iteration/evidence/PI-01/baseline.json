@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "source": "PRD v1.1 / PI-01 / #125",
+  "commit": "8d19eee6e3e684160c73c586f1589fe11a7083c6",
+  "tree": "8a2c3417ec7b456b37884f583e946578ab2a379f",
+  "files": {
+    "package-lock.json": "d61dfaf0c56fb3d692a31493e530bb9c62672309f4869f0a7095c8d7e4ccd876",
+    "packages/shared/package.json": "8ba0a2fa4f5910ca1432080d78f743498ed33e4b3704a5aa433af8f1b6af7376",
+    "apps/server/src/agent/prompt.ts": "563e86a9fa6c3e76b45791483035c4f791fcb71143a3190072e6a201ce697890",
+    "apps/server/src/agent/tools.ts": "f168bae4e95d615a455a2f845606ca2b9040ae6defbe32bbba5571233071d0c6",
+    "apps/server/src/agent/ask-run.ts": "7e73e509109535e283f3e563759621f8ce611f95b375ecfeed465581ac5fa33a",
+    "apps/server/src/agent/models.ts": "9be4fe4651158a9526adfa10b82e7e7f8a7045846e1f6b38c2325610b30d3d7b",
+    "apps/server/src/agent/model-config.ts": "6e0ae6157e44cfa259b1b8ec0fc62984ea3c6c318904b45651ae2eec93dcdfc8",
+    "apps/server/src/agent/stream.ts": "9a7c9c6c1266377c5c958b6688251db9cbc998a35ca16249aca213ca9b8b9a15",
+    "apps/server/src/agent/budget.ts": "c2051e1750b99e2994780df593f158a32de9363fb6efb978b53c60e64d7d2197",
+    "apps/server/src/agent/context-budget.ts": "34fe8fcb8f851fbb47193b4445530958c7cc1836cc435b631ff2c694a94e9cb7",
+    "apps/server/src/agent/answer-review.ts": "7e9d6dbf1bb6d42d8f61ef4d23d3b1099b2b81386d6070889384029c42f73f92",
+    "apps/server/src/agent/task-store.ts": "535908e9027982f63121069018ecf957004023b63bb35087c5df305478c61dd6",
+    "apps/server/src/agent/follow-up.ts": "bfb26e7a0c6715285640cd8f553e23743736bc91add9c3be648fcef26b9f2375",
+    "apps/server/src/agent/query-rewriter.ts": "9af194bbdea3d0c85f70901a9f9b91f793a9af6b3f116b5e065072cea7739ec3",
+    "apps/server/src/documents/search.ts": "cda957096f9cfad95832458d152ffeb7a8e5afbf03e0b73a2cfbee0b6684e2dc",
+    "apps/server/src/retrieval/service.ts": "be67936dcd6cd138a9ed71c24ca95ac961ce09e6cf17cad17a5e4dffaf08bd1a",
+    "apps/server/src/auth/scope.ts": "0cef15ffb567cf6a35a016dc9445638ff05c233c007e5f730e4898e197f10849",
+    "apps/server/src/knowledge/document-facts.ts": "f870697b5eb23d0c4a0e608c48d6628f96ced48e803597a6dbd9842effd42498",
+    "apps/server/src/knowledge/admit.ts": "fb6b2d128443b69ac4f285045c24211ca5b8f23dcd8dc8f9ef97755403f6263c",
+    "apps/server/src/db/migrations.ts": "775a8b775d1d8d7d86de8354e4bb801aa7d514fb68d55a39822b2ecf4d63eb51",
+    "apps/web/src/ask-session.ts": "df93ead8fe83db88f3d62ba72a5fc7dc883ac6ca909b0e1fd3c7c8094e5b0e01",
+    "apps/web/src/pages/AskPage.tsx": "0faff5a091fb972446506e719dfe4f7119f99d5d5248bad89d8e16b6779fb5db",
+    "apps/web/src/pages/ask/AskAnswer.tsx": "6dc2a8beae1633f0ed02d8635ad2e4c6b7a56226af763802e406b816a96978a6",
+    "packages/shared/src/answer.ts": "dff9ab3b1f3d286acf54ead8e032811e92096d1b0e6c0bab0d5759b4a8d325f2"
+  },
+  "dependencyVersions": {
+    "@earendil-works/pi-agent-core": "0.87.1",
+    "@earendil-works/pi-ai": "0.87.1",
+    "typebox": "1.3.27"
+  },
+  "durable": "NOT_INSTALLED",
+  "comparisonPolicy": "These hashes freeze the original baseline, not a permanent pin. Later nodes record intentional differences and actual package versions. --require-frozen applies only to the PI-01 baseline slice.",
+  "cloudModel": "NOT_RUN",
+  "fixtureRetrieval": {
+    "strategy": "keyword or lexical fallback when model is absent",
+    "reranker": false,
+    "rewrite": false,
+    "sourceVersion": "logical fixture versions, not a new API"
+  }
+}

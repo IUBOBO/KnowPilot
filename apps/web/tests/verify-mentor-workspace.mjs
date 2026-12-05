@@ -17,8 +17,7 @@ await withMeetingBrowser(async ({ principal, db, config }) => {
 
   await Promise.all([
     (async () => {
-      await mentorA.goto('/meetings');
-      await mentorA.getByRole('link', { name: '导师工作台', exact: true }).click();
+      await mentorA.goto('/mentor-workspace');
       await mentorA.getByRole('heading', { name: '时序实验组' }).waitFor();
       assert.equal(await mentorA.getByRole('link', { name: 'student-b 的档案' }).count(), 0);
       await mentorA.getByText('尚未提交', { exact: true }).waitFor();

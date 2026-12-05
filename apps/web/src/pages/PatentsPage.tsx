@@ -48,11 +48,12 @@ export function PatentsPage() {
   const [params, setParams] = useSearchParams();
   const filter = parseFilter(params.get('filter'));
   const q = params.get('q') ?? '';
+  const focus = params.get('focus') || null;
 
   const [state, setState] = useState<ListPatentsResponse | null>(null);
-  useFocusTarget('patent-', state !== null);
+  const [focusedPatent, setFocusedPatent] = useState<Patent | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
-  const requestKey = `${q}\u0000${filter}`;
+  const requestKey = JSON.stringify([focus,q,filter]);
   const requestKeyRef = useRef(requestKey);
   requestKeyRef.current = requestKey;
   const [error, setError] = useState<ApiError | null>(null);
@@ -64,22 +65,31 @@ export function PatentsPage() {
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
-      const res = await apiGet<ListPatentsResponse>(
-        `/api/v1/patents?limit=200&filter=${filter}${q.trim() === '' ? '' : `&q=${encodeURIComponent(q.trim())}`}`,
-        signal,
-      );
-      if (signal?.aborted) return;
-      setState(res);
+      if (focus !== null) {
+        const {patent} = await apiGet<CreatePatentResponse>('/api/v1/patents/' + encodeURIComponent(focus),signal);
+        if (signal?.aborted || requestKeyRef.current !== requestKey) return;
+        setFocusedPatent(patent);
+      } else {
+        const res = await apiGet<ListPatentsResponse>(
+          `/api/v1/patents?limit=200&filter=${filter}${q.trim() === '' ? '' : `&q=${encodeURIComponent(q.trim())}`}`,
+          signal,
+        );
+        if (signal?.aborted || requestKeyRef.current !== requestKey) return;
+        setState(res);
+      }
       setError(null);
     } catch (err) {
-      if (isAbort(err)) return;
+      if (signal?.aborted || isAbort(err) || requestKeyRef.current !== requestKey) return;
+      if (focus !== null) setFocusedPatent(null);
       setError(toApiError(err));
     }
-  }, [q, filter]);
+  }, [focus, q, filter, requestKey]);
 
   useEffect(() => {
     const ac = new AbortController();
     setState(null);
+    setFocusedPatent(null);
+    setError(null);
     const refresh = () => void load(ac.signal);
     refresh();
     window.addEventListener(LEDGER_RESTORED_EVENT, refresh);
@@ -101,7 +111,7 @@ export function PatentsPage() {
       setState((previous) => previous === null ? res : { ...res, items: [...previous.items, ...res.items] });
       setError(null);
     } catch (err) {
-      if (!isAbort(err)) setError(toApiError(err));
+      if (!isAbort(err) && requestKeyRef.current === key) setError(toApiError(err));
     } finally {
       setLoadingMore(false);
     }
@@ -138,9 +148,15 @@ export function PatentsPage() {
     void load();
   }
 
-  const items = state?.items ?? null;
+  function returnToList() {
+    const next = new URLSearchParams(params);
+    next.delete('focus');
+    setParams(next);
+  }
+
+  const items = focus === null ? state?.items ?? null : focusedPatent?.id === focus ? [focusedPatent] : null;
+  useFocusTarget('patent-', items !== null);
   const counts = state?.counts ?? null;
-  const visible = items;
   const canWriteAll = can('patent.write.all');
 
   return (
@@ -156,16 +172,17 @@ export function PatentsPage() {
           <p className="lead">查询专利登记信息与申请进度。录入人、导师和管理员可以补充或订正资料。</p>
         </div>
         <div className="page-head-actions">
+          {focus !== null && <button type="button" onClick={returnToList}>返回专利列表</button>}
           <button type="button" className="link-btn" onClick={() => void load()}>
             刷新
           </button>
-          <button type="button" className="btn-primary" onClick={() => setShowCreate(true)}>
+          {focus === null && <button type="button" className="btn-primary" onClick={() => setShowCreate(true)}>
             + 登记专利
-          </button>
+          </button>}
         </div>
       </div>
 
-      <nav className="tabs patent-filter-tabs" aria-label="按专利阶段筛选">
+      {focus === null && <nav className="tabs patent-filter-tabs" aria-label="按专利阶段筛选">
         {PATENT_FILTERS.map((f) => (
           <button
             key={f}
@@ -178,10 +195,10 @@ export function PatentsPage() {
             {counts !== null && <span className="tab-count">{counts[f]}</span>}
           </button>
         ))}
-      </nav>
+      </nav>}
 
       <div className="card record-ledger patent-ledger">
-        <form className="form-row" onSubmit={onSearch} style={{ marginBottom: 12 }}>
+        {focus === null && <form className="form-row" onSubmit={onSearch} style={{ marginBottom: 12 }}>
           <label className="field" style={{ flex: '1 1 320px' }}>
             <span>搜索</span>
             <input key={q} name="q" type="text" defaultValue={q} placeholder="专利名称、专利号、申请人" />
@@ -196,7 +213,7 @@ export function PatentsPage() {
               清除
             </button>
           )}
-        </form>
+        </form>}
 
         {notice !== null && (
           <div className="notice ok"><p className="notice-body" style={{ margin: 0 }}>{notice}</p></div>
@@ -219,22 +236,9 @@ export function PatentsPage() {
           </EmptyState>
         )}
 
-        {visible !== null && items !== null && items.length > 0 && visible.length === 0 && (
-          <EmptyState
-            icon="patents"
-            action={
-              <button type="button" className="link-btn" onClick={() => setFilter('all')}>
-                查看全部专利
-              </button>
-            }
-          >
-            「{PATENT_FILTER_LABELS[filter]}」这一档下没有专利。换一档看看，或者查看全部。
-          </EmptyState>
-        )}
-
-        {visible !== null && visible.length > 0 && (
+        {items !== null && items.length > 0 && (
           <ul className="sub-list patent-list">
-            {visible.map((p) => {
+            {items.map((p) => {
               const stage = patentStage(p);
               const recordedByMe = user !== null && p.createdById === user.id;
               return (
@@ -294,7 +298,7 @@ export function PatentsPage() {
             })}
           </ul>
         )}
-        {state !== null && state.matched > 0 && (
+        {focus === null && state !== null && state.matched > 0 && (
           <p className="dim record-list-progress">
             已显示 {state.items.length} / {state.matched} 条匹配记录（全库 {state.total} 条）。
             {state.items.length < state.matched && (
@@ -309,7 +313,8 @@ export function PatentsPage() {
       <LedgerDeleteDialog kind="patent" target={deleteTarget} onCancel={() => setDeleteTarget(null)} onDeleted={(title) => {
         setDeleteTarget(null);
         setNotice(`已删除专利「${title}」。`);
-        void load();
+        if (focus === null) void load();
+        else returnToList();
       }} />
       <PatentModal
         key={showCreate ? 'create-open' : 'create-closed'}

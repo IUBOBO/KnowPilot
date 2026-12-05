@@ -153,6 +153,14 @@ export function runNotificationOutbox(db: Db, now: number): boolean {
   }
 }
 
+/** Cancel undelivered legacy reminders on upgrade. Keep delivered and read history intact. */
+export function retireMeetingNotifications(db: Db): void {
+  withWriteTransaction(db, () => {
+    db.prepare("UPDATE meeting_notification_jobs SET state='cancelled',lease_token=NULL,lease_until=NULL WHERE state IN ('queued','leased') OR (state='finished' AND id IN (SELECT job_id FROM meeting_notification_outbox WHERE state='pending'))").run();
+    db.prepare("UPDATE meeting_notification_outbox SET state='cancelled' WHERE state='pending'").run();
+  });
+}
+
 export function startMeetingNotificationWorker(db: Db, clock = Date.now): () => void {
   const pump = () => {
     for(let i=0;i<16;i++){

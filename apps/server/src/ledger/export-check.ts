@@ -166,8 +166,10 @@ console.log('成员导出');
   const otherStudentNo = otherPersonRow === undefined ? undefined : personSheet?.getRow(otherPersonRow).getCell(2).value;
   check('他人的学号也可导出', otherPersonRow !== undefined && String(otherStudentNo) === '03002');
   check('大论文表包含他人记录', (wb.getWorksheet('大论文题目')?.rowCount ?? 0) === 3);
-  check('大论文成绩对本人可见', String(wb.getWorksheet('大论文题目')?.getRow(2).getCell(4).value) === 'EX-GRADE-1');
-  check('他人的大论文成绩也可导出', String(wb.getWorksheet('大论文题目')?.getRow(3).getCell(4).value) === 'EX-GRADE-2');
+  const thesisSheet = wb.getWorksheet('大论文题目');
+  const grades = new Map([2,3].map(r=>[thesisSheet?.getRow(r).getCell(3).value, thesisSheet?.getRow(r).getCell(4).value]));
+  check('大论文成绩对本人可见', grades.get('导出大论文 A') === 'EX-GRADE-1');
+  check('他人的大论文成绩也可导出', grades.get('导出大论文 B') === 'EX-GRADE-2');
   check('导出说明写明范围', String(wb.getWorksheet('导出说明')?.getRow(2).getCell(2).value).includes('成员'));
   check('计数正确', built.counts['submission'] === 2 && built.counts['patent'] === 2 &&
     built.counts['person'] === 2 && built.counts['thesis'] === 2, JSON.stringify(built.counts));

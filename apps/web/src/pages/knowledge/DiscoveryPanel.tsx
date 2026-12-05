@@ -52,7 +52,7 @@ function OwnedDiscoveryPanel() {
     }
   }
 
-  return <details className="card knowledge-discovery">
+  return <details className="knowledge-discovery">
     <summary>知识建议{response && response.items.length > 0 ? '（' + response.items.length + '）' : ''}</summary>
     {error !== null && <ErrorNotice error={error} onRetry={() => { setError(null); setAttempt((n) => n + 1); }} />}
     {response === undefined && error === null && <p role="status">正在读取知识建议…</p>}
@@ -66,8 +66,11 @@ function OwnedDiscoveryPanel() {
         {response.items.map((item) => <li key={item.id}>
           <strong>{KNOWLEDGE_DISCOVERY_LABELS[item.kind]} · {sourceNames[item.source.kind]}</strong>
           <p className="kb-entry-body">{item.excerpt}</p>
-          <p className="kb-hint">{item.reason}</p>
-          {item.neighbor !== null && <details><summary>对照已发布条目</summary><p>{item.neighbor.excerpt}</p></details>}
+          {item.kind !== 'new' && <p className="kb-hint">{item.reason}</p>}
+          {item.neighbor !== null && <div className="kb-record-quote">
+            <strong>相似的已入库条目</strong>
+            <blockquote>{item.neighbor.excerpt}</blockquote>
+          </div>}
           <div className="note-buttons">
             {item.kind !== 'duplicate' && item.kind !== 'insufficient' &&
               <DraftSourceAction source={item.source} disabled={busy} />}

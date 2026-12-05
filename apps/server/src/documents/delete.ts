@@ -1,3 +1,4 @@
+import { resolveDocumentSource } from './source-path.ts';
 import { lstatSync, realpathSync, unlinkSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { AppError, type DocumentDeletionResult } from '@knowpilot/shared';
@@ -30,7 +31,7 @@ function actualPath(path: string): string {
 
 function originalPath(cfg: AppConfig, source: string | null): string | null {
   if (!source) return null;
-  const path = resolve(cfg.repoRoot, source);
+  const path = resolveDocumentSource(cfg, source);
   const root = resolve(cfg.uploadDir);
   const unsafe = () => conflict('原件路径不属于知识库上传目录，无法安全删除。');
   // Both supported upload formats (hash and staged UUID) store originals directly in uploadDir.
@@ -54,18 +55,17 @@ export function getDocumentDeletion(db: Db, id: string): DocumentDeletionResult 
 function finishDeletion(db: Db, cfg: AppConfig, id: string, original: Original): DocumentDeletionResult {
   // Commit removal of search data before touching the filesystem. The intent survives a crash in between.
   const stopped = withWriteTransaction(db, () => {
-    if (!pending(db, id)) return true;
+    if (!pending(db, id)) return 'unchanged';
     const running = db.prepare('SELECT 1 FROM document_ingest_leases WHERE document_id = ? AND expires_at > ?').get(id, Date.now());
     if (running) return false;
     if (db.prepare('SELECT 1 FROM knowledge_entries WHERE document_id = ?').get(id)) {
       throw conflict('此文档来自知识沉淀，请通过知识撤回流程处理。');
     }
-    db.prepare('DELETE FROM documents WHERE id = ?').run(id);
-    return true;
+    return db.prepare('DELETE FROM documents WHERE id = ?').run(id).changes ? 'deleted' : 'unchanged';
   });
   const result = { documentId: id, title: original.title };
   if (!stopped) return { ...result, status: 'stopping' };
-  invalidateVectorCache();
+  if (stopped === 'deleted') invalidateVectorCache();
   try {
     withWriteTransaction(db, () => {
       if (!pending(db, id)) return;
@@ -73,7 +73,7 @@ function finishDeletion(db: Db, cfg: AppConfig, id: string, original: Original):
       if (path !== null) {
         const others = db.prepare('SELECT DISTINCT source_path FROM documents WHERE source_path IS NOT NULL').all();
         const shared = others.some(({ source_path }) => typeof source_path === 'string' &&
-          relative(path, actualPath(resolve(cfg.repoRoot, source_path))) === '');
+          relative(path, actualPath(resolveDocumentSource(cfg, source_path))) === '');
         if (!shared) unlinkSync(path);
       }
       db.prepare('DELETE FROM document_deletion_requests WHERE document_id = ?').run(id);

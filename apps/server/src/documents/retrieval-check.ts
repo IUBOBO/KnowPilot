@@ -28,7 +28,9 @@ import { isModelReady, vecToBlob } from './embed.ts';
 import { ingestDocument } from './ingest.ts';
 import { loadNeighborChunks, searchDocuments } from './search.ts';
 import { uploadDocument } from './upload.ts';
-import { countEmbeddings, rankChunksWithVector } from './vector.ts';
+import {
+  countEmbeddings, invalidateVectorCache, rankChunksWithVector, saveEmbeddings,
+} from './vector.ts';
 
 let passed = 0;
 let failed = 0;
@@ -170,6 +172,53 @@ console.log('候选范围 · 合成向量（零模型）：101 条干扰下的�
     threw = err instanceof Error ? err.message : String(err);
   }
   check('维度不符仍然报错（没有因改造吞掉自检）', threw.includes('维度'), threw);
+}
+
+// Two databases can have the same IDs, model, count and timestamp but different vectors.
+console.log('向量缓存：两个内存 SQLite 库的索引互不混用');
+
+{
+  const a = openDb(':memory:').db;
+  const b = openDb(':memory:').db;
+  const model = 'cache-isolation';
+  const chunkId = 'shared-vector-id';
+  const scope = new Set([chunkId]);
+  const write = (target: typeof db, value: number, at = NOW) => {
+    saveEmbeddings(target, model, [{ chunkId, vec: Float32Array.of(value, 0) }], 2, at);
+  };
+  const rank = (target: typeof db) => rankChunksWithVector(target, model, [1, 0], 1, scope);
+  try {
+    for (const target of [a, b]) {
+      target.prepare(
+        `INSERT INTO documents (id, material, title, content_hash, created_at) VALUES (?, ?, ?, ?, ?)`,
+      ).run('shared-doc', 'rule', '合成资料', 'shared-hash', NOW);
+      target.prepare(
+        `INSERT INTO doc_chunks
+           (id, doc_id, ordinal, text, text_seg, page, token_count, section_path)
+         VALUES (?, ?, ?, ?, ?, NULL, ?, ?)`,
+      ).run(chunkId, 'shared-doc', 0, '合成内容', '合成 内容', 4, '[]');
+    }
+    write(a, 1);
+    write(b, -1);
+
+    const results = [a, b, b, a].map(rank);
+    const scores = results.map((items) => items[0]?.score);
+    check('同指纹的 A → B → B → A 只返回各自的向量',
+      results.every((items) => items.length === 1 && items[0]?.chunkId === chunkId) &&
+      scores.join(',') === '1,-1,-1,1', scores.join(','));
+
+    // Same time and same row count: explicitly invalidating must re-read the updated vector.
+    write(a, -1);
+    invalidateVectorCache();
+    check('显式失效后，同时间戳覆盖能读到更新后的向量', rank(a)[0]?.score === -1);
+
+    write(a, 1, '2026-01-01T00:00:01.000Z');
+    check('同一连接的指纹变化仍自动刷新', rank(a)[0]?.score === 1);
+  } finally {
+    invalidateVectorCache();
+    a.close();
+    b.close();
+  }
 }
 
 // ── 2. 计数也按同一范围 ────────────────────────────────────────────

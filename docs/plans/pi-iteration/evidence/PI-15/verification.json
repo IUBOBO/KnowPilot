@@ -1,0 +1,200 @@
+{
+  "schemaVersion": 1,
+  "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+  "checkedAt": "2026-12-04T10:52:50Z",
+  "environment": {
+    "os": "Linux",
+    "node": "v24.22.3",
+    "database": "actual node:sqlite and Pi Durable SQLite; temporary fixture databases",
+    "browser": "Chromium 158 / Playwright 1.57.0",
+    "externalModelRequests": 0,
+    "windows": "NOT_RUN",
+    "userExistingDatabase": "NOT_ACCESSED",
+    "realModelSemanticQuality": "NOT_RUN",
+    "humanGold": "NOT_RUN",
+    "cloudflare": "NOT_RUN",
+    "cleanInstallation": {
+      "command": "npm ci --ignore-scripts",
+      "exitCode": 0,
+      "packagesInstalled": 366,
+      "nativePackagesCopiedManually": false,
+      "lockfileChangedByInstall": false,
+      "workingCopy": "isolated clean git clone"
+    }
+  },
+  "checks": [
+    {
+      "name": "browser-pi",
+      "command": "node --import tsx apps/web/tests/verify-pi-research.mjs",
+      "exitCode": 0,
+      "durationSeconds": 7.97,
+      "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+      "model": "fixture/no external model"
+    },
+    {
+      "name": "browser-regressions",
+      "command": "node --import tsx apps/web/tests/verify-review-flows.mjs",
+      "exitCode": 0,
+      "durationSeconds": 8.52,
+      "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+      "model": "fixture/no external model"
+    },
+    {
+      "name": "typecheck",
+      "command": "npm run typecheck",
+      "exitCode": 0,
+      "durationSeconds": 24.19,
+      "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+      "model": "not applicable"
+    },
+    {
+      "name": "verify-answer-review",
+      "command": "npm run verify-answer-review -w @knowpilot/server",
+      "exitCode": 0,
+      "durationSeconds": 2.19,
+      "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+      "model": "fixture/no external model"
+    },
+    {
+      "name": "verify-auth",
+      "command": "npm run verify-auth -w @knowpilot/server",
+      "exitCode": 0,
+      "durationSeconds": 5.77,
+      "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+      "model": "fixture/no external model"
+    },
+    {
+      "name": "verify-budget",
+      "command": "npm run verify-budget -w @knowpilot/server",
+      "exitCode": 0,
+      "durationSeconds": 3.04,
+      "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+      "model": "fixture/no external model"
+    },
+    {
+      "name": "verify-citations",
+      "command": "npm run verify-citations -w @knowpilot/server",
+      "exitCode": 0,
+      "durationSeconds": 0.83,
+      "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+      "model": "fixture/no external model"
+    },
+    {
+      "name": "verify-context",
+      "command": "npm run verify-context -w @knowpilot/server",
+      "exitCode": 0,
+      "durationSeconds": 0.92,
+      "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+      "model": "fixture/no external model"
+    },
+    {
+      "name": "verify-document-ingest-jobs",
+      "command": "npm run verify-document-ingest-jobs -w @knowpilot/server",
+      "exitCode": 0,
+      "durationSeconds": 5.99,
+      "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+      "model": "fixture/no external model"
+    },
+    {
+      "name": "verify-durable",
+      "command": "npm run verify-durable -w @knowpilot/server",
+      "exitCode": 0,
+      "durationSeconds": 2.03,
+      "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+      "model": "fixture/no external model"
+    },
+    {
+      "name": "verify-eval",
+      "command": "npm run verify-eval -w @knowpilot/server",
+      "exitCode": 0,
+      "durationSeconds": 2.76,
+      "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+      "model": "fixture/no external model"
+    },
+    {
+      "name": "verify-journal",
+      "command": "npm run verify-journal -w @knowpilot/server",
+      "exitCode": 0,
+      "durationSeconds": 0.72,
+      "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+      "model": "fixture/no external model"
+    },
+    {
+      "name": "verify-knowledge",
+      "command": "npm run verify-knowledge -w @knowpilot/server",
+      "exitCode": 0,
+      "durationSeconds": 3.77,
+      "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+      "model": "fixture/no external model"
+    },
+    {
+      "name": "verify-live",
+      "command": "npm run verify-live -w @knowpilot/server",
+      "exitCode": 0,
+      "durationSeconds": 0.88,
+      "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+      "model": "fixture/no external model"
+    },
+    {
+      "name": "verify-organize",
+      "command": "npm run verify-organize -w @knowpilot/server",
+      "exitCode": 0,
+      "durationSeconds": 3.75,
+      "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+      "model": "fixture/no external model"
+    },
+    {
+      "name": "verify-pi-baseline",
+      "command": "npm run verify-pi-baseline -w @knowpilot/server -- --report /tmp/kp-clean-install-6rdsaigg/repo/docs/plans/pi-iteration/evidence/PI-15/fixture-report.json",
+      "exitCode": 0,
+      "durationSeconds": 2.79,
+      "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+      "model": "fixture/no external model"
+    },
+    {
+      "name": "verify-pi-iteration",
+      "command": "npm run verify-pi-iteration -w @knowpilot/server",
+      "exitCode": 0,
+      "durationSeconds": 5.73,
+      "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+      "model": "fixture/no external model"
+    },
+    {
+      "name": "verify-resume",
+      "command": "npm run verify-resume -w @knowpilot/server",
+      "exitCode": 0,
+      "durationSeconds": 7.07,
+      "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+      "model": "fixture/no external model"
+    },
+    {
+      "name": "verify-rewrite",
+      "command": "npm run verify-rewrite -w @knowpilot/server",
+      "exitCode": 0,
+      "durationSeconds": 0.82,
+      "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+      "model": "fixture/no external model"
+    },
+    {
+      "name": "verify-trace",
+      "command": "npm run verify-trace -w @knowpilot/server",
+      "exitCode": 0,
+      "durationSeconds": 4.27,
+      "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+      "model": "fixture/no external model"
+    },
+    {
+      "name": "web-build",
+      "command": "npm run build -w @knowpilot/web",
+      "exitCode": 0,
+      "durationSeconds": 1.22,
+      "testedCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+      "model": "not applicable"
+    }
+  ],
+  "publication": {
+    "originalLocalTestCommit": "3f93e556543c28ebe5ceced08844feebcbcc42ec",
+    "publishedCommitForIdenticalTestedTree": "0d78d63c3ba3f81f5ab251754811a3059806ad87",
+    "verifiedTreeSha": "fbf322ee4a982d8976e798ce3883f5a5d16259b0"
+  }
+}

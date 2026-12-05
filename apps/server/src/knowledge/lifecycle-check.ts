@@ -13,10 +13,14 @@ import { createApp } from '../app.ts';
 import { createSession, SESSION_COOKIE } from '../auth/session.ts';
 import { embeddingModelKey, loadConfig } from '../config.ts';
 import { openDb } from '../db/index.ts';
+import { ingestDocument } from '../documents/ingest.ts';
 import { startDocumentIngestWorker } from '../documents/ingest-worker.ts';
+import { uploadDocument } from '../documents/upload.ts';
 import { createResearchNote } from '../research-notes/repo.ts';
 import type { ConflictCheck } from './conflict.ts';
 import { assertStillDirectPublication, checkDraftPublication } from './discovery-review.ts';
+import { vectorCandidates } from './discovery.ts';
+import { documentFact } from './document-facts.ts';
 import { createKnowledgeDrafts } from './drafts.ts';
 import { findById, markConflicted, markRejected } from './repo.ts';
 
@@ -198,7 +202,9 @@ assert.equal((await resolve(conflicting.entry,'reject')).status,200);
 assert.equal(get(conflicting.entry).note?.lifecycle?.mode,'reject');
 assert(Number(formal('g4versionproof'))>0);
 const incomplete = await create(versionText.replace('时间：模拟日期\n','').replace('g4versionproof','g4missingproof'));
-assert.match((await confirm(incomplete))!.message,/缺少/u);
+const incompleteResult = await confirm(incomplete);
+assert.match(incompleteResult!.message,/材料相似.*写清研究对象和适用条件/u);
+assert.deepEqual(incompleteResult?.comparison,{excerpt:get(refreshed).content,chunkId:get(refreshed).firstChunkId});
 assert.equal(formal('g4missingproof'),0);
 const ambiguous = await create(versionText.replace('条件：模拟常温','条件：模拟常温\n条件：其他实验温度')
   .replace('允许继续标定','不允许继续标定').replace('g4versionproof','g4ambiguousproof'));
@@ -243,7 +249,7 @@ assert.match((await confirm(legacy))!.message,/未做冲突检测/u);
 const plain = await create('实验室流程要求样品经过复核后才能进入下一阶段，复核负责人需要记录复核结果。');
 assert.equal((await confirm(plain))?.outcome,'active');
 const plainConflict = await create('实验室流程要求样品无需经过复核就能进入下一阶段，复核负责人无需记录复核结果。');
-assert.match((await confirm(plainConflict))!.message,/缺少/u);
+assert.match((await confirm(plainConflict))!.message,/材料相似.*写清研究对象和适用条件/u);
 assert.equal(get(plainConflict.entry).status,'proposed');
 const documentBody = get(independent.entry).content+'\n作为原资料的合成依据。';
 const upload = new FormData();
@@ -277,6 +283,7 @@ const sourcePath = '/api/v1/knowledge/review/'+documentDraft.entry.id+'/source';
 assert.equal((await request(sourcePath,reviewer)).status,404);
 const structuredDocument = await request('/api/v1/knowledge/'+documentDraft.entry.id+'/draft',author,{
   revision:documentDraft.entry.note?.revision,kind:documentDraft.entry.kind,content:documentBody,
+  evidence:documentBody,evidenceReviewed:true,
 },'PATCH');
 assert.equal(structuredDocument.status,200);
 assert.equal((await confirm(documentDraft))?.outcome,'conflicted');
@@ -313,7 +320,7 @@ await assert.rejects(checkDraftPublication(db,config,author,get(scopedVectorOnly
   assert.equal(eligible?.(plain.entry.id),true);
   return {kind:'conflict',conflict:{ model:'synthetic-vector', score:0.95, threshold:0.7, neighborEntryId:plain.entry.id,
     neighborDocumentId:get(plain.entry).documentId!, neighborExcerpt:'授权合成资料' }};
-}),/缺少可核对的依据/u);
+}),/还无法判断两条是否属于同一事实/u);
 assert.equal(detectorCalls,1);
 assert.equal(get(scopedVectorOnly.entry).status,'proposed');
 assert.equal(formal('g4scopedvectorprobe'),0);
@@ -358,7 +365,7 @@ const vectorCheck: ConflictCheck = { kind:'conflict', conflict:{
   neighborDocumentId:get(refreshed).documentId!, neighborExcerpt:'合成相似摘要',
 } };
 await assert.rejects(checkDraftPublication(db,config,author,get(vectorOnly.entry),async () => vectorCheck),
-  /缺少可核对的依据/u);
+  /还无法判断两条是否属于同一事实/u);
 assert.equal(get(vectorOnly.entry).status,'proposed');
 assert.equal(formal('vectoronlyfixture'),0);
 markConflicted(db,vectorOnly.entry.id,{ ...get(vectorOnly.entry).note, conflict:vectorCheck.conflict });
@@ -368,4 +375,60 @@ assert.equal(get(refreshed).status,'withdrawn');
 assert.equal(formal('vectoronlyfixture'),0);
 assert.equal((await resolve(vectorOnly.entry,'reject')).status,200);
 console.log('PASS legacy confirmation, ambiguous conditions and vector-only candidates stay private, unversioned replacement is denied');
+
+const heading = '河谷地块边界遥感测量方法';
+const contact = '通信联系人：fixture@example.invalid。';
+const firstGrant = '校级观测基金（TEST202601）';
+const secondGrant = '省级青年基金（TEST202602）';
+const { documentId:paperId } = await uploadDocument(db,config,{
+  file:new File([heading+'\n'+contact+'\n基金项目：'+firstGrant+'、'+secondGrant+'。'],'funding-fixture.txt',{type:'text/plain'}),
+  material:'paper', uploadedBy:author.id, consentConfirmedBy:author.id,
+});
+await ingestDocument(db,config,paperId);
+const paper = db.prepare('SELECT c.id,d.index_version FROM doc_chunks c JOIN documents d ON c.doc_id=d.id WHERE d.id=?').get(paperId);
+assert(paper);
+const paperSource = {kind:'document',id:paperId,chunkId:String(paper.id),version:String(paper.index_version)} as const;
+const paperFacts = [
+  {kind:'fact',content:heading+'的'+contact,evidence:contact,claim:'literature'},
+  {kind:'fact',content:'《'+heading+'》受'+firstGrant+'资助。',evidence:firstGrant,claim:'literature'},
+  {kind:'fact',content:'《'+heading+'》受'+secondGrant+'资助。',evidence:secondGrant,claim:'literature'},
+] as const;
+const paperDrafts = await createKnowledgeDrafts(deps,author,{source:paperSource,consentConfirmed:true},undefined,
+  async () => ({runId:'mock-paper',drafts:[...paperFacts]}));
+async function checkedPaperFact(fact: typeof paperFacts[number]) {
+  const entry = paperDrafts.entries.find(entry => entry.content === fact.content);
+  assert(entry);
+  const response = await request('/api/v1/knowledge/'+entry.id+'/draft',author,{
+    revision:entry.note?.revision,kind:'fact',content:fact.content,evidence:fact.evidence,evidenceReviewed:true,
+  },'PATCH');
+  assert.equal(response.status,200);
+  return get(entry);
+}
+async function confirmPaperFact(entry: KnowledgeEntry) {
+  const response = await request('/api/v1/knowledge/groups/'+paperDrafts.groupId+'/confirm/'+entry.id,author,
+    {consentConfirmed:true,entryRevision:entry.note?.revision});
+  assert.equal(response.status,200);
+  const outcome = (await response.json() as ConfirmKnowledgeGroupResponse).results[0];
+  assert.equal(outcome?.outcome,'active',outcome?.message);
+}
+const contactDraft = await checkedPaperFact(paperFacts[0]);
+await confirmPaperFact(contactDraft);
+const grantDraft = await checkedPaperFact(paperFacts[1]);
+const grantResult = await checkDraftPublication(db,config,author,grantDraft,async (_db,_config,_entry,eligible) => {
+  assert.equal(eligible?.(contactDraft.id),false);
+  return {kind:'clear'};
+});
+assertStillDirectPublication(db,author,grantDraft,grantResult.vectorRevision);
+await confirmPaperFact(grantDraft);
+const secondDraft = await checkedPaperFact(paperFacts[2]);
+await confirmPaperFact(secondDraft);
+const similar = {...get(grantDraft),content:'合成论文《'+heading+'》的资助来源为'+firstGrant+'。'};
+const comparable = (entry: KnowledgeEntry) => vectorCandidates(db,author,entry.content,embeddingModelKey(config),documentFact(entry)).ids;
+assert(comparable(similar).has(grantDraft.id));
+assert(!comparable(similar).has(secondDraft.id));
+assert(!comparable(similar).has(contactDraft.id));
+assert(comparable({...similar,content:'《'+heading+'》仅受'+firstGrant+'资助。'}).has(secondDraft.id));
+const unsupported = {...similar,content:similar.content.replace('TEST202601','TEST203001')};
+assert(comparable(unsupported).has(contactDraft.id));
+console.log('PASS 同一论文内有原文依据的不同项目及通讯信息分别入库，仍比较同一项目及无法确定的表述');
 db.close();

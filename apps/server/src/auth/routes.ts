@@ -1,3 +1,4 @@
+import { researchPermissions } from '../research/routes.ts';
 /**
  * 「路由 → 需要什么」的唯一事实来源，以及启动时的覆盖自检。
  *
@@ -16,6 +17,7 @@
  *   永远不会等于前两个字面量，所以这个联合类型不会有歧义，读起来也最省事。
  */
 import { advicePermissions } from '../meetings/advice/routes.ts';
+import { growthPermissions } from '../growth/routes.ts';
 import { historyPermissions } from '../meetings/history/routes.ts';
 import { mentorWorkspacePermissions } from '../meetings/mentor-workspace/routes.ts';
 import { progressPermissions } from '../meetings/progress/routes.ts';
@@ -38,11 +40,13 @@ export interface RoutePermission {
  * 顺序与 app.ts 里的注册顺序一致，便于对着看。
  */
 export const ROUTE_PERMISSIONS: readonly RoutePermission[] = [
+  ...researchPermissions,
   ...channelPermissions,
   ...taskPermissions,
   ...historyPermissions,
   ...mentorWorkspacePermissions,
   ...advicePermissions,
+  ...growthPermissions,
   {method:'GET',path:'/api/v1/meetings/:occ/preparation/:owner',rule:'meeting.access'},
   {method:'POST',path:'/api/v1/meetings/:occ/preparation/:owner',rule:'meeting.access'},
   ...progressPermissions,
@@ -181,6 +185,7 @@ export const ROUTE_PERMISSIONS: readonly RoutePermission[] = [
   { method: 'DELETE', path: '/api/v1/submissions/:id', rule: 'authenticated' },
   { method: 'GET', path: '/api/v1/people', rule: 'people.read' },
   { method: 'GET', path: '/api/v1/people/:id', rule: 'people.read' },
+  { method: 'GET', path: '/api/v1/people/:id/outcomes', rule: 'people.read' },
   { method: 'POST', path: '/api/v1/people', rule: 'people.manage' },
   { method: 'PATCH', path: '/api/v1/people/:id', rule: 'people.manage' },
   { method: 'GET', path: '/api/v1/patents', rule: 'patent.read.all' },
@@ -215,6 +220,8 @@ export const ROUTE_PERMISSIONS: readonly RoutePermission[] = [
   { method: 'POST', path: '/api/v1/journals/:id/rankings', rule: 'journal.add' },
   // 订正与删除：动的是已经有人在依赖的公共数据，收敛到 admin/mentor
   { method: 'PATCH', path: '/api/v1/journals/:id', rule: 'journal.manage' },
+  { method: 'PUT', path: '/api/v1/journals/:id/impact-factors/:year', rule: 'journal.manage' },
+  { method: 'PUT', path: '/api/v1/journals/:id/rankings/:rankingId/level', rule: 'journal.manage' },
   { method: 'PATCH', path: '/api/v1/journals/:id/rankings/:rankingId', rule: 'journal.manage' },
   { method: 'DELETE', path: '/api/v1/journals/:id/rankings/:rankingId', rule: 'journal.manage' },
 
@@ -259,12 +266,14 @@ export const ROUTE_PERMISSIONS: readonly RoutePermission[] = [
   { method: 'POST', path: '/api/v1/knowledge/discovery/:id/ignore', rule: 'knowledge.submit' },
   { method: 'POST', path: '/api/v1/knowledge/drafts', rule: 'knowledge.submit' },
   { method: 'PATCH', path: '/api/v1/knowledge/:id/draft', rule: 'knowledge.submit' },
+  { method: 'GET', path: '/api/v1/knowledge/:id/draft/evidence', rule: 'knowledge.submit' },
   // 审核队列：只有 review 者进得来（队列里是**所有人**的待确认/冲突条目）。
   { method: 'GET', path: '/api/v1/knowledge/review', rule: 'knowledge.review' },
   { method: 'GET', path: '/api/v1/knowledge/review/:id/source', rule: 'knowledge.review' },
   { method: 'GET', path: '/api/v1/knowledge/review/:id/source/file', rule: 'knowledge.review' },
   // 确认整组：提交人（owner）或有 review 权限的人都可，owner 判在 handler 里。
   { method: 'POST', path: '/api/v1/knowledge/groups/:groupId/confirm', rule: 'knowledge.submit' },
+  { method: 'POST', path: '/api/v1/knowledge/groups/:groupId/confirm/:entryId', rule: 'knowledge.submit' },
   // 驳回单条：同上，owner-or-review 判在 handler 里。
   { method: 'POST', path: '/api/v1/knowledge/:id/reject', rule: 'knowledge.submit' },
   // 撤回一条已生效的知识：同上，owner-or-review 判在 handler 里。
@@ -296,6 +305,7 @@ export const ROUTE_PERMISSIONS: readonly RoutePermission[] = [
   // 列表与导出是**别人**的赞踩与提问原文，和问答记录同档收在 admin 一侧。
   // 导出会写 `feedback_exports` 审计行，所以是 POST 不是 GET。
   { method: 'GET', path: '/api/v1/admin/feedback', rule: 'feedback.manage' },
+  { method: 'POST', path: '/api/v1/admin/feedback/:runId/review', rule: 'feedback.manage' },
   { method: 'POST', path: '/api/v1/admin/feedback/:runId/export', rule: 'feedback.manage' },
 
   // ── 运行 Trace（O7，管理端只读）────────────────────────────

@@ -9,7 +9,7 @@
  *   而且还要自己写一层 Zod→JSON Schema 的转换，纯属多此一举。
  *   TypeBox 的 schema 本身就是 JSON Schema，且能反推 TS 类型，正好满足"单一事实源"。
  */
-import { StringEnum, Type, type Static } from '@earendil-works/pi-ai';
+import { StringEnum, Type, type Static } from './tool-schema.ts';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 import {
   MATERIALS,

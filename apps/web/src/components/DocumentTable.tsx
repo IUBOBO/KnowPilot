@@ -86,19 +86,19 @@ export function DocumentTable({
   }
 
   return (
-    <table className="table">
+    <table className="table document-table">
       <thead>
         <tr>
           <th>标题</th>
-          <th style={{ width: 96 }}>材料</th>
-          <th style={{ width: 84 }}>状态</th>
-          <th style={{ width: 104 }}>块数 / 向量</th>
-          <th style={{ width: 84 }}>大小</th>
+          <th>材料</th>
+          <th>状态</th>
+          <th className="document-metric">块数 / 向量</th>
+          <th className="document-metric">大小</th>
           {/* 上传者：历史数据（`uploaded_by` 为 NULL）显示「未记录」而不是留白 ——
               "没有记录"与"没有人传"是两件事，留白会被读成后者。 */}
-          <th style={{ width: 96 }}>上传者</th>
-          <th style={{ width: 156 }}>上传时间</th>
-          {canReindex && <th style={{ width: 112 }}>操作</th>}
+          <th>上传者</th>
+          <th>上传时间</th>
+          {canReindex && <th className="document-actions-column">操作</th>}
         </tr>
       </thead>
       <tbody>
@@ -123,23 +123,15 @@ function DocumentRow({ doc, busy, canReindex, onReindex, onDelete }: {
           <FileTypeIcon fileName={doc.fileName} title={doc.title} />
           <div className="doc-title">{doc.title}</div>
         </div>
-        {doc.fileName !== null && doc.fileName !== doc.title && (
-          <div className="dim mono" style={{ fontSize: '0.71875rem' }}>{doc.fileName}</div>
+        {doc.knowledgeEntryId === null && doc.fileName !== null && doc.fileName !== doc.title && (
+          <div className="doc-file-name" title={doc.fileName}>{doc.fileName}</div>
         )}
         <DocumentParsingNotice parsing={parsing} compact={!doc.ingestNote} />
       </td>
       <td>
-        {MATERIAL_LABELS[doc.material]}
-        {/* 知识确认入库时也会物化成一份 material='knowledge' 的文档，
-            与用户**自己上传**的知识点文档在列表里长得一模一样。不标出来的话，
-            两种来源就分不清了（一个能撤回、一个不能）。 */}
-        {doc.knowledgeEntryId !== null && (
-          <div style={{ marginTop: 6 }}>
-            <span className="pill" title="由知识沉淀确认后生成，不是直接上传的材料">
-              知识沉淀
-            </span>
-          </div>
-        )}
+        <span className="document-material">
+          {doc.knowledgeEntryId !== null ? '沉淀知识点' : MATERIAL_LABELS[doc.material]}
+        </span>
       </td>
       <td>
         <span className={`pill ${parsing.status === '已就绪' ? 'ok' : parsing.tone}`}>{parsing.status}</span>
@@ -149,7 +141,7 @@ function DocumentRow({ doc, busy, canReindex, onReindex, onDelete }: {
           </div>
         )}
       </td>
-      <td className="mono">
+      <td className="document-metric">
         {doc.chunkCount}
         {doc.chunkCount > 0 && (
           // 向量数单独列出来：它少于块数就意味着这份文档的语义检索
@@ -158,26 +150,31 @@ function DocumentRow({ doc, busy, canReindex, onReindex, onDelete }: {
           <span className={vecClass(doc)}> / {doc.embeddedChunkCount}</span>
         )}
       </td>
-      <td className="mono">{formatBytes(doc.byteSize)}</td>
-      <td className="record-person-value">{doc.uploadedByName ?? <span className="dim">未记录</span>}</td>
-      <td className="mono record-date-value">{formatTime(doc.createdAt)}</td>
+      <td className="document-metric">{formatBytes(doc.byteSize)}</td>
+      <td className="record-person-value">
+        {doc.uploadedByName === null ? <span className="dim">未记录</span> :
+          <span className="document-uploader" title={doc.uploadedByName}>{doc.uploadedByName}</span>}
+      </td>
+      <td className="record-date-value">{formatTime(doc.createdAt)}</td>
       {canReindex && (
         <td>
           {/* 按钮对每一份都显示、不等"过时"才出现（只有过时的才给按钮的话，
               用户会以为这是某种异常处理入口）。过时的行有黄色标记指路，
               想主动重切某一份时也不用先想办法把它标成过时。 */}
-          <button
-            type="button"
-            className="link-btn"
-            disabled={busy}
-            title={`按当前的解析与切块策略（v${INDEX_VERSION}）重新切一遍这份文档`}
-            onClick={() => onReindex(doc.id)}
-          >
-            重建
-          </button>{' '}
-          {doc.knowledgeEntryId !== null ? <Link to="/knowledge">知识撤回</Link> : (
-            <button type="button" className="link-btn" disabled={busy} onClick={() => onDelete(doc)}>删除</button>
-          )}
+          <div className="row-actions document-row-actions">
+            <button
+              type="button"
+              className="link-btn"
+              disabled={busy}
+              title={`按当前的解析与切块策略（v${INDEX_VERSION}）重新切一遍这份文档`}
+              onClick={() => onReindex(doc.id)}
+            >
+              重建
+            </button>
+            {doc.knowledgeEntryId !== null ? <Link className="link-btn" to="/knowledge">知识撤回</Link> : (
+              <button type="button" className="link-btn danger" disabled={busy} onClick={() => onDelete(doc)}>删除</button>
+            )}
+          </div>
         </td>
       )}
     </tr>

@@ -312,6 +312,8 @@ export interface Answer {
  * 进而让"要不要加检索轮次"这类决策建立在错误的数字上。
  */
 export interface RunUsage {
+  /** Numeric costUsd is the known subtotal when some provider prices are unavailable. */
+  unknownCostCalls?: number;
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
@@ -352,6 +354,8 @@ export interface FollowUpRewrite {
 }
 
 export interface AskRequest {
+  conversationId?: string;
+  clientRequestId?: string;
   documentScope?: import('./ask-document-scope.ts').AskDocumentScopeV1;
   question: string;
   /**
@@ -561,6 +565,11 @@ export interface ListAskRecordsResponse {
 export type AskReviewVerdict = 'supported' | 'insufficient' | 'contradicted';
 
 export interface AskEvidenceReview {
+  additionalCitations?: readonly Citation[];
+  reviewId?: string;
+  parentRunId?: string;
+  status?: 'completed' | 'partial' | 'stale';
+  quoteStatus?: 'matched';
   claims: readonly {
     statement: string;
     verdict: AskReviewVerdict;

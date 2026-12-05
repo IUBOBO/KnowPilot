@@ -1,13 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import {
-  AppError, KNOWLEDGE_KINDS, KNOWLEDGE_MAX_INPUT_CHARS, hasPermission,
+  AppError, KNOWLEDGE_KINDS, KNOWLEDGE_MAX_INPUT_CHARS, KNOWLEDGE_MAX_EVIDENCE_CHARS,
+  KNOWLEDGE_MIN_INPUT_CHARS, hasPermission, needsDraftDocumentEvidence,
   type AuthUser, type CreateKnowledgeDraftsResponse, type KnowledgeDraftDetails,
-  type ChunkContextResponse, type KnowledgeDraftOrigin, type KnowledgeEntry, type KnowledgeReviewSource,
+  type ChunkContextResponse, type KnowledgeDraftEvidencePreview, type KnowledgeDraftOrigin, type KnowledgeEntry, type KnowledgeReviewSource,
 } from '@knowpilot/shared';
 import type { Db } from '../db/index.ts';
 import { getChunkContext } from '../documents/repo.ts';
+import { previewDraftEvidence } from './draft-evidence.ts';
 import { generateDrafts, type KnowledgeDeps } from './generate.ts';
-import { draftFingerprint, parseDraftSource, readDraftText, resolveDraftSource, revalidateDraftOrigin } from './draft-source.ts';
+import { draftFingerprint, parseDraftSource, readDraftText, resolveDraftSource, revalidateDraftOrigin, withDraftDocumentContext } from './draft-source.ts';
 import { findById, insertEntries, listByGroup, updateDraftContent } from './repo.ts';
 import type { DraftInput } from './tools.ts';
 
@@ -65,7 +67,7 @@ export async function createKnowledgeDrafts(
 ): Promise<CreateKnowledgeDraftsResponse> {
   if (!hasPermission(user.role, 'knowledge.submit')) throw new AppError('permission_denied', '当前账号无权生成知识草稿。');
   if (body.consentConfirmed !== true) throw new AppError('invalid_argument', '请先确认将本次素材发送至云端模型处理。');
-  const origin = resolveDraftSource(deps.db, user, parseDraftSource(body.source, body.text));
+  const origin = withDraftDocumentContext(deps.db, resolveDraftSource(deps.db, user, parseDraftSource(body.source, body.text)));
   const groupId = 'draft-' + draftFingerprint(user.id, origin.kind, origin.id, origin.version,
     origin.kind === 'document' ? origin.chunkId : '',
     origin.kind === 'note' && origin.selection !== undefined ? JSON.stringify(origin.selection) : '', origin.excerpt);
@@ -77,6 +79,7 @@ export async function createKnowledgeDrafts(
   return withKnowledgeDraftMutation(deps.db, groupId, async () => {
     const out = await generate(deps, {
       text: origin.excerpt, sourceKind: origin.kind, userId: user.id, ...(requestId === undefined ? {} : { requestId }),
+      ...(origin.kind !== 'document' || origin.documentContext === undefined ? {} : { documentContext: origin.documentContext }),
     });
     revalidateDraftOrigin(deps.db, origin);
     const candidates = out.drafts.filter((draft) =>
@@ -102,6 +105,13 @@ export function assertKnowledgeDraftSource(db: Db, entry: KnowledgeEntry): void 
   revalidateDraftOrigin(db, origin);
 }
 
+/** Enrich legacy drafts from the verified current document, without modifying the saved draft. */
+export function attachDraftDocumentContext(db: Db, entry: KnowledgeEntry): KnowledgeEntry {
+  const origin = entry.note?.draftSource;
+  if (origin?.kind !== 'document') return entry;
+  return { ...entry, note: { ...entry.note, draftSource: withDraftDocumentContext(db, origin) } };
+}
+
 export function assertKnowledgeDraftReady(db: Db, entry: KnowledgeEntry): void {
   assertKnowledgeDraftSource(db, entry);
   if (entry.note?.draftSource !== undefined) {
@@ -109,9 +119,48 @@ export function assertKnowledgeDraftReady(db: Db, entry: KnowledgeEntry): void {
     if (current?.status !== entry.status || current.note?.revision !== entry.note.revision ||
         current.content !== entry.content || current.kind !== entry.kind) return contention();
   }
+  if (entry.status === 'proposed' && needsDraftDocumentEvidence(entry)) {
+    throw new AppError('invalid_argument', '此条仍需补充原文依据。请在草稿卡片中核对来源、填写原文摘录并保存。');
+  }
   if (entry.note?.draftDetails?.claim === 'unclassified') {
     throw new AppError('invalid_argument', '草稿依据不足。请先编辑，补充可确认的内容。');
   }
+}
+
+function normalizeEvidence(value: string): string {
+  return value.trim().replace(/\s+/gu, '');
+}
+
+function currentDocumentContext(db: Db, origin: Extract<KnowledgeDraftOrigin, { kind: 'document' }>) {
+  const context = getChunkContext(db,origin.chunkId);
+  return context?.document.id === origin.id && context.archivedIndexVersion === undefined ? context : null;
+}
+
+export function readDraftEvidence(
+  db: Db, user: AuthUser, id: string, revision: string | undefined,
+): KnowledgeDraftEvidencePreview {
+  const entry = findById(db,id);
+  const origin = entry?.note?.draftSource;
+  if (entry?.createdById !== user.id || entry.status !== 'proposed' || origin?.kind !== 'document') {
+    throw new AppError('not_found','没有这条可核对原文的草稿。');
+  }
+  if (revision !== String(entry.note?.revision ?? 1)) return contention();
+  assertKnowledgeDraftSource(db,entry);
+  const context = currentDocumentContext(db,origin);
+  if (!context) throw new AppError('not_found','草稿的原文当前无法读取。');
+  return previewDraftEvidence(context,entry);
+}
+
+function documentEvidence(db: Db, origin: Extract<KnowledgeDraftOrigin, { kind: 'document' }>, raw: unknown): string {
+  if (typeof raw !== 'string' || raw.length > KNOWLEDGE_MAX_EVIDENCE_CHARS ||
+      normalizeEvidence(raw).length < KNOWLEDGE_MIN_INPUT_CHARS) {
+    throw new AppError('invalid_argument', `请粘贴支持此条的原文句子或连续数行（最多 ${KNOWLEDGE_MAX_EVIDENCE_CHARS} 字）。`);
+  }
+  const excerpt = normalizeEvidence(raw);
+  if (normalizeEvidence(origin.excerpt).includes(excerpt)) return raw.trim();
+  const context = currentDocumentContext(db,origin);
+  if (context && normalizeEvidence(context.siblings.map(chunk => chunk.text).join('\n')).includes(excerpt)) return raw.trim();
+  throw new AppError('invalid_argument', '这段摘录无法逐字匹配原资料的引用段落或同页正文。请打开原文，复制相关句子再试。');
 }
 
 export function editKnowledgeDraft(db: Db, user: AuthUser, id: string, raw: Record<string, unknown>): KnowledgeEntry {
@@ -124,9 +173,22 @@ export function editKnowledgeDraft(db: Db, user: AuthUser, id: string, raw: Reco
   const content = readDraftText(raw.content);
   const kind = KNOWLEDGE_KINDS.find((option) => option === raw.kind);
   if (kind === undefined) throw new AppError('invalid_argument', '请选择有效的知识类型。');
+  const origin = entry.note?.draftSource;
+  let details = entry.note?.draftDetails;
+  if (raw.evidence !== undefined || raw.evidenceReviewed !== undefined) {
+    if (origin?.kind !== 'document' || raw.evidenceReviewed !== true) {
+      throw new AppError('invalid_argument', '请核对原文是否支持此条表述，再确认保存原文依据。');
+    }
+    details = { claim: 'edited', evidence: documentEvidence(db,origin,raw.evidence), evidenceCheckedByAuthor: true };
+  } else if (content !== entry.content) {
+    const previousEvidence = details?.evidence;
+    details = origin?.kind === 'document'
+      ? { claim: 'unclassified', ...(previousEvidence === undefined ? {} : { evidence: previousEvidence }) }
+      : { claim: 'edited' };
+  }
   const note = {
     ...entry.note, revision: revision + 1,
-    ...(content === entry.content ? {} : { draftDetails: { claim: 'edited' as const } }),
+    ...(details === undefined ? {} : { draftDetails: details }),
   };
   if (!updateDraftContent(db, { id, owner: user.id, revision, content, kind, note })) return contention();
   const saved = findById(db, id);
@@ -177,7 +239,9 @@ export function presentKnowledgeEntry(entry: KnowledgeEntry, viewer: AuthUser | 
     if (!(error instanceof AppError)) throw error;
     sourceAvailable = false;
   }
-  if (sourceAvailable && entry.createdById === viewer?.id) return entry;
+  if (sourceAvailable && entry.createdById === viewer?.id) {
+    return db === undefined ? entry : attachDraftDocumentContext(db, entry);
+  }
   const { draftSource: _, draftDetails, lifecycle, reviewSubmission: _submission, ...remaining } = entry.note;
   const hideContent = !sourceAvailable && entry.status !== 'active';
   return {

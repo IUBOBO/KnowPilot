@@ -7,7 +7,6 @@ import { CommandPalette, type PalettePage } from './components/CommandPalette.ts
 import { RecentRail } from './components/RecentRail.tsx';
 import { ADMIN_ENTRY_PERMISSIONS, roleLabel, useAuth } from './auth.tsx';
 import { useDocumentUploads } from './components/DocumentUploads.tsx';
-import { MeetingNotificationBadge } from './components/MeetingNotificationBadge.tsx';
 import { toApiError } from './api.ts';
 import { readNoteSearchState, type AskActivity, type NoteSearchState } from './ask-session.ts';
 
@@ -45,6 +44,7 @@ interface NavGroup {
 
 /** 折叠状态存哪儿。与主题同一个惯例：带版本号的键，读写都包 try。 */
 const NAV_COLLAPSE_KEY = 'knowpilot.nav.collapsed.v1';
+const GUIDANCE_NAV_TITLE = '科研指导与成长';
 
 /**
  * 【为什么默认是"全部展开"，而不是记住上次之后就默认折叠】
@@ -56,7 +56,10 @@ function readCollapsed(): readonly string[] {
     const raw = localStorage.getItem(NAV_COLLAPSE_KEY);
     if (raw === null) return [];
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((t): t is string => typeof t === 'string') : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((title): title is string => typeof title === 'string')
+      .map((title) => title === '科研组会' ? GUIDANCE_NAV_TITLE : title);
   } catch {
     // localStorage 在隐私模式 / 禁用 Cookie 时会**抛异常**而不是返回 null（见 theme.ts）。
     return [];
@@ -113,7 +116,11 @@ function palettePages(
   );
 }
 
-const MEETING_NAV_TITLE = '科研组会';
+const legacyMeetingTitles:Record<string,string>={
+  meetings:'组会安排','student-workspace':'我的科研工作区','mentor-workspace':'导师工作台',
+  'research-progress':'周期科研进展','research-tasks':'科研待办','meeting-notifications':'组会通知',
+  'meeting-preparation':'组会准备',
+};
 
 /**
  * 用户端导航。
@@ -142,14 +149,10 @@ const USER_NAV: readonly NavGroup[] = [
     ],
   },
   {
-    title: MEETING_NAV_TITLE,
+    title: GUIDANCE_NAV_TITLE,
     items: [
-      { to: '/meetings', label: '组会安排', icon: 'users', permission: 'meeting.access' },
-      { to: '/research-progress', label: '周期科研进展', icon: 'history', permission: 'meeting.access' },
-      { to: '/research-tasks', label: '科研待办', icon: 'sop', permission: 'meeting.access' },
       { to: '/research-history', label: '个人成长档案', icon: 'docs', permission: 'meeting.access' },
       { to: '/research-advice', label: '科研优化建议', icon: 'experience', permission: 'meeting.access' },
-      { to: '/meeting-notifications', label: '组会通知', icon: 'capture', permission: 'meeting.access' },
     ],
   },
   {
@@ -299,7 +302,6 @@ function NavSection({
                 >
                   <NavIcon name={item.icon} />
                   {item.label}
-                  {item.to === '/meeting-notifications' && <MeetingNotificationBadge />}
                   {item.to === '/ask' && askActivity !== 'idle' && (
                     <span className="nav-ask-status" role="status">{ASK_ACTIVITY_LABELS[askActivity]}</span>
                   )}
@@ -438,15 +440,7 @@ function ThemeToggle() {
 
 export function Layout() {
   const { can, user } = useAuth();
-  let workspaceEntry: NavEntry | undefined;
-  if (user?.role === 'member') {
-    workspaceEntry = { to: '/student-workspace', label: '我的科研工作区', icon: 'users', permission: 'meeting.access' };
-  } else if (user?.role === 'mentor') {
-    workspaceEntry = { to: '/mentor-workspace', label: '导师工作台', icon: 'users', permission: 'meeting.access' };
-  }
-  const userNav = workspaceEntry === undefined ? USER_NAV : USER_NAV.map((group) =>
-    group.title === MEETING_NAV_TITLE ? { ...group, items: [workspaceEntry, ...group.items] } : group,
-  );
+  const userNav = USER_NAV;
   const { button: documentJobsButton } = useDocumentUploads();
   const { pathname, state } = useLocation();
   const showAsk = pathname === '/ask' || pathname === '/ask/';
@@ -495,7 +489,7 @@ export function Layout() {
       : [...userNav, ...ADMIN_NAV]
           .flatMap((group) => group.items)
           .filter((item) => matchesPath(item, pathname))
-          .sort((a, b) => b.to.length - a.to.length)[0]?.label ?? '首页';
+          .sort((a, b) => b.to.length - a.to.length)[0]?.label ?? legacyMeetingTitles[pathname.split('/')[1]??''] ?? '首页';
 
   useEffect(() => setRailOpen(false), [pathname]);
   useEffect(() => {
@@ -607,7 +601,15 @@ export function Layout() {
           </div>
         </header>
         <div className={`content${showRail ? '' : ' content-no-rail'}${railOpen ? ' rail-open' : ''}`}>
-          <main className="main" data-route={pathname}>
+          <main className="main" data-route={pathname}
+            onChangeCapture={event => {
+              const picker = event.target;
+              if (picker instanceof HTMLSelectElement && !picker.multiple && picker.size <= 1 &&
+                  window.matchMedia('(prefers-reduced-motion: no-preference)').matches && typeof picker.animate === 'function') {
+                picker.animate([{backgroundColor:'var(--accent-soft)'},{backgroundColor:'var(--field)'}],
+                  {duration:180,easing:'ease-out'});
+              }
+            }}>
             {(askVisited || showAsk) && user !== null && (
               <div className="ask-page-slot" hidden={!showAsk}>
                 <Suspense fallback={<p className="dim" role="status">正在加载问答…</p>}>

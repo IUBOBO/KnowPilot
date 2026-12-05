@@ -1,5 +1,6 @@
 import {
   AppError, hasPermission, type AuthUser, type KnowledgeEntry, type KnowledgeLifecycleReview, type KnowledgeNote,
+  type KnowledgePublicationComparison,
 } from '@knowpilot/shared';
 import { findUserById } from '../auth/users.ts';
 import { embeddingModelKey, type AppConfig } from '../config.ts';
@@ -9,17 +10,37 @@ import { detectConflict, type ConflictCheck } from './conflict.ts';
 import { DISCOVERY_SIMILARITY_THRESHOLD } from './discovery-classifier.ts';
 import { currentCandidateRevision, discoverMatch, vectorCandidates } from './discovery.ts';
 import { readDraftText } from './draft-source.ts';
+import { documentFact } from './document-facts.ts';
 import { assertKnowledgeDraftReady } from './drafts.ts';
 import { findById, markSuperseded } from './repo.ts';
 import { withdrawDocumentIfUnreferenced } from './withdraw.ts';
 
+export class KnowledgePublicationBlocked extends AppError {
+  constructor(message: string, readonly comparison: KnowledgePublicationComparison | undefined) {
+    super('invalid_argument',message,{httpStatus:409});
+  }
+}
+
+function visibleComparison(db: Db, user: AuthUser, id: string | undefined): KnowledgePublicationComparison | undefined {
+  if (!id || currentCandidateRevision(db,user,id) === undefined) return;
+  const row = findById(db,id);
+  if (!row) return;
+  const content = row.content.trim();
+  return {
+    excerpt:content.length > 300 ? content.slice(0,300)+'…' : content,
+    ...(row.firstChunkId === null ? {} : {chunkId:row.firstChunkId}),
+  };
+}
+
 function classifyDraftForPublication(db: Db, user: AuthUser, entry: KnowledgeEntry) {
-  const match = discoverMatch(db, user, entry.content);
+  const match = discoverMatch(db, user, entry.content, documentFact(entry));
   if (match.kind === 'duplicate') {
-    throw new AppError('invalid_argument', '已有完全重复的正式知识。可忽略或驳回本草稿。', { httpStatus: 409 });
+    throw new KnowledgePublicationBlocked('已有完全重复的正式知识。可驳回本草稿。', visibleComparison(db,user,match.neighbor?.id));
   }
   if (match.kind === 'insufficient') {
-    throw new AppError('invalid_argument', '缺少明确依据，或条件、版本等字段不明确。请补充后再确认。', { httpStatus: 409 });
+    throw new KnowledgePublicationBlocked(
+      `${match.reason}请编辑草稿，写清研究对象和适用条件后再确认。`,
+      visibleComparison(db,user,match.neighbor?.id));
   }
   if (match.neighbor === null || (match.kind !== 'supplement' && match.kind !== 'version' && match.kind !== 'conflict')) {
     return undefined;
@@ -54,10 +75,15 @@ export async function checkDraftPublication(
   if (proposal !== undefined) return proposal;
 
   const model = embeddingModelKey(config);
-  const eligible = vectorCandidates(db, user, entry.content, model);
+  const eligible = vectorCandidates(db, user, entry.content, model, documentFact(entry));
   const check = await checkVectors(db, config, entry, (id) => eligible.ids.has(id));
   if (check.kind === 'conflict') {
-    throw new AppError('invalid_argument', '与正式知识相似但缺少可核对的依据、条件或版本。请补充后再确认。', { httpStatus: 409 });
+    const sourceStatus = entry.note?.draftSource?.kind === 'document' ? '原文依据已核对。' : '';
+    const comparison = visibleComparison(db,user,check.conflict.neighborEntryId);
+    throw new KnowledgePublicationBlocked(
+      sourceStatus + '此条与已有正式知识表述相似，系统还无法判断两条是否属于同一事实。' +
+      (comparison ? '请对照下方条目，' : '请核对正文，') + '写清原文中能够区分的对象、项目编号或适用条件。',
+      comparison);
   }
   // Keep the observations made before fallback even when embedding is unavailable.
   return { check, vectorRevision: { model, revision: eligible.revision } };
@@ -68,7 +94,7 @@ export function assertStillDirectPublication(db: Db, user: AuthUser, entry: Know
   if (entry.note?.lifecycleVersion !== 1) return;
   if (classifyDraftForPublication(db, user, entry) !== undefined ||
       (vectorRevision !== undefined &&
-        vectorCandidates(db, user, entry.content, vectorRevision.model).revision !== vectorRevision.revision)) {
+        vectorCandidates(db, user, entry.content, vectorRevision.model, documentFact(entry)).revision !== vectorRevision.revision)) {
     throw new AppError('invalid_argument', '正式知识在处理期间发生变化，请重试确认。', { httpStatus: 409 });
   }
 }
@@ -91,7 +117,7 @@ export async function resolveLifecycle(
     if (currentCandidateRevision(db, user, lifecycle.targetId) !== lifecycle.targetRevision) {
       throw new AppError('invalid_argument', '对照知识已经变化。请先驳回当前稿，由作者重新提交以便比对。', { httpStatus: 409 });
     }
-    if (discoverMatch(db, user, updatedContent).kind === 'duplicate') {
+    if (discoverMatch(db, user, updatedContent, documentFact({...entry,content:updatedContent})).kind === 'duplicate') {
       throw new AppError('invalid_argument', '审核正文与已有正式知识完全重复。', { httpStatus: 409 });
     }
   };

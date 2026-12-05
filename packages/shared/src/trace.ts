@@ -179,6 +179,9 @@ export interface ListAdminTracesResponse {
 
 /** 一次模型调用流水（来自 `usage_events`，不是 Trace 表自己的行）。 */
 export interface TraceUsageEvent {
+  reviewId?: string;
+  requestId?: string;
+  parentRunId?: string;
   eventId: string;
   model: string;
   purpose: string;

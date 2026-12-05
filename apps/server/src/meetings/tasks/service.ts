@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {extname} from 'node:path';
-import {AppError,RESEARCH_TASK_ACTIONS,PRIVATE_MATERIAL_MAX_BYTES,type TaskSourceRef,type TasksView,type ResearchTaskState,type ResearchTaskAction,type ResearchTaskRow,type ResearchTaskEvent} from '@knowpilot/shared';
+import {AppError,RESEARCH_TASK_ACTIONS,PRIVATE_MATERIAL_MAX_BYTES,type TaskSubject,type TaskSourceRef,type TasksView,type ResearchTaskState,type ResearchTaskAction,type ResearchTaskRow,type ResearchTaskEvent} from '@knowpilot/shared';
 import {type Db,withWriteTransaction} from '../../db/index.ts';
 import {absent,stale,taskScope,taskSource,candidates} from './sources.ts';
 
@@ -10,7 +10,7 @@ export function listTaskSubjects(db:Db,actor:string){
   return db.prepare(`SELECT g.id AS groupId,g.name AS groupName,u.id AS owner,u.display_name AS name,m.active
     FROM meeting_subject_access a JOIN meeting_groups g ON g.id=a.group_id JOIN users u ON u.id=a.student_id AND u.role='member'
     JOIN meeting_memberships m ON m.user_id=u.id AND m.group_id=g.id WHERE a.viewer_id=? ORDER BY g.name,u.display_name`).all(actor)
-    .map(r=>({...r,active:r.active===1}));
+    .map(r=>({groupId:String(r.groupId),groupName:String(r.groupName),owner:String(r.owner),name:String(r.name),active:r.active===1} satisfies TaskSubject));
 }
 // Caller may use within a write transaction to validate progress→task links against the authenticated actor.
 export function availableResearchTasks(db:Db,group:string,owner:string,actor:string){

@@ -14,12 +14,13 @@
  *   设计文档把"模型只能引编号、不能产出结构化结论"当作防幻觉的基石
  *   （见 shared/answer.ts 开头）。联网下线后写路径也一起没了，这条约束更容易守住。
  */
-import { StringEnum, Type, type Static } from '@earendil-works/pi-ai';
+import { StringEnum, Type, type Static } from './tool-schema.ts';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 import {
   JOURNAL_SYSTEMS,
   isUnverifiedSource,
   rankingSourceLabel,
+  rankingDimension,
   type CitationField,
   type JournalRanking,
   type JournalSystem,
@@ -62,9 +63,7 @@ export interface JournalToolDeps {
 /**
  * 一条分区记录 → 引用卡片上的结论字段。**年份、体系、来源缺一不可**（决策 2）。
  *
- * 【核对状态为什么看 source 而不是 verified】官方分区表导进来的那条
- *   `verified` 也是 0（没人逐条核过），但它本身就是权威数据源。按 verified
- *   判断会给它打上"未经权威数据源核对"——一句明确的假话。判据只能是来源。
+ * 取得途径与逐条核验状态分别展示。
  */
 export function rankingFields(r: JournalRanking, journalName: string): CitationField[] {
   const fields: CitationField[] = [
@@ -73,15 +72,18 @@ export function rankingFields(r: JournalRanking, journalName: string): CitationF
     { label: '年份', value: String(r.year) },
   ];
   // 维度空串 = 这条数据没有维度信息，不显示空标签。
-  if (r.category !== '') fields.push({ label: '维度', value: r.category });
+  if (r.category !== '') {
+    const dim=rankingDimension(r.system,r.category,r.categoryLevel);
+    fields.push({ label: '维度', value: ({major:'大类：',minor:'小类：',jcr:'JCR Category：',unknown:'层级待核：'})[dim.level] + dim.name });
+  }
   fields.push({ label: '分区', value: r.rank });
   if (r.top) fields.push({ label: 'Top 期刊', value: '是' });
   if (r.note !== null) fields.push({ label: '补充', value: r.note });
-  fields.push({ label: '数据来源', value: rankingSourceLabel(r.source) });
+  fields.push({ label: '数据来源', value: rankingSourceLabel(r.source, r.sourceUrl) });
   // 库里可能还留着**当年联网回填**的行（source = 'web_search'）：联网功能没了，
   // 但这些行还在表里、还会被查出来。它们仍然必须打上"未经核对"的标注 ——
   // 判断依据是数据来源，不是"系统现在还能不能联网"。
-  if (isUnverifiedSource(r.source)) fields.push({ label: '核对状态', value: '未经权威数据源核对' });
+  fields.push({ label: '核对状态', value: r.verified ? '已核对' : '未经权威数据源核对' });
   if (r.sourceUrl !== null) fields.push({ label: '来源链接', value: r.sourceUrl });
   fields.push({ label: '抓取时点', value: r.fetchedAt });
   return fields;
@@ -176,7 +178,7 @@ export function createJournalTool(
                     '同一本刊的大类分区与小类分区可以不同，不说维度就成了另一件事。',
                   hit.some((r) => isUnverifiedSource(r.source))
                     ? `其中来自**网络检索**的记录，回答里必须原样注明「${UNVERIFIED_WEB_LABEL}」。`
-                    : '这些记录来自权威分区表或人工录入，可以正常引用。',
+                    : '引用时标明取得途径和实际核对状态。转载与人工记录均不能自动视作官方核实。',
                 ].join('\n'),
               },
             ],

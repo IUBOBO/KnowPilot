@@ -1,0 +1,92 @@
+{
+  "baseline": "8d19eee6e3e684160c73c586f1589fe11a7083c6",
+  "executionScope": "PI-01 working tree; frozen production files unchanged",
+  "recordedAt": "2026-12-04 17:16 +0800",
+  "commands": [
+    {
+      "command": "npm run typecheck",
+      "exitCode": 0,
+      "seconds": 26.953,
+      "log": "tmp/pi-01/locked-baseline/typecheck.log"
+    },
+    {
+      "command": "npm run verify-answer-review -w @knowpilot/server",
+      "exitCode": 0,
+      "seconds": 0.914,
+      "log": "tmp/pi-01/locked-baseline/verify-answer-review.log"
+    },
+    {
+      "command": "npm run verify-resume -w @knowpilot/server",
+      "exitCode": 0,
+      "seconds": 5.67,
+      "log": "tmp/pi-01/locked-baseline/verify-resume.log"
+    },
+    {
+      "command": "npm run verify-eval -w @knowpilot/server",
+      "exitCode": 0,
+      "seconds": 2.176,
+      "log": "tmp/pi-01/locked-baseline/verify-eval.log"
+    },
+    {
+      "command": "npm run verify-auth -w @knowpilot/server",
+      "exitCode": 0,
+      "seconds": 5.433,
+      "log": "tmp/pi-01/locked-baseline/verify-auth.log"
+    },
+    {
+      "command": "npm run verify-knowledge -w @knowpilot/server",
+      "exitCode": 0,
+      "seconds": 3.51,
+      "log": "tmp/pi-01/locked-baseline/verify-knowledge.log"
+    },
+    {
+      "command": "npm run verify-budget -w @knowpilot/server",
+      "exitCode": 0,
+      "seconds": 2.325,
+      "log": "tmp/pi-01/locked-baseline/verify-budget.log"
+    },
+    {
+      "command": "npm run verify-context -w @knowpilot/server",
+      "exitCode": 0,
+      "seconds": 0.538,
+      "log": "tmp/pi-01/locked-baseline/verify-context.log"
+    },
+    {
+      "command": "npm run verify-trace -w @knowpilot/server",
+      "exitCode": 0,
+      "seconds": 3.641,
+      "log": "tmp/pi-01/locked-baseline/verify-trace.log"
+    },
+    {
+      "command": "npm run build -w @knowpilot/web",
+      "exitCode": 0,
+      "seconds": 1.932,
+      "log": "tmp/pi-01/locked-baseline/web-build.log"
+    },
+    {
+      "command": "node --import tsx apps/web/tests/verify-review-flows.mjs",
+      "exitCode": 0,
+      "seconds": 8.975,
+      "browser": "Chromium 158 from isolated @sparticuz/chromium",
+      "log": "tmp/pi-01/locked-baseline/legacy-ui-isolated.log"
+    },
+    {
+      "command": "npm run verify-journal -w @knowpilot/server",
+      "exitCode": 0,
+      "seconds": 0.975,
+      "log": "tmp/pi-01/locked-baseline/journal-server.log"
+    },
+    {
+      "command": "node --import tsx apps/web/tests/verify-journal-metrics.mjs --browser",
+      "exitCode": 0,
+      "seconds": 12.473,
+      "log": "tmp/pi-01/locked-baseline/journal-browser.log"
+    },
+    {
+      "command": "npm run verify-pi-baseline -w @knowpilot/server -- --require-frozen --report ../../tmp/pi-01/fixture-report.json",
+      "exitCode": 0,
+      "seconds": null,
+      "log": "tmp/pi-01/final-fixture.log"
+    }
+  ]
+}

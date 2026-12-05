@@ -363,13 +363,16 @@ export function getRunTrace(db: Db, runId: string): AdminTraceDetail | null {
 function listUsageEventsOfRun(db: Db, runId: string): TraceUsageEvent[] {
   const rows = db
     .prepare(
-      `SELECT event_id, model, purpose, input_tokens, output_tokens,
+      `SELECT event_id, review_id, request_id, parent_run_id, model, purpose, input_tokens, output_tokens,
               cache_read, cache_creation, cost_usd, duration_ms, created_at
          FROM usage_events
-        WHERE run_id = ?
+        WHERE run_id = ? OR parent_run_id = ?
         ORDER BY created_at, id`,
     )
-    .all(runId) as unknown as {
+    .all(runId, runId) as unknown as {
+    review_id: string | null;
+    request_id: string | null;
+    parent_run_id: string | null;
     event_id: string;
     model: string;
     purpose: string;
@@ -383,6 +386,9 @@ function listUsageEventsOfRun(db: Db, runId: string): TraceUsageEvent[] {
   }[];
   return rows.map((r) => ({
     eventId: r.event_id,
+    ...(r.review_id === null ? {} : {reviewId: r.review_id}),
+    ...(r.request_id === null ? {} : {requestId: r.request_id}),
+    ...(r.parent_run_id === null ? {} : {parentRunId: r.parent_run_id}),
     model: r.model,
     purpose: r.purpose,
     inputTokens: r.input_tokens,

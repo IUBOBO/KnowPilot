@@ -34,6 +34,23 @@ export const LEDGER_ROW_STATUS_LABELS: Record<LedgerRowStatus, string> = {
   skipped: '已跳过',
 };
 
+export interface LedgerSheetMapping {
+  sheetName: string;
+  target: LedgerImportTarget | null;
+  headerRow: number;
+  /** 1-based column index; empty selections are omitted. */
+  fields: Record<string, number>;
+}
+
+export interface LedgerSheetPreview extends LedgerSheetMapping {
+  headerCandidates: string[][];
+}
+
+export interface LedgerWorkbookPreview {
+  sheets: LedgerSheetPreview[];
+  fields: Record<LedgerImportTarget, { key: string; label: string; required: boolean }[]>;
+}
+
 export interface LedgerImportRow {
   id: string;
   batchId: string;

@@ -72,3 +72,4 @@ export interface HealthResponse {
   /** ISO 8601 时间戳 */
   time: string;
 }
+export * from './growth-archive.ts';

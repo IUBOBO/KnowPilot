@@ -7,7 +7,8 @@ import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import ExcelJS from 'exceljs';
-import { parseLedgerWorkbook } from './parse.ts';
+import { parseLedgerWorkbook, previewLedgerWorkbook } from './parse.ts';
+import assert from 'node:assert/strict';
 import { createBatch, getBatch, importReady, importRow, listBatches, updateRow } from './service.ts';
 import { openDb } from '../db/index.ts';
 import { insertUser } from '../auth/users.ts';
@@ -124,6 +125,29 @@ try {
       NOW,
     );
     check('恢复后重新校验', restored.row.status === 'ready');
+  }
+
+  console.log('预检、自定义列及重复确认');
+  {
+    const custom = new ExcelJS.Workbook();
+    const s = custom.addWorksheet('自定义人员');
+    s.addRow(['课题组人员']); s.addRow(['Student', 'Code', '忽略']);
+    s.addRow(['测试学生', 123, '不导入']); s.getCell('B3').numFmt = '000000';
+    const buf = Buffer.from(await custom.xlsx.writeBuffer());
+    const pre = await previewLedgerWorkbook(buf);
+    assert.equal(pre.sheets[0]?.target,null);
+    const mapping = [{sheetName:s.name,headerRow:2,target:'person',fields:{name:1,studentNo:2}}];
+    const mapped = await parseLedgerWorkbook(buf,mapping);
+    assert.deepEqual(mapped[0]?.normalized,{name:'测试学生',studentNo:'000123'});
+    assert.equal(mapped[0]?.rowNo,3);
+    await assert.rejects(parseLedgerWorkbook(buf,[{...mapping[0],fields:{studentNo:2}}]),/缺少必填列/);
+    await assert.rejects(parseLedgerWorkbook(buf,[{...mapping[0],fields:{name:1,studentNo:1}}]),/同一列/);
+    const f = {buffer:buf,fileName:'人员.xlsx',mapping,previewId:'c777ca86-185a-4861-aa8f-75f95f6aee93'};
+    const first = await createBatch(db,storage,f,memberId,NOW);
+    const again = await createBatch(db,storage,f,memberId,NOW);
+    assert.equal(first.batch.id,again.batch.id);
+    assert.equal(db.prepare("SELECT 1 FROM people WHERE name='测试学生'").get(),undefined);
+    check('非标准表头、定位源行、零填充学号、映射校验和幂等草稿',true);
   }
 
   console.log('批量导入');

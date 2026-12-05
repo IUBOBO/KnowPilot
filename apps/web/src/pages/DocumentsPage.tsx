@@ -76,6 +76,9 @@ export function DocumentsPage() {
    */
   const [searchParams] = useSearchParams();
   const rawMaterial = searchParams.get('material');
+  const failedOnly = searchParams.get('status') === 'failed';
+  const pageOffset = Math.max(0, Number(searchParams.get('offset')) || 0);
+  const [failedTotal, setFailedTotal] = useState(0);
   const listMaterial: Material | null =
     rawMaterial !== null && (MATERIALS as readonly string[]).includes(rawMaterial)
       ? (rawMaterial as Material)
@@ -117,18 +120,17 @@ export function DocumentsPage() {
       // 过滤放到后端做，不在前端筛：前端筛的前提是"先取回全部再挑"，
       // 而列表本身有条数上限 —— 一旦总量超过上限，某个材料类型可能一条都取不回来，
       // 页面显示成空，却没有任何迹象说明是被截断的。
-      const path =
-        listMaterial !== null
-          ? `/api/v1/documents?material=${listMaterial}`
-          : '/api/v1/documents';
+      const path = failedOnly ? '/api/v1/documents?status=failed&limit=100&offset=' + pageOffset :
+        listMaterial !== null ? `/api/v1/documents?material=${listMaterial}` : '/api/v1/documents';
       const body = await apiGet<ListDocumentsResponse>(path, signal);
       setDocs(body.items);
+      setFailedTotal(body.total ?? 0);
       setListError(null);
     } catch (err) {
       if (isAbort(err)) return;
       setListError(toApiError(err));
     }
-  }, [listMaterial]);
+  }, [listMaterial, failedOnly, pageOffset]);
 
   useEffect(() => {
     const ac = new AbortController();
@@ -262,9 +264,10 @@ export function DocumentsPage() {
           也顺手把漏掉的那一类补上。
           做成 <Link> 而不是按钮：地址要能收藏、能贴给别人、能按后退键回来。 */}
       <nav className="tabs" aria-label="按材料类型筛选">
-        <Link to="/docs" className={listMaterial === null ? 'tab active' : 'tab'}>
+        <Link to="/docs" className={listMaterial === null && !failedOnly ? 'tab active' : 'tab'}>
           全部
         </Link>
+        <Link to="/docs?status=failed" className={failedOnly ? 'tab active' : 'tab'}>索引或解析失败</Link>
         {MATERIALS.map((m) => (
           <Link
             key={m}
@@ -275,6 +278,9 @@ export function DocumentsPage() {
           </Link>
         ))}
       </nav>
+      {failedOnly && <div className="note-buttons"><span>{failedTotal} 份失败材料</span>
+        {pageOffset > 0 && <Link to={'/docs?status=failed&offset='+Math.max(0,pageOffset-100)}>上一页</Link>}
+        {failedTotal > pageOffset+100 && <Link to={'/docs?status=failed&offset='+(pageOffset+100)}>下一页</Link>}</div>}
 
       {/* 上传收进弹窗（「界面整理-new」§六.4）：这一页 90% 的使用是"翻已有的文档"，
           而那张表单原先把文档表格挤到了下半屏。同意条跟着一起进来 ——

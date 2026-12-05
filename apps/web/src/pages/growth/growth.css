@@ -1,0 +1,142 @@
+/* Growth-specific arrangements inside KnowPilot's standard page, cards and dialogs. */
+.gr-workspace {
+  container-type: inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.gr-modal, .gr-drawer, .gr-form { min-width: 0; overflow-wrap: anywhere; }
+.gr-workspace :is(button, select), :is(.gr-modal, .gr-drawer, .gr-form) :is(button, input, select, textarea) {
+  min-width: 0;
+  max-width: 100%;
+}
+.gr-import-action, .gr-metrics b { display: inline-flex; align-items: center; gap: 8px; }
+.gr-workspace .nav-icon { width: 1.1em; height: 1.1em; }
+.gr-person, .gr-row, .gr-version, .gr-meta, .gr-controls, .gr-tools, .gr-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.gr-person { margin-bottom: 16px; align-items: flex-end; }
+.gr-person .kp-choice { width: min(100%, 19rem); z-index: 2; }
+.gr-person .kp-choice .field { position: relative; }
+.gr-person .kp-choice .field::after {
+  content: '';
+  position: absolute;
+  inset-inline-end: 1rem;
+  inset-block-end: 1rem;
+  width: .45rem;
+  height: .45rem;
+  border: solid var(--ink-3);
+  border-width: 0 2px 2px 0;
+  rotate: 45deg;
+  pointer-events: none;
+}
+.gr-person .kp-choice[data-open] .field::after { rotate: 225deg; border-color: var(--accent-ink); }
+.gr-person .kp-choice input[role="combobox"] { padding-inline-end: 2.4rem; }
+.gr-person .kp-choice-list { position: absolute; inset-inline: 0; inset-block-start: 100%; }
+.gr-person .dim { align-self: flex-end; padding-block: 8px; }
+.gr-overview, .gr-evidence, .gr-import-grid, .gr-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.gr-overview { align-items: start; }
+.gr-overview > .card { min-width: 0; margin-bottom: 0; }
+.gr-card .nav-icon { color: var(--accent-ink); }
+.gr-card p, .gr-drawer p { margin: 6px 0; white-space: pre-wrap; }
+.gr-quote, .gr-quote-bar {
+  margin: 8px 0 16px;
+  padding: 10px 14px;
+  background: var(--surface-2);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+}
+.gr-quote p, .gr-quote-bar p, .gr-original {
+  margin: 0;
+  white-space: pre-wrap;
+  font-size: var(--reading-size);
+  line-height: var(--reading-leading);
+}
+.gr-quote footer, .gr-muted, .gr-card small, .gr-drawer small, .gr-version span {
+  font-size: .8125rem;
+  color: var(--ink-3);
+}
+.gr-quote footer, .gr-quote-bar a { display: block; margin-top: 6px; }
+.gr-quote footer { text-align: end; }
+.gr-metrics > div, .gr-timeline li > div, .gr-row, .gr-version, .gr-history-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.gr-metrics > div, .gr-work, .gr-timeline li, .gr-match, .gr-actions li, .gr-drawer section {
+  padding-block: 10px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.gr-right { display: block; margin: 8px 0 0 auto; }
+.gr-timeline, .gr-actions { margin: 0; padding: 0; list-style: none; }
+.gr-timeline li:last-child, .gr-actions li:last-child { border: 0; }
+.gr-history-row { width: 100%; text-align: start; }
+.gr-tools, .gr-sources, .gr-controls, .gr-evidence, .gr-meta { margin-block: 12px; }
+.gr-workspace summary, .gr-drawer summary { cursor: pointer; }
+.gr-form label, .gr-drawer label, .gr-file, .gr-meta label { display: grid; gap: 5px; margin-block: 8px; }
+.gr-form fieldset { min-width: 0; padding: 12px; margin: 12px 0; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.gr-form textarea, .gr-drawer textarea { min-height: 5.5em; }
+.gr-import-grid textarea { min-height: 9em; }
+.gr-check, .gr-form .gr-check { display: flex; align-items: baseline; gap: 8px; margin-block: 12px; }
+.gr-check input { flex: none; }
+.gr-match select { width: 100%; }
+.gr-match .pill { margin-inline-start: 8px; }
+.gr-modal h3, .gr-form h3, .gr-drawer h3 { margin: 0 0 6px; }
+.gr-modal input[type='date'] {
+  background: var(--field);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  padding: 8px 11px;
+  font: inherit;
+}
+.gr-count { margin-right: auto; color: var(--ink-3); }
+.gr-error { color: var(--err-ink); }
+.gr-ok { color: var(--ok-ink); }
+.gr-drawer > details, .gr-drawer > form { margin-block: 16px; }
+.gr-workspace details > summary { padding-block: 6px; }
+.gr-patent-counts { display: flex; flex-wrap: wrap; gap: 4px; }
+.gr-patent-counts .gr-patent-count { min-height: var(--compact-control-height); background: var(--accent-softer); }
+.gr-patent-details { margin: 12px 0 0; padding: 0; list-style: none; }
+.gr-patent-details > li { padding-block: 10px; border-block-end: 1px solid var(--line); overflow-wrap: anywhere; }
+.gr-patent-details > li > a { color: var(--accent-ink); font-weight: 650; }
+.gr-patent-details p { display: flex; flex-wrap: wrap; gap: 3px 16px; margin: 4px 0 0; color: var(--ink-3); }
+.gr-table-wrap { max-width: 100%; overflow-x: auto; margin-block: 10px; }
+.gr-table-wrap .table { min-width: 32rem; }
+.gr-table-wrap :is(th, td) { text-align: start; vertical-align: top; }
+.gr-table-wrap :is(td a, small) { display: block; }
+.gr-thesis dl { margin: 0; }
+.gr-thesis dl > div + div { margin-top: 10px; }
+.gr-thesis dt { font-weight: 600; color: var(--ink); }
+.gr-thesis dd { margin: 3px 0; white-space: pre-line; }
+.gr-actions li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+.gr-actions li > span { color: var(--ink-3); }
+.gr-evidence { align-items: start; }
+.gr-original mark { background: var(--mark-bg); color: var(--mark-ink); }
+.gr-end { justify-content: flex-end; }
+.gr-steps { margin: 0; padding-inline-start: 1.4em; }
+.gr-steps li + li { margin-top: 6px; }
+
+@container (max-width: 42rem) {
+  .gr-overview, .gr-evidence { grid-template-columns: minmax(0, 1fr); }
+  .gr-actions li { grid-template-columns: auto minmax(0, 1fr); }
+  .gr-actions li > :is(span, button) { grid-column: 2; }
+  .gr-actions li > button { justify-self: start; }
+}
+@media (max-width: 620px) {
+  .gr-import-grid, .gr-pair { grid-template-columns: minmax(0, 1fr); }
+  .dialog:has(.gr-modal) .dialog-actions { flex-wrap: wrap; }
+}
