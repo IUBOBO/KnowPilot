@@ -11,6 +11,8 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export interface AppConfig {
+  /** Stable root for stored document source paths; defaults to repoRoot for existing installations. */
+  documentSourceRoot?: string;
   port: number;
   /** 绝对路径 */
   dbPath: string;
@@ -306,11 +308,15 @@ export function loadConfig(): AppConfig {
   const dataRoot = anchor(repoRoot, trimmed(process.env['DATA_ROOT']) ?? 'data/datasets');
 
   const embedDtype = parseDtype(process.env['EMBED_DTYPE']);
+  const documentSourceRoot = trimmed(process.env['DOCUMENT_SOURCE_ROOT']);
 
   return {
     port,
     dbPath: anchor(repoRoot, process.env['DB_PATH'] ?? 'data/knowpilot.db'),
     uploadDir: anchor(repoRoot, process.env['UPLOAD_DIR'] ?? 'data/uploads'),
+    ...(documentSourceRoot === undefined ? {} : {
+      documentSourceRoot: anchor(repoRoot, documentSourceRoot),
+    }),
     repoRoot,
     deepseekApiKey: key !== undefined && key !== '' ? key : undefined,
     modelChat: trimmed(process.env['MODEL_CHAT']),

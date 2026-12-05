@@ -1,6 +1,6 @@
+import { resolveDocumentSource } from './source-path.ts';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { AppError, type DocumentIngestJob, type DocumentIngestStatus, type IngestReport, type UploadDocumentResponse } from '@knowpilot/shared';
 import { embeddingModelKey, type AppConfig } from '../config.ts';
 import { withWriteTransaction, type Db } from '../db/index.ts';
@@ -49,7 +49,7 @@ export async function enqueueDocumentUpload(
       prepared.storeOriginal();
       prepared.insert(db);
     } else if (existing.status !== 'ready' &&
-        (!existing.source_path || !existsSync(resolve(cfg.repoRoot, existing.source_path))) &&
+        (!existing.source_path || !existsSync(resolveDocumentSource(cfg, existing.source_path))) &&
         db.prepare('SELECT 1 FROM document_ingest_leases WHERE document_id = ? AND expires_at > ?')
           .get(documentId, Date.now()) === undefined) {
       // Re-upload can restore a missing original before the user retries parsing it.

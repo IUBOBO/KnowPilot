@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "trackingIssue": 124,
+  "nodes": [
+    { "id": "PI-01", "issue": 125, "requires": [] },
+    { "id": "PI-02", "issue": 126, "requires": ["PI-01"] },
+    { "id": "PI-03", "issue": 127, "requires": ["PI-01"] },
+    { "id": "PI-04", "issue": 128, "requires": ["PI-02"] },
+    { "id": "PI-05", "issue": 129, "requires": ["PI-03", "PI-04", "PI-07"] },
+    { "id": "PI-06", "issue": 130, "requires": ["PI-05"] },
+    { "id": "PI-07", "issue": 131, "requires": ["PI-01"] },
+    { "id": "PI-08", "issue": 132, "requires": ["PI-06"] },
+    { "id": "PI-09", "issue": 133, "requires": ["PI-06", "PI-07"] },
+    { "id": "PI-10", "issue": 134, "requires": ["PI-08", "PI-09"] },
+    { "id": "PI-11", "issue": 135, "requires": ["PI-03", "PI-10"] },
+    { "id": "PI-12", "issue": 136, "requires": ["PI-01"] },
+    { "id": "PI-13", "issue": 137, "requires": ["PI-03", "PI-07", "PI-12"] },
+    { "id": "PI-14", "issue": 138, "requires": ["PI-13"], "conditional": true },
+    { "id": "PI-15", "issue": 139, "requires": ["PI-08", "PI-11", "PI-13"] }
+  ],
+  "sharedFiles": ["packages/shared/src", "apps/server/src/app.ts", "apps/server/src/db/migrations.ts", "apps/server/src/agent/ask-run.ts"],
+  "releaseRule": "Only release downstream implementation after accepted merge SHA regression. PI-14 is optional."
+}

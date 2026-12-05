@@ -20,7 +20,9 @@
     "verify:growth": "node --import tsx --test scripts/verify-growth.mjs",
     "verify:growth-ui": "node --import tsx apps/web/tests/verify-growth-workspace.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "test": "npm run test --workspaces --if-present"
+    "test": "npm run test --workspaces --if-present",
+    "review:local": "node scripts/start-local-review.mjs",
+    "backup:research": "node --import tsx scripts/research-backup.mjs"
   },
   "devDependencies": {
     "typescript": "^5.9.3"

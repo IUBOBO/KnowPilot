@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import {
   MATERIAL_LABELS, RECORD_TYPE_LABELS, formatSectionPath,
   type EvidenceOpenRequest, type OpenEvidence,
@@ -8,19 +8,11 @@ import { fmtDateTime } from '../../format.ts';
 import { Modal } from '../Modal.tsx';
 import { loadEvidence, resolveEvidenceSource, supportsEvidence, type EvidenceReaderSources, type LoadedEvidence } from './evidence-reader.ts';
 import { PdfPreview, type PdfView } from './PdfPreview.tsx';
+import { useReaderDock } from './use-reader-dock.ts';
 import './evidence-viewer.css';
 
-const dockWidth = '(min-width: 1080px)';
 const readerTitle = '证据阅读器';
 const initialPdfView: PdfView = { page: null, zoom: 100 };
-function subscribeWidth(change: () => void) {
-  const media = window.matchMedia(dockWidth);
-  media.addEventListener('change', change);
-  return () => media.removeEventListener('change', change);
-}
-function dockAvailable() {
-  return window.matchMedia(dockWidth).matches;
-}
 
 export function openEvidenceLink(event: MouseEvent<HTMLAnchorElement>, open: () => boolean) {
   if (event.button === 0 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
@@ -218,7 +210,7 @@ export function EvidenceViewer({ reader, children, renderDocument }: {
   children: ReactNode;
   renderDocument?: RenderDocument;
 }) {
-  const docked = useSyncExternalStore(subscribeWidth, dockAvailable);
+  const { docked, workspaceRef } = useReaderDock();
   const titleId = useId();
   const closeButton = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -270,12 +262,12 @@ export function EvidenceViewer({ reader, children, renderDocument }: {
     }} {...(renderDocument === undefined ? {} : { renderDocument })} />
   </div>;
 
-  return <div className={reader !== null && docked ? 'evidence-reader-workspace has-evidence-reader' : 'evidence-reader-workspace'}>
+  return <div ref={workspaceRef} className={reader !== null && docked ? 'evidence-reader-workspace has-evidence-reader' : 'evidence-reader-workspace'}>
     <div className="evidence-reader-host">{children}</div>
     {reader !== null && docked && !dialog && <DesktopReader titleId={titleId} close={closeButton} onClose={close}>
       {content}
     </DesktopReader>}
-    {reader !== null && dialog && <Modal open title={readerTitle} variant={docked ? 'dialog' : 'drawer'}
+    {reader !== null && dialog && <Modal open title={readerTitle} className="evidence-reader-dialog" variant={docked ? 'dialog' : 'drawer'}
       returnFocusTo={reader.trigger} initialFocusTo={closeButton} onClose={close}
       footer={<button type="button" ref={closeButton} onClick={close}>关闭阅读器</button>}>
       {content}

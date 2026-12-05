@@ -738,20 +738,20 @@ function TraceDetailBody({ item }: { item: AdminTraceDetail }) {
                   <tr key={e.eventId}>
                     <td className="mono">{fmtDateTime(e.createdAt)}</td>
                     <td className="mono">{e.model}</td>
-                    <td>{e.purpose}</td>
+                    <td>{e.purpose}{e.reviewId && <small className="dim" title={e.reviewId}> · 复核 {e.reviewId.slice(0,8)}</small>}</td>
                     <td className="mono">{e.inputTokens?.toLocaleString() ?? '—'}</td>
                     <td className="mono">{e.outputTokens?.toLocaleString() ?? '—'}</td>
                     <td className="mono">{e.cacheRead?.toLocaleString() ?? '—'}</td>
                     <td className="mono">{e.cacheCreation?.toLocaleString() ?? '—'}</td>
-                    <td className="mono">{e.costUsd === null ? '—' : `$${e.costUsd.toFixed(6)}`}</td>
+                    <td className="mono">{e.costUsd === null ? '未知' : `$${e.costUsd.toFixed(6)}`}</td>
                     <td className="mono">{e.durationMs === null ? '—' : fmtDuration(e.durationMs)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
             <p className="dim" style={{ fontSize: '0.75rem', margin: '10px 0 0' }}>
-              合计：输入 {totalUsage.input.toLocaleString()} · 输出 {totalUsage.output.toLocaleString()} · 费用 $
-              {totalUsage.cost.toFixed(6)}
+              已知用量小计：输入 {totalUsage.input.toLocaleString()} · 输出 {totalUsage.output.toLocaleString()} · 费用 $
+              {totalUsage.cost.toFixed(6)}{item.usageEvents.some(event=>event.costUsd===null) ? '（另有费用未知的调用）' : ''}
             </p>
           </>
         )}

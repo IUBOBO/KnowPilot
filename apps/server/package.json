@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "verify-document-sources": "node --import tsx src/documents/source-path-check.ts",
     "dev": "node --env-file-if-exists=../../.env --import tsx --watch src/index.ts",
     "start": "node --env-file-if-exists=../../.env --import tsx src/index.ts",
     "migrate": "node --env-file-if-exists=../../.env --import tsx src/migrate.ts",
@@ -42,6 +43,7 @@
     "verify-feedback": "node --import tsx src/feedback/feedback-check.ts",
     "verify-trace": "node --import tsx src/trace/trace-check.ts",
     "verify-eval": "node --import tsx src/eval/eval-check.ts",
+    "verify-pi-baseline": "node --import tsx src/eval/pi-iteration/check.ts",
     "eval": "node --env-file-if-exists=../../.env --import tsx src/eval/run.ts",
     "eval-rerank": "node --env-file-if-exists=../../.env --import tsx src/eval/rerank-experiment.ts",
     "eval-reviewed-retrieval": "node --env-file-if-exists=../../.env --import tsx src/eval/reviewed-retrieval.ts",
@@ -66,20 +68,27 @@
     "verify-retrieval-policy": "node --env-file-if-exists=../../.env --import tsx src/documents/retrieval-policy-check.ts",
     "reindex-stale": "node --env-file-if-exists=../../.env --import tsx src/documents/reindex-stale-cli.ts",
     "import-chunk-history": "node --env-file-if-exists=../../.env --import tsx src/documents/import-chunk-history-cli.ts",
-    "verify-rerank": "node --env-file-if-exists=../../.env --import tsx src/documents/rerank-check.ts"
+    "verify-rerank": "node --env-file-if-exists=../../.env --import tsx src/documents/rerank-check.ts",
+    "verify-pi-iteration": "node --import tsx src/research/iteration-check.ts",
+    "verify-durable": "node --import tsx src/research/runtime-check.ts"
   },
   "dependencies": {
-    "@earendil-works/pi-agent-core": "^0.87.1",
-    "@earendil-works/pi-ai": "^0.87.1",
+    "@earendil-works/chord": "^1.8.0",
+    "@earendil-works/pi-agent-core": "^1.8.0",
+    "@earendil-works/pi-ai": "^1.8.0",
+    "@earendil-works/pi-durable": "^1.8.0",
     "@gutenye/ocr-node": "^1.4.9",
     "@hono/node-server": "^2.1.1",
     "@huggingface/transformers": "^4.3.0",
     "@knowpilot/shared": "*",
     "@napi-rs/canvas": "^0.1.80",
+    "@types/proper-lockfile": "^4.1.4",
     "exceljs": "^4.4.0",
     "hono": "^4.13.9",
     "mammoth": "^1.13.0",
-    "pdfjs-dist": "^5.4.296"
+    "pdfjs-dist": "^5.4.296",
+    "proper-lockfile": "^4.1.2",
+    "typebox": "1.3.27"
   },
   "devDependencies": {
     "@types/node": "^22.18.0",
