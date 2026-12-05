@@ -31,7 +31,8 @@ interface VectorIndex {
   matrix: Float32Array;
 }
 
-let cache: VectorIndex | null = null;
+// Equal fingerprints on different SQLite connections do not identify the same data.
+let cache: { db: Db; index: VectorIndex } | null = null;
 
 interface EmbeddingRow {
   chunk_id: string;
@@ -51,8 +52,9 @@ function fingerprintOf(db: Db, model: string): string {
 
 function loadIndex(db: Db, model: string): VectorIndex {
   const fingerprint = fingerprintOf(db, model);
-  if (cache !== null && cache.model === model && cache.fingerprint === fingerprint) {
-    return cache;
+  if (cache !== null && cache.db === db &&
+      cache.index.model === model && cache.index.fingerprint === fingerprint) {
+    return cache.index;
   }
 
   const rows = db
@@ -79,8 +81,9 @@ function loadIndex(db: Db, model: string): VectorIndex {
     ids.push(row.chunk_id);
   }
 
-  cache = { model, dim, fingerprint, ids, matrix };
-  return cache;
+  const index = { model, dim, fingerprint, ids, matrix };
+  cache = { db, index };
+  return index;
 }
 
 /** 本进程写入向量后调用，避免刚写完还读旧缓存。 */
