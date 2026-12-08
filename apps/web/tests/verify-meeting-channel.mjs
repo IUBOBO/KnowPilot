@@ -8,9 +8,9 @@ import { withMeetingBrowser } from './meeting-browser.mjs';
 await withMeetingBrowser(async ({db,principal})=>{
   const out=resolve(process.env.KP_UI_ARTIFACTS??'tmp/meeting-channel');
   await mkdir(out,{recursive:true});
-  const group=createMeetingGroup(db,'admin','合成群聊组').id;
-  for(const kind of ['membership','series-creator'])changeMeetingAccess(db,'admin',group,{kind,userId:'mentor-a',enabled:true});
-  const series=createMeetingSeries(db,group,'mentor-a',{title:'双周材料研讨',anchorDate:'2040-01-01',localTime:'09:00',timeZone:'Asia/Shanghai'}).id;
+  const group=(await createMeetingGroup(db,'admin','合成群聊组')).id;
+  for(const kind of ['membership','series-creator'])await changeMeetingAccess(db,'admin',group,{kind,userId:'mentor-a',enabled:true});
+  const series=(await createMeetingSeries(db,group,'mentor-a',{title:'双周材料研讨',anchorDate:'2040-01-01',localTime:'09:00',timeZone:'Asia/Shanghai'})).id;
   const schedule=()=>readSchedule(db,group,series,'mentor-a');
   const target=schedule().occurrences[1];
   const url='/api/v1/meeting-groups/'+group+'/series/'+series+'/channel/candidates';

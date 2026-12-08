@@ -30,7 +30,8 @@ const body = {
   'version-mismatch': { text: '跨版本仍含唯一摘录。', sourceVersion: '3' },
 };
 
-function fixtureServer(page, calls, pending) {
+async function fixtureServer(page, calls, pending) {
+  await page.route('**/api/v2/sources?**',route=>route.fulfill({json:{sources:[],total:0}}));
   return page.route('**/api/v1/**', async (route) => {
     const url = new URL(route.request().url());
     calls.push(url.pathname + url.search);
@@ -50,6 +51,7 @@ function fixtureServer(page, calls, pending) {
         fields: [{ label: '分区', value: 'Q2' }],
       } });
     }
+    if(url.pathname.endsWith('/file'))return route.fulfill({contentType:'text/plain',body:'合成验收原件'});
     const id = url.pathname.split('/').at(-1);
     const data = body[id];
     const denied = id === 'denied' || (id === 'fresh' && pending.denyFresh?.());
@@ -103,7 +105,7 @@ try {
   const sourceButton = desktop.getByRole('button', { name: '打开当前片段' });
   const draft = desktop.getByRole('textbox', { name: '未发送的追问' });
   await draft.fill('合成追问不会丢失');
-  const pane = desktop.getByRole('complementary', { name: '证据阅读器' });
+  const pane = desktop.getByRole('complementary', { name: '原文阅读' });
   await desktop.getByRole('button', { name: '尝试其他会话的引用' }).click();
   await desktop.getByText('未接受该引用', { exact: true }).waitFor();
   assert.equal(calls.length, 0);
@@ -117,51 +119,52 @@ try {
   await pane.getByText(/旧字段修订未保留/u).waitFor();
   await desktop.getByRole('button', { name: '打开期间不符的证据' }).click();
   await pane.getByText(/此证据不可读取/u).waitFor();
-  assert.doesNotMatch(await pane.innerText(), /合成期刊分区|Q2/u);
+  assert.doesNotMatch(await pane.getByRole('region',{name:'当前依据内容'}).innerText(), /合成期刊分区|Q2/u);
   await pane.getByRole('button', { name: '关闭阅读器' }).click();
   await sourceButton.click();
   await pane.locator('mark').waitFor();
   assert.equal(await pane.locator('mark').textContent(), '唯一摘录');
-  assert.equal(await pane.getByRole('link', { name: '下载原件' }).getAttribute('href'), '/api/v1/documents/fixture-doc/file');
+  const originalRequest=desktop.waitForRequest('**/api/v1/documents/fixture-doc/file');
+  await pane.getByRole('button',{name:'下载原件',exact:true}).click();
+  assert.equal(new URL((await originalRequest).url()).pathname,'/api/v1/documents/fixture-doc/file');
   assert.equal(await desktop.evaluate(() => window.injected), undefined);
-  await pane.getByText('同页上下文', { exact: true }).click();
   await pane.getByText('同页上一段合成内容。', { exact: true }).waitFor();
   await desktop.screenshot({ path: resolve(output, 'desktop.png') });
 
   await pane.getByRole('button', { name: '全屏阅读' }).click();
-  const full = desktop.getByRole('dialog', { name: '证据阅读器' });
+  const full = desktop.getByRole('dialog', { name: '原文阅读' });
   await full.locator('mark').waitFor();
   await full.getByRole('button', { name: '返回侧栏' }).click();
   await pane.locator('mark').waitFor();
-  await pane.getByRole('button', { name: '下一条' }).click();
+  await pane.getByRole('button', { name: '下一条依据' }).click();
   await pane.getByText('索引 v1 的历史原文。仅显示当时保留的引用片段。').waitFor();
   assert.equal(await pane.locator('mark').textContent(), '历史摘录');
   assert.equal(await pane.getByText('同页上下文', { exact: true }).count(), 0);
-  await pane.getByRole('link', { name: '下载当前原件' }).waitFor();
-  await pane.getByRole('button', { name: '下一条' }).click();
+  await pane.getByRole('button', { name: '下载当前原件' }).waitFor();
+  await pane.getByRole('button', { name: '下一条依据' }).click();
   await pane.getByText(/未能精确定位摘录/).waitFor();
   assert.equal(await pane.locator('mark').count(), 0);
   assert.match(await pane.innerText(), /无页码/);
 
-  await pane.getByRole('combobox', { name: '来源列表' }).selectOption('3');
+  await pane.getByRole('combobox', { name: '选择资料与引用位置' }).selectOption('3');
   await pane.getByText(/此证据不可读取/).waitFor();
   assert.doesNotMatch(await pane.innerText(), /缓存/);
-  await pane.getByRole('button', { name: '下一条' }).click();
+  await pane.getByRole('button', { name: '下一条依据' }).click();
   await pane.getByRole('heading', { name: '合成投稿台账' }).waitFor();
   assert.match(await pane.innerText(), /来源版本已变化/);
   assert.doesNotMatch(await pane.innerText(), /缓存/);
-  await pane.getByRole('button', { name: '下一条' }).click();
+  await pane.getByRole('button', { name: '下一条依据' }).click();
   await pane.getByText(/此证据不可读取/).waitFor();
-  await pane.getByRole('combobox', { name: '来源列表' }).selectOption('6');
+  await pane.getByRole('combobox', { name: '选择资料与引用位置' }).selectOption('6');
   await seen.promise;
-  await pane.getByRole('button', { name: '上一条' }).click();
+  await pane.getByRole('button', { name: '上一条依据' }).click();
   delivered.resolve();
   await pane.getByText(/此证据不可读取/).waitFor();
   assert.doesNotMatch(await pane.innerText(), /慢响应内容/);
-  await pane.getByRole('combobox', { name: '来源列表' }).selectOption('7');
+  await pane.getByRole('combobox', { name: '选择资料与引用位置' }).selectOption('7');
   await pane.getByText(/此证据不可读取/).waitFor();
   assert.notEqual(new URL(desktop.url()).pathname, '/login');
-  await pane.getByRole('button', { name: '下一条' }).click();
+  await pane.getByRole('button', { name: '下一条依据' }).click();
   await pane.getByText(/来源版本已变化/).waitFor();
   assert.match(await pane.innerText(), /跨版本仍含唯一摘录/);
   assert.equal(await pane.locator('mark').count(), 0);
@@ -198,7 +201,7 @@ try {
   await mobile.goto(fixture);
   const opener = mobile.getByRole('button', { name: '打开当前片段' });
   await opener.click();
-  const drawer = mobile.getByRole('dialog', { name: '证据阅读器' });
+  const drawer = mobile.getByRole('dialog', { name: '原文阅读' });
   await drawer.locator('mark').waitFor();
   const close = drawer.getByRole('button', { name: '关闭阅读器' });
   assert(await close.evaluate((node) => node === window.document.activeElement));

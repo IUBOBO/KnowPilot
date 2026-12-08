@@ -100,8 +100,7 @@ export function describeParsingFailure(error: ApiError, operation: 'upload' | 'r
   if (code === 'unauthenticated') return '登录已过期，请重新登录后再试。';
   if (code === 'permission_denied') return '当前账号没有这个操作的权限，请联系管理员。';
   if (operation === 'upload' && code === 'upstream_unavailable') return message;
-  if (/\.doc 是 Word|Word 97-2003/u.test(message)) return '请用 Word 将旧版文档另存为 .docx 后再上传。';
-  if (/扩展名|上传格式|只支持|不支持.*格式/u.test(message)) return '请选择 PDF、Word（.docx）、Markdown 或纯文本文件。';
+  if (/扩展名|上传格式|只支持|不支持.*格式/u.test(message)) return '请选择 PDF、Word、PowerPoint、Markdown 或纯文本文件。';
   if (/文件过大|超过.{0,20}(上限|限制)|50\s*MB/u.test(message)) return '文件超过大小上限，请缩小文件或分成几份后再上传。';
   if (/文件是空的|文件内容为空|空文件|文件大小为 0/u.test(message)) return '文件没有内容，请选择一份非空文件。';
   if (/旧索引已保留/u.test(message)) return '本次没能完成重建，之前可查询的内容仍可使用。请稍后重试。';

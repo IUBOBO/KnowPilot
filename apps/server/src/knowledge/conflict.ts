@@ -120,7 +120,7 @@ export async function detectConflict(
     };
   }
 
-  const rows = activeKnowledgeVectors(db, model);
+  const rows = (await activeKnowledgeVectors(db, model));
   const eligible = canCompare === undefined ? rows : rows.filter((row) => canCompare(row.entryId));
   if (eligible.length === 0) return { kind: 'clear' };
 

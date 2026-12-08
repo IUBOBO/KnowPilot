@@ -51,16 +51,16 @@ export function toAuthUser(row: UserRow): AuthUser {
   };
 }
 
-export function findByUsername(db: Db, username: string): UserRow | undefined {
-  return db
+export async function findByUsername(db: Db, username: string): Promise<UserRow | undefined> {
+  return (await db
     .prepare(`SELECT ${COLUMNS} FROM users WHERE username = ?`)
-    .get(normalizeUsername(username)) as unknown as UserRow | undefined;
+    .get(normalizeUsername(username))) as unknown as UserRow | undefined;
 }
 
-export function findUserById(db: Db, id: string): UserRow | undefined {
-  return db
+export async function findUserById(db: Db, id: string): Promise<UserRow | undefined> {
+  return (await db
     .prepare(`SELECT ${COLUMNS} FROM users WHERE id = ?`)
-    .get(id) as unknown as UserRow | undefined;
+    .get(id)) as unknown as UserRow | undefined;
 }
 
 /**
@@ -87,10 +87,10 @@ export function toManagedUser(row: UserRow): ManagedUser {
  *   第几页从哪算"，而现在没有一页装不下的可能 —— 等真的装不下再加，
  *   那时才知道该按什么排。
  */
-export function listUsers(db: Db): ManagedUser[] {
-  const rows = db
+export async function listUsers(db: Db): Promise<ManagedUser[]> {
+  const rows = (await db
     .prepare(`SELECT ${COLUMNS} FROM users ORDER BY created_at`)
-    .all() as unknown as UserRow[];
+    .all()) as unknown as UserRow[];
   return rows.map(toManagedUser);
 }
 
@@ -102,12 +102,12 @@ export function listUsers(db: Db): ManagedUser[] {
  *   对方刚改的那一项悄悄抹回旧值 —— 而他改的是"状态"，不该顺带把
  *   "显示名"改回五分钟前。
  */
-export function updateUser(
+export async function updateUser(
   db: Db,
   id: string,
   patch: UpdateUserRequest,
   now: Date,
-): ManagedUser | undefined {
+): Promise<ManagedUser | undefined> {
   const sets: string[] = [];
   const args: (string | null)[] = [];
 
@@ -136,7 +136,7 @@ export function updateUser(
   // 一个字段都没给：不写库、也不当错误 —— 如实返回当前状态。
   // 报 400 的话，前端"每次都回传全部字段"的写法会因为某次全都相同而报错。
   if (sets.length === 0) {
-    const row = findUserById(db, id);
+    const row = (await findUserById(db, id));
     return row === undefined ? undefined : toManagedUser(row);
   }
 
@@ -144,10 +144,10 @@ export function updateUser(
   args.push(now.toISOString());
   args.push(id);
 
-  const result = db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).run(...args);
+  const result = (await db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).run(...args));
   if (Number(result.changes) === 0) return undefined;
 
-  const row = findUserById(db, id);
+  const row = (await findUserById(db, id));
   return row === undefined ? undefined : toManagedUser(row);
 }
 
@@ -159,9 +159,9 @@ export function updateUser(
  */
 export async function setPassword(db: Db, id: string, password: string, now: Date): Promise<boolean> {
   const passwordHash = await hashPassword(password);
-  const result = db
+  const result = (await db
     .prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?')
-    .run(passwordHash, now.toISOString(), id);
+    .run(passwordHash, now.toISOString(), id));
   return Number(result.changes) > 0;
 }
 
@@ -187,7 +187,7 @@ export async function insertUser(db: Db, username: string, input: NewUser, now: 
   const displayName = input.displayName?.trim();
   const passwordHash = await hashPassword(input.password);
 
-  db.prepare(
+  (await db.prepare(
     `INSERT INTO users
        (id, username, display_name, password_hash, role, group_id, status, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
@@ -200,13 +200,13 @@ export async function insertUser(db: Db, username: string, input: NewUser, now: 
     input.groupId ?? null,
     nowIso,
     nowIso,
-  );
+  ));
 
   return id;
 }
 
-export function countUsers(db: Db): number {
-  const row = db.prepare('SELECT COUNT(*) AS n FROM users').get() as unknown as { n: number };
+export async function countUsers(db: Db): Promise<number> {
+  const row = (await db.prepare('SELECT COUNT(*) AS n FROM users').get()) as unknown as { n: number };
   return row.n;
 }
 
@@ -235,7 +235,7 @@ export async function ensureInitialAdmin(
   now: Date,
 ): Promise<EnsureAdminResult | null> {
   if (cfg.adminUsername === undefined || cfg.adminPassword === undefined) return null;
-  if (countUsers(db) > 0) return null;
+  if ((await countUsers(db)) > 0) return null;
 
   const username = normalizeUsername(cfg.adminUsername);
   await insertUser(

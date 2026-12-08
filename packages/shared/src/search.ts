@@ -2,6 +2,7 @@
  * 全文检索的契约。前后端共用。
  */
 import type { CitationField, RecordType } from './answer.ts';
+import type { SourceRefV2 } from './sources-v2.ts';
 import type { Material, MatchSource, SearchMode } from './documents.ts';
 import type { TextSegment } from './text.ts';
 import type { PatentFilter } from './patents.ts';
@@ -158,7 +159,13 @@ export interface RecordEvidenceLocator {
   sourceVersion: string;
 }
 
-export type EvidenceLocator = DocumentEvidenceLocator | RecordEvidenceLocator;
+export interface KnowledgeEvidenceLocator {
+  kind: 'knowledge';
+  source: SourceRefV2;
+  sourceVersion: string;
+}
+
+export type EvidenceLocator = DocumentEvidenceLocator | RecordEvidenceLocator | KnowledgeEvidenceLocator;
 
 export interface DocumentRetrievalHit extends SearchHit, DocumentEvidenceLocator {
   excerpt: string;

@@ -1,3 +1,4 @@
+import { withWriteTransaction } from '../db/index.ts';
 /**
  * 系统配置（大模型接口）的读写（阶段 4C 单元 ③，2026-10-12 由「联网搜索」改造而来）。
  *
@@ -51,23 +52,23 @@ interface ConfigRow {
  *   NULL（命令行 / CI 写的），要么一定能连上人。于是 `updatedByName === null`
  *   只有一种解释，界面可以放心地说"不是网页改的"。
  */
-function readRows(db: Db): ConfigRow[] {
-  return db
+async function readRows(db: Db): Promise<ConfigRow[]> {
+  return (await db
     .prepare(
       `SELECT sc.key, sc.value, sc.updated_at, u.display_name AS updated_by_name
          FROM system_config sc
          LEFT JOIN users u ON u.id = sc.updated_by
         ORDER BY sc.key`,
     )
-    .all() as unknown as ConfigRow[];
+    .all()) as unknown as ConfigRow[];
 }
 
-export function systemConfigView(
+export async function systemConfigView(
   db: Db,
   cfg: AppConfig,
   models: MutableModels,
-): SystemConfigResponse {
-  const items: SystemConfigEntry[] = readRows(db).map((row) => {
+): Promise<SystemConfigResponse> {
+  const items: SystemConfigEntry[] = (await readRows(db)).map((row) => {
     const secret = isSecretKey(row.key);
     return {
       key: row.key,
@@ -79,7 +80,7 @@ export function systemConfigView(
     };
   });
 
-  return { items, model: modelStatus(db, cfg, models) };
+  return { items, model: (await modelStatus(db, cfg, models)) };
 }
 
 /** 一条待写入的配置。 */
@@ -239,15 +240,15 @@ export function parseTestConnectionRequest(body: Record<string, unknown>): TestM
  * 【校验全部在事务之前】`parseSystemConfigUpdate` 已经跑完了（调用方先调它），
  *   所以这里失败的只可能是数据库层面的错，回滚就够了。
  */
-export function applySystemConfigUpdate(
+export async function applySystemConfigUpdate(
   db: Db,
   cfg: AppConfig,
   models: MutableModels,
   writes: readonly ConfigWrite[],
   actorId: string,
   now: Date,
-): SystemConfigResponse {
-  if (writes.length === 0) return systemConfigView(db, cfg, models);
+): Promise<SystemConfigResponse> {
+  if (writes.length === 0) return (await systemConfigView(db, cfg, models));
 
   const stmt = db.prepare(
     `INSERT INTO system_config (key, value, updated_at, updated_by)
@@ -257,16 +258,12 @@ export function applySystemConfigUpdate(
   );
   const at = now.toISOString();
 
-  db.exec('BEGIN');
-  try {
-    for (const w of writes) stmt.run(w.key, w.value, at, actorId);
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+  await withWriteTransaction(db, async () => {
+    for (const w of writes) (await stmt.run(w.key, w.value, at, actorId));
+
+  });
 
   // 回读而不是在内存里拼：生效值的计算逻辑只有 `modelStatus` 一处，
   // 让"保存后界面显示的"与"下次读到的"共用同一条路径，不会各说各话。
-  return systemConfigView(db, cfg, models);
+  return (await systemConfigView(db, cfg, models));
 }

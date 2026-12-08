@@ -16,14 +16,14 @@ const {db}=openDb(file);
 const h=3600_000,t=Date.now(), date=new Date(t-3*h), iso=date.toISOString(), anchor=iso.slice(0,10);
 const ins=db.prepare("INSERT INTO users(id,username,display_name,role,password_hash,created_at,updated_at) VALUES(?,?,?,?,'fixture',?,?)");
 for(const [user,role] of [['student','member'],['mentor','mentor'],['admin','admin']])ins.run(user,user,user,role,iso,iso);
-const group=createMeetingGroup(db,'admin','isolated restart').id;
-for(const userId of ['student','mentor'])changeMeetingAccess(db,'admin',group,{kind:'membership',userId,enabled:true});
-changeMeetingAccess(db,'admin',group,{kind:'series-creator',userId:'mentor',enabled:true});
-const series=createMeetingSeries(db,group,'mentor',{title:'Fixture occurrence',anchorDate:anchor,localTime:'00:00',timeZone:'UTC'},date).id;
-const [occ]=readSchedule(db,group,series,'mentor').occurrences;
-changeOccurrence(db,group,series,occ.id,'mentor',{action:'hold',expectedRevision:1},date);
-savePreferences(db,'student',{record:true,recordAfterHours:1,progress:false,progressAfterDays:7,preparation:false,preparationBeforeHours:24});
-const token=createSession(db,{userId:'student',now:new Date(t),idleDays:1,maxDays:1,ip:null,userAgent:null}).token;
+const group=(await createMeetingGroup(db,'admin','isolated restart')).id;
+for(const userId of ['student','mentor'])await changeMeetingAccess(db,'admin',group,{kind:'membership',userId,enabled:true});
+await changeMeetingAccess(db,'admin',group,{kind:'series-creator',userId:'mentor',enabled:true});
+const series=(await createMeetingSeries(db,group,'mentor',{title:'Fixture occurrence',anchorDate:anchor,localTime:'00:00',timeZone:'UTC'},date)).id;
+const [occ]=(await readSchedule(db,group,series,'mentor')).occurrences;
+await changeOccurrence(db,group,series,occ.id,'mentor',{action:'hold',expectedRevision:1},date);
+await savePreferences(db,'student',{record:true,recordAfterHours:1,progress:false,progressAfterDays:7,preparation:false,preparationBeforeHours:24});
+const token=(await createSession(db,{userId:'student',now:new Date(t),idleDays:1,maxDays:1,ip:null,userAgent:null})).token;
 const id=JSON.stringify(['record',series,0,'student']);
 // Seed a pending delivery, a leased scan, and a previously delivered notice using the legacy contract.
 db.prepare("INSERT INTO meeting_notification_jobs(id,kind,recipient,series_id,sequence_no,occurrence_id,due_at,ready_at,state) VALUES(?,'record','student',?,0,?,?,?,'finished')")

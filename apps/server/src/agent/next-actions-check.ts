@@ -280,12 +280,12 @@ await integrationCheck();
 async function dynamicLookupCheck(): Promise<void> {
   const { db } = openDb(':memory:');
   const now = new Date().toISOString();
-  db.prepare(`INSERT INTO users (id, username, display_name, password_hash, role, created_at, updated_at)
-    VALUES ('u', 'fixture', '测试甲', 'unused', 'member', ?, ?)`).run(now, now);
-  db.prepare(`INSERT INTO patents (id, name, applicant_name, created_by, created_at, updated_at)
-    VALUES ('p', '遥感变化检测专利', '测试乙、测试丙', 'u', ?, ?)`).run(now, now);
-  db.prepare(`INSERT INTO theses (id, author_name, direction, title, grade, created_at, updated_at)
-    VALUES ('t', '测试甲', '遥感变化检测', '遥感实验论文', '不可作为问答来源的成绩', ?, ?)`).run(now, now);
+  (await db.prepare(`INSERT INTO users (id, username, display_name, password_hash, role, created_at, updated_at)
+    VALUES ('u', 'fixture', '测试甲', 'unused', 'member', ?, ?)`).run(now, now));
+  (await db.prepare(`INSERT INTO patents (id, name, applicant_name, created_by, created_at, updated_at)
+    VALUES ('p', '遥感变化检测专利', '测试乙、测试丙', 'u', ?, ?)`).run(now, now));
+  (await db.prepare(`INSERT INTO theses (id, author_name, direction, title, grade, created_at, updated_at)
+    VALUES ('t', '测试甲', '遥感变化检测', '遥感实验论文', '不可作为问答来源的成绩', ?, ?)`).run(now, now));
   const models = createLabModels();
   installFakeModel(models, (turn, context) => {
     if (turn === 0) return [{ name: PATENTS_TOOL, args: { registrant: '测试甲' } }];
@@ -321,7 +321,7 @@ async function dynamicLookupCheck(): Promise<void> {
       res.answer.citations.some((c) => c.sourceType === 'record' && c.recordType === 'M-PATENT') &&
       res.answer.citations.some((c) => c.sourceType === 'record' && c.recordType === 'M-THESIS'));
   } finally {
-    db.close();
+    (await db.close());
   }
 }
 await dynamicLookupCheck();

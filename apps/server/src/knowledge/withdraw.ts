@@ -30,12 +30,12 @@ import { invalidateVectorCache } from '../documents/vector.ts';
  *   重新搜都不管用，只有重启服务才会好。这类"只在长时间运行的进程里出现"的
  *   缺陷最难复现，所以在这里强制失效。
  */
-export function withdrawDocument(db: Db, documentId: string): number {
+export async function withdrawDocument(db: Db, documentId: string): Promise<number> {
   // 排队任务跟随文档级联删除。正在解析的文档保留，调用方可以等任务结束再操作。
-  const result = db.prepare(`DELETE FROM documents WHERE id = ? AND NOT EXISTS (
+  const result = (await db.prepare(`DELETE FROM documents WHERE id = ? AND NOT EXISTS (
     SELECT 1 FROM document_ingest_leases WHERE document_id = documents.id AND expires_at > ?
-  )`).run(documentId, Date.now());
-  if (result.changes === 0 && db.prepare('SELECT 1 FROM documents WHERE id = ?').get(documentId) !== undefined) {
+  )`).run(documentId, Date.now()));
+  if (result.changes === 0 && (await db.prepare('SELECT 1 FROM documents WHERE id = ?').get(documentId)) !== undefined) {
     throw new AppError('invalid_argument', '这份文档正在解析或建立索引，请等任务结束后再删除。', { httpStatus: 409 });
   }
   invalidateVectorCache();
@@ -58,17 +58,17 @@ export function withdrawDocument(db: Db, documentId: string): number {
  * @param exceptEntryId 正在被撤回 / 取代的那一条自己；它不算"引用者"。
  * @returns 实际删掉的行数；0 表示"没删"（无此文档，或还有别的引用者）。
  */
-export function withdrawDocumentIfUnreferenced(
+export async function withdrawDocumentIfUnreferenced(
   db: Db,
   documentId: string,
   exceptEntryId: string,
-): number {
-  const stillReferenced = db
+): Promise<number> {
+  const stillReferenced = (await db
     .prepare(
       `SELECT COUNT(*) AS n FROM knowledge_entries
         WHERE document_id = ? AND status = 'active' AND id <> ?`,
     )
-    .get(documentId, exceptEntryId) as unknown as { n: number };
+    .get(documentId, exceptEntryId)) as unknown as { n: number };
   if (stillReferenced.n > 0) return 0;
-  return withdrawDocument(db, documentId);
+  return (await withdrawDocument(db, documentId));
 }

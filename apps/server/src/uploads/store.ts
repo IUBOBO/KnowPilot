@@ -243,13 +243,13 @@ export function discardChunks(cfg: AppConfig, id: string): number {
  * 用 `updated_at` 而不是 `created_at` 判"久未活动"：一个传了三天、
  * 但每小时都在续传的会话不该被清掉。
  */
-export function sweepStaleSessions(cfg: AppConfig, db: Db, now: Date): number {
+export async function sweepStaleSessions(cfg: AppConfig, db: Db, now: Date): Promise<number> {
   const cutoffMs = now.getTime() - cfg.uploadSessionTtlDays * 24 * 60 * 60 * 1000;
-  const stale = listStalePending(db, new Date(cutoffMs).toISOString());
+  const stale = (await listStalePending(db, new Date(cutoffMs).toISOString()));
   let cleaned = 0;
   for (const row of stale) {
     discardChunks(cfg, row.id);
-    if (markAborted(db, row.id, now.toISOString())) cleaned += 1;
+    if ((await markAborted(db, row.id, now.toISOString()))) cleaned += 1;
   }
   return cleaned;
 }

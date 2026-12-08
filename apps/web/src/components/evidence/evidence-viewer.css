@@ -66,3 +66,15 @@
   border-radius: 0;
 }
 .evidence-reader-controls [aria-disabled="true"] { opacity: .55; cursor: default; }
+
+.evidence-reader-inline { min-width: 0; }
+.evidence-reader-inline .evidence-reader-body { padding: 0; overflow: visible; }
+.evidence-reader-inline .pdf-preview-scroll { max-height: none; }
+.source-original { min-width: 0; }
+.source-original-actions { display: flex; gap: 1rem; align-items: center; margin-block-start: .75rem; }
+.source-markdown { color: var(--ink); overflow-wrap: anywhere; line-height: 1.7; }
+.source-markdown mark { background: var(--mark-bg); color: var(--mark-ink); }
+.source-markdown :is(pre,.source-md-table) { max-width: 100%; overflow-x: auto; }
+.source-markdown pre { padding: .75rem; background: var(--surface-2); white-space: pre; }
+.source-markdown table { width: max-content; min-width: 100%; border-collapse: collapse; }
+.source-markdown :is(th,td) { padding: .35rem .6rem; border: 1px solid var(--line); }

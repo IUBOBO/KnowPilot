@@ -1,3 +1,5 @@
+import { openCliApplicationDb } from '../db/application.ts';
+import { withWriteTransaction } from '../db/index.ts';
 /**
  * 给已有文档补建语义向量。
  *
@@ -26,13 +28,13 @@ interface PendingChunk {
   text: string;
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const force = args.includes('--force');
   const docId = args.find((a) => !a.startsWith('--'));
 
   const cfg = loadConfig();
-  const { db } = openDb(cfg.dbPath);
+  const { db } = await openCliApplicationDb(cfg);
   const model = embeddingModelKey(cfg);
 
   if (!isModelReady(cfg)) {
@@ -43,7 +45,7 @@ function main(): void {
     process.exit(1);
   }
 
-  if (docId !== undefined && findById(db, docId, model) === undefined) {
+  if (docId !== undefined && (await findById(db, docId, model)) === undefined) {
     console.error(`找不到文档：${docId}`);
     process.exit(1);
   }
@@ -68,11 +70,11 @@ function main(): void {
       ? [model, docId]
       : [model];
 
-  const pending = db.prepare(sql).all(...params) as unknown as PendingChunk[];
+  const pending = (await db.prepare(sql).all(...params)) as unknown as PendingChunk[];
 
   if (pending.length === 0) {
     console.log(`没有需要处理的块（模型 ${model}）。`);
-    db.close();
+    (await db.close());
     return;
   }
 
@@ -89,20 +91,16 @@ function main(): void {
       const batch = pending.slice(i, i + BATCH);
       const vectors = await embedTexts(cfg, batch.map((c) => c.text));
 
-      db.exec('BEGIN');
-      try {
-        saveEmbeddings(
+      await withWriteTransaction(db, async () => {
+        (await saveEmbeddings(
           db,
           model,
           batch.map((c, k) => ({ chunkId: c.id, vec: vectors[k] ?? new Float32Array(EMBED_DIM) })),
           EMBED_DIM,
           new Date().toISOString(),
-        );
-        db.exec('COMMIT');
-      } catch (err) {
-        db.exec('ROLLBACK');
-        throw err;
-      }
+        ));
+
+      });
 
       done += batch.length;
       const pct = ((done / pending.length) * 100).toFixed(0);
@@ -112,13 +110,13 @@ function main(): void {
     process.stdout.write('\n');
 
     invalidateVectorCache();
-    console.log(`\n完成。当前模型下共有 ${countEmbeddings(db, model)} 个块有向量。`);
+    console.log(`\n完成。当前模型下共有 ${(await countEmbeddings(db, model))} 个块有向量。`);
     console.log('服务端无需重启：它会自动发现向量已更新。');
-    db.close();
+    (await db.close());
   })().catch((err: unknown) => {
     console.error(`\n失败：${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);
   });
 }
 
-main();
+(await main());

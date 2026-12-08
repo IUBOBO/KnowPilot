@@ -17,6 +17,8 @@
  *     不会报错，只会让排序变成噪音。
  */
 import { existsSync } from 'node:fs';
+import {freemem} from 'node:os';
+import {AppError} from '@knowpilot/shared';
 import { env, pipeline } from '@huggingface/transformers';
 import { embeddingModelKey, onnxPath, type AppConfig } from '../config.ts';
 
@@ -25,11 +27,11 @@ export const EMBED_DIM = 1024;
 
 /**
  * 每次送入模型的文本条数。
- * 取 16 而不是一次全给：一份 246 页的文档有几百个块，一次性喂进去会让
- * 进度长时间不动（看起来像卡死），且峰值内存高得多。16 条大约几秒一批，
+ * 取 4 而不是一次全给：一份 246 页的文档有几百个块，一次性喂进去会让
+ * 进度长时间不动（看起来像卡死），且峰值内存高得多。4 条为一批，
  * 进度可见，失败时也只损失一批。
  */
-const BATCH_SIZE = 16;
+const BATCH_SIZE = 4;
 
 type Extractor = (
   texts: string[],
@@ -61,6 +63,7 @@ async function getExtractor(cfg: AppConfig): Promise<Extractor> {
   }
 
   if (extractorPromise === null) {
+    if(freemem()<1536*1024*1024)throw new AppError('upstream_unavailable','当前可用内存不足 1.5 GiB，暂不加载语义模型；关键词检索仍可用。');
     env.localModelPath = cfg.embedModelDir;
     env.allowRemoteModels = false;
     env.allowLocalModels = true;
@@ -87,7 +90,12 @@ async function getExtractor(cfg: AppConfig): Promise<Extractor> {
  * onProgress 每批回调一次，用于给上传界面/命令行报进度 ——
  * 几万个块跑起来要几分钟，没有进度用户会以为卡死。
  */
-export async function embedTexts(
+let embeddingQueue:Promise<void>=Promise.resolve();
+export function embedTexts(cfg:AppConfig,texts:readonly string[],onProgress?:(done:number,total:number)=>void):Promise<Float32Array[]>{
+  const execution=embeddingQueue.then(()=>embedTextsOnce(cfg,texts,onProgress));
+  embeddingQueue=execution.then(()=>{},()=>{});return execution;
+}
+async function embedTextsOnce(
   cfg: AppConfig,
   texts: readonly string[],
   onProgress?: (done: number, total: number) => void,
@@ -116,7 +124,7 @@ export async function embedTexts(
 /** 预热：启动时后台调用，把首次加载的几秒开销挪到用户点搜索之前。 */
 export function warmUp(cfg: AppConfig): void {
   if (!isModelReady(cfg)) return;
-  void getExtractor(cfg);
+  void getExtractor(cfg).catch(()=>console.warn('本地语义模型暂未预热，关键词检索仍可用。'));
 }
 
 /**

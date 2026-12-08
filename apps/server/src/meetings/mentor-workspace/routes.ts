@@ -20,6 +20,6 @@ function mentor(c: Context<Env>): string {
 }
 
 export function registerMentorWorkspaceRoutes(app: Hono<Env>, db: Db, clock = () => new Date()) {
-  app.get(base, c => c.json(mentorWorkspace(db, mentor(c), clock())));
-  app.get(profile, c => c.json(mentorMemberProfile(db, mentor(c), c.req.param('group'), c.req.param('owner'), clock())));
+  app.get(base, async c => c.json((await mentorWorkspace(db, mentor(c), clock()))));
+  app.get(profile, async c => c.json((await mentorMemberProfile(db, mentor(c), c.req.param('group'), c.req.param('owner'), clock()))));
 }

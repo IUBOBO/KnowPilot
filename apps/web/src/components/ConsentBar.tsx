@@ -22,8 +22,10 @@
  * 图标一律手写内联 SVG。这里也照办 —— 一枚 12px 的锁，不引图标库。
  */
 import { useState, type ReactNode } from 'react';
+import { Modal } from './Modal.tsx';
 
 export interface ConsentBarProps {
+  compact?: boolean;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   /** 未勾选时那一行的短句。必须是**结论**（"这件事会出网"），不是过程说明。 */
@@ -80,6 +82,17 @@ function LockIcon() {
 
 export function ConsentBar(props: ConsentBarProps) {
   const [open, setOpen] = useState(false);
+
+  if (props.compact && props.checked) return <>
+    <div className="consent-status">
+      <LockIcon/><span>{props.granted}</span>
+      <button type="button" className="link-btn" aria-label="云端授权详情" aria-expanded={open} onClick={()=>setOpen(true)}>详情</button>
+    </div>
+    <Modal open={open} title="云端授权" onClose={()=>setOpen(false)}
+      footer={<><button type="button" disabled={props.disabled} onClick={()=>{props.onCheckedChange(false);setOpen(false);}}>撤销授权</button><button type="button" onClick={()=>setOpen(false)}>关闭</button></>}>
+      {props.children}
+    </Modal>
+  </>;
 
   return (
     <>

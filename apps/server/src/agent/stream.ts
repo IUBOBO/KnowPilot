@@ -17,6 +17,7 @@
  */
 import type { Model, Models, SimpleStreamOptions } from '@earendil-works/pi-ai';
 import type { StreamFn } from '@earendil-works/pi-agent-core';
+import { authorizedStream } from './async-stream.ts';
 
 /**
  * 一次运行用的传输参数：接口地址 + API key。
@@ -63,7 +64,7 @@ export function createStreamFn(
   models: Models,
   runSignal?: AbortSignal,
   transport?: ModelTransport,
-  onRequestStart?: (context: Parameters<StreamFn>[1]) => void,
+  onRequestStart?: (context: Parameters<StreamFn>[1]) => void | Promise<void>,
   maxOutputTokens?: number,
 ): StreamFn {
   return (model, context, options?: SimpleStreamOptions) => {
@@ -82,7 +83,9 @@ export function createStreamFn(
         ? { ...withSignal, apiKey: transport.apiKey }
         : withSignal;
 
-    onRequestStart?.(context);
-    return models.streamSimple(requestModel, context, maxOutputTokens === undefined ? requestOptions : { ...requestOptions, maxTokens: Math.min(requestOptions?.maxTokens ?? maxOutputTokens, maxOutputTokens) });
+    return authorizedStream(requestModel,async()=>{
+      await onRequestStart?.(context);
+      return models.streamSimple(requestModel, context, maxOutputTokens === undefined ? requestOptions : { ...requestOptions, maxTokens: Math.min(requestOptions?.maxTokens ?? maxOutputTokens, maxOutputTokens) });
+    });
   };
 }

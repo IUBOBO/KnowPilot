@@ -1,6 +1,10 @@
+import { cursorColumn } from '../db/dialect.ts';
+import { filterAsync } from '../db/async-collections.ts';
+import { everyAsync } from '../db/async-collections.ts';
 import { randomUUID } from "node:crypto";
 import { AppError, type AuthUser } from "@knowpilot/shared";
 import { withWriteTransaction, type Db } from "../db/index.ts";
+import { PgDatabase } from '../db/pg-database.ts';
 import { sourceValid, type SourceDependency } from "./sources.ts";
 import { now, topicFor } from "./repo.ts";
 export const MEMORY_KINDS = [
@@ -37,27 +41,29 @@ export interface MemoryRow {
   created_at: string;
   updated_at: string;
 }
-export function listMemories(
+export async function listMemories(
   db: Db,
   owner: string,
   topic: string,
   offset = 0,
-): MemoryRow[] {
-  topicFor(db, owner, topic);
-  return db
+): Promise<MemoryRow[]> {
+  (await topicFor(db, owner, topic));
+  return (await db
     .prepare(
       "SELECT * FROM research_memories WHERE owner_id=? AND topic_id=? ORDER BY updated_at DESC,id LIMIT 50 OFFSET ?",
     )
-    .all(owner, topic, offset) as unknown as MemoryRow[];
+    .all(owner, topic, offset)) as unknown as MemoryRow[];
 }
-function indexMemory(db: Db, row: MemoryRow): void {
-  db.prepare("DELETE FROM research_memory_fts WHERE id=? AND owner_id=?").run(
+async function indexMemory(db: Db, row: MemoryRow): Promise<void> {
+  // PG queries authoritative private memory inside the owner/topic scope; it never enters the team knowledge index.
+  if(db instanceof PgDatabase)return;
+  (await db.prepare("DELETE FROM research_memory_fts WHERE id=? AND owner_id=?").run(
     row.id,
     row.owner_id,
-  );
+  ));
   if (!row.disabled) {
     const body = JSON.parse(row.body_json) as MemoryBody;
-    db.prepare(
+    (await db.prepare(
       "INSERT INTO research_memory_fts(id,topic_id,owner_id,text) VALUES(?,?,?,?)",
     ).run(
       row.id,
@@ -69,10 +75,10 @@ function indexMemory(db: Db, row: MemoryRow): void {
         ...(body.conditions ?? []),
         ...(body.unresolved ?? []),
       ].join(" "),
-    );
+    ));
   }
 }
-export function remember(
+export async function remember(
   db: Db,
   owner: string,
   topic: string,
@@ -80,8 +86,8 @@ export function remember(
   body: MemoryBody,
   dependencies: readonly SourceDependency[] = [],
   level: MemoryRow["level"] = "candidate",
-): MemoryRow {
-  topicFor(db, owner, topic);
+): Promise<MemoryRow> {
+  (await topicFor(db, owner, topic));
   if (
     !MEMORY_KINDS.includes(kind) ||
     !body.text.trim() ||
@@ -89,10 +95,10 @@ export function remember(
     dependencies.length > (kind === "summary" ? 200 : 40)
   )
     throw new AppError("invalid_argument", "科研记忆内容或来源格式无效。");
-  return withWriteTransaction(db, () => {
+  return (await withWriteTransaction(db, async () => {
     const id = randomUUID(),
       at = now();
-    db.prepare(
+    (await db.prepare(
       "INSERT INTO research_memories(id,topic_id,owner_id,kind,body_json,dependencies_json,level,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
     ).run(
       id,
@@ -104,29 +110,29 @@ export function remember(
       level,
       at,
       at,
-    );
-    const row = db
+    ));
+    const row = (await db
       .prepare("SELECT * FROM research_memories WHERE id=?")
-      .get(id) as unknown as MemoryRow;
-    indexMemory(db, row);
+      .get(id)) as unknown as MemoryRow;
+    (await indexMemory(db, row));
     return row;
-  });
+  }));
 }
-export function editMemory(
+export async function editMemory(
   db: Db,
   owner: string,
   topic: string,
   id: string,
   revision: number,
   patch: { text?: string; disabled?: boolean; confirmed?: boolean },
-): MemoryRow {
-  topicFor(db, owner, topic);
-  return withWriteTransaction(db, () => {
-    const row = db
+): Promise<MemoryRow> {
+  (await topicFor(db, owner, topic));
+  return (await withWriteTransaction(db, async () => {
+    const row = (await db
       .prepare(
         "SELECT * FROM research_memories WHERE id=? AND owner_id=? AND topic_id=?",
       )
-      .get(id, owner, topic) as unknown as MemoryRow | undefined;
+      .get(id, owner, topic)) as unknown as MemoryRow | undefined;
     if (!row) throw new AppError("not_found", "科研记忆不存在。");
     if (row.revision !== revision)
       throw new AppError(
@@ -141,7 +147,7 @@ export function editMemory(
       throw new AppError("invalid_argument", "记忆文本须为 1–8000 字。");
     const body = JSON.parse(row.body_json) as MemoryBody;
     if (patch.text !== undefined) body.text = patch.text;
-    db.prepare(
+    (await db.prepare(
       "UPDATE research_memories SET body_json=?,disabled=?,level=?,revision=revision+1,updated_at=? WHERE id=? AND owner_id=? AND revision=?",
     ).run(
       JSON.stringify(body),
@@ -155,58 +161,58 @@ export function editMemory(
       id,
       owner,
       revision,
-    );
-    db.prepare("INSERT INTO research_memory_events VALUES(?,?,?,?,?,?)").run(
+    ));
+    (await db.prepare("INSERT INTO research_memory_events VALUES(?,?,?,?,?,?)").run(
       randomUUID(),
       id,
       owner,
       revision + 1,
       patch.disabled ? "disable" : "correct",
       now(),
-    );
+    ));
     // Derived summaries depend on memory revision, and are disabled on any correction.
-    const summaries = db
+    const summaries = (await db
       .prepare(
         "SELECT * FROM research_memories WHERE owner_id=? AND topic_id=? AND kind='summary' AND disabled=0",
       )
-      .all(owner, topic) as unknown as MemoryRow[];
+      .all(owner, topic)) as unknown as MemoryRow[];
     for (const s of summaries) {
-      db.prepare(
+      (await db.prepare(
         "UPDATE research_memories SET disabled=1,revision=revision+1,updated_at=? WHERE id=? AND owner_id=?",
-      ).run(now(), s.id, owner);
-      indexMemory(db, { ...s, disabled: 1 });
+      ).run(now(), s.id, owner));
+      (await indexMemory(db, { ...s, disabled: 1 }));
     }
-    db.prepare(
+    (await db.prepare(
       "UPDATE research_topics SET state_json='{}',revision=revision+1,updated_at=? WHERE id=? AND owner_id=?",
-    ).run(now(), topic, owner);
-    const result = db
+    ).run(now(), topic, owner));
+    const result = (await db
       .prepare("SELECT * FROM research_memories WHERE id=? AND owner_id=?")
-      .get(id, owner) as unknown as MemoryRow;
-    indexMemory(db, result);
+      .get(id, owner)) as unknown as MemoryRow;
+    (await indexMemory(db, result));
     return result;
-  });
+  }));
 }
-function visible(
+async function visible(
   db: Db,
   user: AuthUser,
   row: MemoryRow,
   codeRoots: readonly string[],
-): boolean {
+): Promise<boolean> {
   return (
     !row.disabled &&
-    (JSON.parse(row.dependencies_json) as SourceDependency[]).every((dep) =>
-      sourceValid(db, user, dep, codeRoots),
-    )
+    (await everyAsync((JSON.parse(row.dependencies_json) as SourceDependency[]), async (dep) =>
+      (await sourceValid(db, user, dep, codeRoots)),
+    ))
   );
 }
-export function recall(
+export async function recall(
   db: Db,
   user: AuthUser,
   topic: string,
   query: string,
   codeRoots: readonly string[] = [],
-): MemoryRow[] {
-  topicFor(db, user.id, topic);
+): Promise<MemoryRow[]> {
+  (await topicFor(db, user.id, topic));
   // Owner and topic restrictions apply inside SQL, before ranking and limits.
   const terms = [...new Set(query.match(/[\p{L}\p{N}_-]{2,32}/gu) ?? [])].slice(
     0,
@@ -216,34 +222,38 @@ export function recall(
     .filter((t) => t.length >= 3)
     .map((t) => '"' + t.replaceAll('"', '""') + '"')
     .join(" OR ");
-  const ranked = match
-    ? (db
+  const ranked = db instanceof PgDatabase
+    ? await db.prepare(`SELECT m.* FROM research_memories m WHERE m.owner_id=? AND m.topic_id=? AND m.disabled=0 AND m.kind<>'summary'
+       AND EXISTS(SELECT 1 FROM json_each(?) term WHERE instr(lower(m.body_json),lower(term.value))>0) ORDER BY m.updated_at DESC,m.id LIMIT 20`)
+        .all(user.id,topic,JSON.stringify(terms)) as unknown as MemoryRow[]
+    : match
+    ? ((await db
         .prepare(
           `SELECT m.* FROM research_memory_fts f JOIN research_memories m ON m.id=f.id
  WHERE research_memory_fts MATCH ? AND m.owner_id=? AND m.topic_id=? AND m.disabled=0 AND m.kind<>'summary' ORDER BY rank LIMIT 20`,
         )
-        .all(match, user.id, topic) as unknown as MemoryRow[])
+        .all(match, user.id, topic)) as unknown as MemoryRow[])
     : [];
-  const stable = db
+  const stable = (await db
     .prepare(
       "SELECT * FROM research_memories WHERE owner_id=? AND topic_id=? AND disabled=0 AND kind IN ('goal','constraint','object','unresolved','next_action') ORDER BY updated_at DESC LIMIT 201",
     )
-    .all(user.id, topic) as unknown as MemoryRow[];
+    .all(user.id, topic)) as unknown as MemoryRow[];
   if (stable.length > 200)
     throw new AppError(
       "invalid_argument",
       "主题状态条目过多，请停用过时记忆或拆分主题；未静默丢弃约束与未解决事项。",
     );
-  const current = [
+  const current = (await filterAsync([
     ...new Map([...stable, ...ranked].map((row) => [row.id, row])).values(),
-  ].filter((row) => visible(db, user, row, codeRoots));
-  const summary = db
+  ], async (row) => (await visible(db, user, row, codeRoots))));
+  const summary = (await db
     .prepare(
-      "SELECT * FROM research_memories WHERE owner_id=? AND topic_id=? AND kind='summary' AND disabled=0 ORDER BY updated_at DESC,rowid DESC LIMIT 1",
+      `SELECT * FROM research_memories WHERE owner_id=? AND topic_id=? AND kind='summary' AND disabled=0 ORDER BY updated_at DESC,${cursorColumn(db)} DESC LIMIT 1`,
     )
-    .get(user.id, topic) as unknown as MemoryRow | undefined;
+    .get(user.id, topic)) as unknown as MemoryRow | undefined;
   let result = current;
-  if (summary && visible(db, user, summary, codeRoots)) {
+  if (summary && (await visible(db, user, summary, codeRoots))) {
     const entries = JSON.parse(
       (JSON.parse(summary.body_json) as MemoryBody).text,
     ) as { id: string; revision: number }[];
@@ -274,20 +284,20 @@ export function recall(
   return result;
 }
 /** Deterministic compaction: no extra model request, no semantic promotion, no dropped conditions. */
-export function compactResearch(
+export async function compactResearch(
   db: Db,
   user: AuthUser,
   topic: string,
   codeRoots: readonly string[] = [],
-): MemoryRow {
-  topicFor(db, user.id, topic);
-  const rows = (
-    db
+): Promise<MemoryRow> {
+  (await topicFor(db, user.id, topic));
+  const rows = (await filterAsync((
+    (await db
       .prepare(
         "SELECT * FROM research_memories WHERE owner_id=? AND topic_id=? AND disabled=0 AND kind<>'summary' ORDER BY created_at,id",
       )
-      .all(user.id, topic) as unknown as MemoryRow[]
-  ).filter((r) => visible(db, user, r, codeRoots));
+      .all(user.id, topic)) as unknown as MemoryRow[]
+  ), async (r) => (await visible(db, user, r, codeRoots))));
   const serialized = rows.map((r) => ({
     id: r.id,
     revision: r.revision,
@@ -302,7 +312,7 @@ export function compactResearch(
       "invalid_argument",
       "主题状态过长，请先整理记忆或拆分主题；未截断条件和未解决事项。",
     );
-  return remember(
+  return (await remember(
     db,
     user.id,
     topic,
@@ -315,5 +325,5 @@ export function compactResearch(
           .map((dep) => [JSON.stringify(dep), dep]),
       ).values(),
     ],
-  );
+  ));
 }

@@ -1,3 +1,5 @@
+import {ActionMenu,UiIcon} from '../../components/ui/controls.tsx';
+import {useToast} from '../../components/Toast.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { NOTE_BODY_LIMIT, NOTE_TITLE_LIMIT, type AskResponse, type NoteRunInput, type ResearchNote } from '@knowpilot/shared';
@@ -35,10 +37,14 @@ function answerForNote({ answer }: AskResponse) {
   return [answer.answer, ...blocks, ...notes].join('\n\n');
 }
 
-export function AskNoteActions({ result }: { result: AskResponse }) {
+export function AskNoteActions({ result, onSaved,onAppendToRecord }: { result: AskResponse; onSaved?: (note:ResearchNote)=>void;onAppendToRecord?:(draft:NoteDraft)=>void }) {
   const navigate = useNavigate();
   const { user } = useAuth();
   const toolbar = useRef<HTMLDivElement>(null);
+  const menuOpen = useRef(false);
+  const toast=useToast();
+  const [saved,setSaved]=useState(false);
+  useEffect(()=>{if(!saved)return;const timer=setTimeout(()=>setSaved(false),2000);return()=>clearTimeout(timer);},[saved]);
   const [selection, setSelection] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ReturnType<typeof toApiError> | null>(null);
@@ -46,6 +52,7 @@ export function AskNoteActions({ result }: { result: AskResponse }) {
 
   useEffect(() => {
     const update = () => {
+      if(menuOpen.current)return;
       const body = toolbar.current?.closest('article')?.querySelector('.ask-note-content');
       const range = window.getSelection();
       const inside = range?.rangeCount === 1 && range.anchorNode !== null && range.focusNode !== null &&
@@ -83,7 +90,9 @@ export function AskNoteActions({ result }: { result: AskResponse }) {
         title: result.question.trim().slice(0, NOTE_TITLE_LIMIT) || '研究笔记',
         body, tags: [], runs: [copy.run],
       });
-      void navigate('/knowledge/notes?note=' + encodeURIComponent(note.id));
+      setSaved(true);toast.ok('已保存到私人笔记');
+      if(onSaved)onSaved(note);
+      else void navigate('/knowledge/notes?note=' + encodeURIComponent(note.id));
     } catch (err) {
       setError(toApiError(err));
     } finally {
@@ -98,15 +107,13 @@ export function AskNoteActions({ result }: { result: AskResponse }) {
 
   return (
     <div ref={toolbar} className="ask-note-actions">
-      <div className="note-buttons" role="group" aria-label="研究笔记操作">
-        <button type="button" disabled={busy} onClick={() => void save('answer')}>转为研究笔记</button>
-        <button type="button" disabled={busy || selection === ''} onClick={() => void save('selection')}
-          onPointerDown={(event) => { if (event.pointerType === 'mouse') event.preventDefault(); }}>保存选段</button>
-        <button type="button" disabled={busy} onClick={append}
-          onPointerDown={(event) => { if (event.pointerType === 'mouse') event.preventDefault(); }}>追加到已有笔记</button>
-        <DraftSourceAction disabled={busy || selection === ''} source={{ kind: 'ask', id: result.runId,
-          excerpt: selection.replace(/\u0000(E\d+)\u0000/gu, '[$1]') }} />
-      </div>
+      <ActionMenu label={saved?'已保存':'保存笔记'} ariaLabel="保存笔记" trigger={<><UiIcon name={saved?'check':'save'}/>{saved?'已保存':'保存笔记'}</>} onOpenChange={open=>{menuOpen.current=open;}} items={[
+       ...(onAppendToRecord?[{label:selection!==''?'选段加入研究记录':'加入当前研究记录',disabled:busy,onSelect:()=>{const copy=draft(selection!==''?'selection':'answer');if(copy)onAppendToRecord(copy);}}]:[]),
+       {label:'保存完整回答',disabled:busy,onSelect:()=>void save('answer')},
+       ...(selection!==''?[{label:'保存选段',disabled:busy,onSelect:()=>void save('selection')}]:[]),
+       {label:'追加到已有笔记',disabled:busy,onSelect:append},
+      ]}/>
+      {selection!==''&&<DraftSourceAction disabled={busy} source={{kind:'ask',id:result.runId,excerpt:selection.replace(/\u0000(E\d+)\u0000/gu,'[$1]')}}/>}
       {notice && <p role="status">{notice}</p>}
       {error !== null && <ErrorNotice error={error} />}
     </div>

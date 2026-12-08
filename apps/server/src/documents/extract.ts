@@ -22,6 +22,8 @@
  * 原因见 PdfLine.size 的注释。识别本身在 ocr.ts，页面转像素在 rasterize.ts。
  */
 import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { isOfficeFile, officePdf } from './office-preview.ts';
 import { basename, extname } from 'node:path';
 import { AppError, isCjk } from '@knowpilot/shared';
 import { renderPageToRgba } from './rasterize.js';
@@ -110,8 +112,12 @@ export async function extractDocument(
   options: ExtractOptions = {},
 ): Promise<ParsedDocument> {
   const ext = extname(absPath).toLowerCase();
-  if (ext === '.pdf') return extractPdf(absPath, options.ocr, options.maxPdfPages);
-  if (ext === '.docx') return extractDocx(absPath);
+  if (ext === '.pdf') return (extractPdf(absPath, options.ocr, options.maxPdfPages));
+  if (ext === '.docx') return (extractDocx(absPath));
+  if (isOfficeFile(ext)) {
+    const rendered = await officePdf(await readFile(absPath), ext);
+    return extractPdf(rendered, options.ocr, options.maxPdfPages);
+  }
   if (ext === '.md' || ext === '.txt') return extractPlainText(absPath);
   throw new AppError('invalid_argument', `没有针对 "${ext}" 的解析器。`);
 }

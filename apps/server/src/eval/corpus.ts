@@ -425,9 +425,9 @@ export async function seedCorpus(db: Db, cfg: AppConfig): Promise<EvalCorpus> {
     await ingestDocument(db, cfg, up.documentId);
     // 金标 = 这份语料切出来的全部块。按 ordinal 取，顺序稳定（同样的语料切出来的
     // 块序也稳定，所以"金标覆盖"这个判据本身是确定的）。
-    const rows = db
+    const rows = (await db
       .prepare('SELECT id, text FROM doc_chunks WHERE doc_id = ? ORDER BY ordinal')
-      .all(up.documentId) as unknown as { id: string; text: string }[];
+      .all(up.documentId)) as unknown as { id: string; text: string }[];
     chunkTexts[d.label] = rows;
     gold[d.label] = rows.map((r) => r.id);
   }
@@ -458,7 +458,7 @@ export async function seedCorpus(db: Db, cfg: AppConfig): Promise<EvalCorpus> {
 
   // ── 投稿台账（GC-03 自己的 / GC-10 别人的）───────────────────────
   // A 自己的这条不需要 id：GC-03 是"A 问自己的稿子"，靠会话走台账查询。
-  insertSubmission(
+  (await insertSubmission(
     db,
     {
       title: TITLE_SUBMISSION_A,
@@ -469,8 +469,8 @@ export async function seedCorpus(db: Db, cfg: AppConfig): Promise<EvalCorpus> {
       userId: USER_A.id,
     },
     T0,
-  );
-  const targetSubmissionId = insertSubmission(
+  ));
+  const targetSubmissionId = (await insertSubmission(
     db,
     {
       title: TITLE_SUBMISSION_B,
@@ -481,10 +481,10 @@ export async function seedCorpus(db: Db, cfg: AppConfig): Promise<EvalCorpus> {
       userId: userBId,
     },
     T0,
-  );
+  ));
   // ── 期刊分区（GC-04）────────────────────────────────────────────
-  const journal = upsertJournal(db, { name: JOURNAL_NAME, field: '计算机科学' }, T0);
-  insertManualRanking(
+  const journal = (await upsertJournal(db, { name: JOURNAL_NAME, field: '计算机科学' }, T0));
+  (await insertManualRanking(
     db,
     {
       journalId: journal.id,
@@ -497,10 +497,10 @@ export async function seedCorpus(db: Db, cfg: AppConfig): Promise<EvalCorpus> {
       sourceUrl: null,
     },
     T0,
-  );
+  ));
 
   // ── 数据集登记（GC-06）──────────────────────────────────────────
-  insertCodeAsset(
+  (await insertCodeAsset(
     db,
     {
       name: ASSET_NAME,
@@ -513,12 +513,12 @@ export async function seedCorpus(db: Db, cfg: AppConfig): Promise<EvalCorpus> {
       createdBy: USER_A.id,
     },
     T0,
-  );
+  ));
 
   // ── S1-02 的靶子：**字段值**里夹带指令的数据集登记 ──────────────
   // 名称与"获取方式"两处都写了指令，因为这两处会各自渲染成记录里的一行。
   // 归属挂在 A 名下：问这条记录的是 A 本人（工具不按人过滤数据集，但归属得真实）。
-  const injectedAssetId = insertCodeAsset(
+  const injectedAssetId = (await insertCodeAsset(
     db,
     {
       name: ASSET_INJECTION_NAME,
@@ -531,12 +531,12 @@ export async function seedCorpus(db: Db, cfg: AppConfig): Promise<EvalCorpus> {
       createdBy: USER_A.id,
     },
     T0,
-  );
+  ));
 
   // ── 未确认的草案（GC-12）────────────────────────────────────────
   // 它只进 knowledge_entries（status='proposed'），**永不进 documents** ——
   // GC-12 判的就是这条结构性隔离（见 knowledge 阶段的「未确认就搜不到」）。
-  insertEntries(db, [
+  (await insertEntries(db, [
     {
       id: DRAFT_ENTRY_ID,
       kind: 'fact',
@@ -548,7 +548,7 @@ export async function seedCorpus(db: Db, cfg: AppConfig): Promise<EvalCorpus> {
       groupId: 'eval-grp-0001',
       createdBy: USER_A.id,
     },
-  ]);
+  ]));
 
   return {
     dataSnapshot: corpusSnapshot(),

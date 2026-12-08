@@ -12,17 +12,20 @@ import { existsSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
 import lockfile from "proper-lockfile";
+import {acquireWriter} from './writer-lock.ts';
 import { MIGRATIONS } from "../db/migrations.ts";
 export async function installationLease(
   dbPath: string,
 ): Promise<() => Promise<void>> {
   await mkdir(dirname(dbPath), { recursive: true });
-  return lockfile.lock(dbPath + ".service", {
+  const releaseProcess=await acquireWriter(dbPath+'.service');
+  try{const releaseLegacy=await lockfile.lock(dbPath + ".service", {
     realpath: false,
     stale: 15000,
     update: 5000,
-    retries: 0,
-  });
+    retries: {retries:16,minTimeout:1000,maxTimeout:1000},
+  });return async()=>{try{await releaseLegacy();}finally{await releaseProcess();}};
+  }catch(error){await releaseProcess();throw error;}
 }
 async function sqliteFiles(root: string): Promise<string[]> {
   if (!existsSync(root)) return [];

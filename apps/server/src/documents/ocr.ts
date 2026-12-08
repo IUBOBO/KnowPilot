@@ -17,7 +17,7 @@
  *   而且模型要经网络送到每个访客的浏览器。识别必须留在服务端。
  */
 import { existsSync } from 'node:fs';
-import Ocr from '@gutenye/ocr-node';
+import type Ocr from '@gutenye/ocr-node';
 import modelPaths from '@gutenye/ocr-models/node';
 import { AppError } from '@knowpilot/shared';
 
@@ -133,8 +133,8 @@ export async function recognizeImage(
   return normalize(raw);
 }
 
-function getEngine(): Promise<Ocr> {
-  enginePromise ??= Ocr.create({
+async function getEngine(): Promise<Ocr> {
+  enginePromise ??= import('@gutenye/ocr-node').then(({default:Ocr})=>Ocr.create({
     // 显式给出三个路径，而不是用默认值：默认值藏在包的实现里，
     // 而出问题时（识别不出任何字）我们必须能一眼看出它到底加载的哪个文件。
     models: {
@@ -142,7 +142,7 @@ function getEngine(): Promise<Ocr> {
       recognitionPath: modelPaths.recognitionPath,
       dictionaryPath: modelPaths.dictionaryPath,
     },
-  });
+  }));
   return enginePromise;
 }
 

@@ -24,6 +24,13 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { Navigate, useLocation } from 'react-router-dom';
 import { apiGet, apiPost, isAbort } from './api.ts';
 import { forgetAskSession } from './ask-session.ts';
+import {selectedWorkspace,rememberWorkspace} from './workspace-selection.ts';
+import type {ListWorkspacesResponse} from '@knowpilot/shared';
+async function prepareWorkspace(signal?:AbortSignal){
+  try{const data=await apiGet<ListWorkspacesResponse>('/api/v2/workspaces',signal,{noAuthRedirect:true});
+    const selected=selectedWorkspace();rememberWorkspace(data.workspaces.some(w=>w.id===selected)?selected:(data.workspaces.find(w=>w.id===data.legacyWorkspaceId)?.id??data.workspaces[0]?.id));
+  }catch(e){if(isAbort(e))throw e;rememberWorkspace(undefined);}
+}
 import { ForbiddenPage } from './pages/ForbiddenPage.tsx';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'anonymous';
@@ -69,6 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // noAuthRedirect：这里的 401 是"尚未登录"，由 RequireAuth 决定要不要
         // 跳转；让 api 层在这里抢先跳，会把"登录页 → 首页 → 又被弹回登录页"
         // 变成一个自激的循环。
+        await prepareWorkspace(controller.signal);
         const me = await apiGet<MeResponse>('/api/v1/auth/me', controller.signal, {
           noAuthRedirect: true,
         });
@@ -89,6 +97,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // 登录响应只带回 user，不回权限列表 —— 权限的唯一事实来源是服务端的
     // 权限模板，前端再算一份就有了第二处会漂移的实现。所以紧接着问一次 /me。
     await apiPost<LoginResponse>('/api/v1/auth/login', { username, password });
+    await prepareWorkspace();
     const me = await apiGet<MeResponse>('/api/v1/auth/me', undefined, { noAuthRedirect: true });
     setState({ status: 'authenticated', user: me.user, permissions: me.permissions });
   }, []);
@@ -100,6 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // 抛出去让调用方显示错误，是这一层唯一诚实的做法。
     await apiPost<LogoutResponse>('/api/v1/auth/logout', {});
     forgetAskSession();
+    rememberWorkspace(undefined);
     setState(ANONYMOUS);
   }, []);
 

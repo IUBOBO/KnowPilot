@@ -17,8 +17,8 @@ import { tickMeetingSchedule } from './service.ts';
 
 if (process.argv[2] === '--tick') {
   const {db}=openDb(process.argv[3]!);
-  tickMeetingSchedule(db,new Date(process.argv[4]!));
-  db.close();
+  (await tickMeetingSchedule(db,new Date(process.argv[4]!)));
+  (await db.close());
 } else await check();
 
 async function check() {
@@ -35,20 +35,20 @@ async function check() {
   const path=join(root,'fixture.sqlite');
   const {db,migration}=openDb(path);
   const cfg={...loadConfig(),repoRoot:root,dbPath:path,dataRoot:join(root,'datasets'),uploadDir:join(root,'uploads'),deepseekApiKey:undefined};
-  const app=createApp({db,config:cfg,schemaVersion:migration.toVersion,models:createLabModels(),startedAt:Date.now()});
+  const app=(await createApp({db,config:cfg,schemaVersion:migration.toVersion,models:createLabModels(),startedAt:Date.now()}));
   const cookies=new Map<string,string>();
   for(const [id,role] of [['owner','member'],['admin','admin'],['outsider','member']] as const){
-    db.prepare("INSERT INTO users(id,username,display_name,role,password_hash,created_at,updated_at) VALUES (?,?,?,?, 'test','2026','2026')").run(id,id,id,role);
-    cookies.set(id,SESSION_COOKIE+'='+createSession(db,{userId:id,now:new Date(),idleDays:1,maxDays:1,ip:null,userAgent:null}).token);
+    (await db.prepare("INSERT INTO users(id,username,display_name,role,password_hash,created_at,updated_at) VALUES (?,?,?,?, 'test','2026','2026')").run(id,id,id,role));
+    cookies.set(id,SESSION_COOKIE+'='+(await createSession(db,{userId:id,now:new Date(),idleDays:1,maxDays:1,ip:null,userAgent:null})).token);
   }
-  const {id:g}=createMeetingGroup(db,'admin','合成课题组');
-  changeMeetingAccess(db,'admin',g,{kind:'membership',enabled:true,userId:'owner'});
+  const {id:g}=(await createMeetingGroup(db,'admin','合成课题组'));
+  (await changeMeetingAccess(db,'admin',g,{kind:'membership',enabled:true,userId:'owner'}));
   const base='/api/v1/meeting-groups/'+g+'/series';
   const call=(method:string,suffix:string,data?:object,actor='owner')=>app.request(base+suffix,{
     method,headers:{cookie:cookies.get(actor)??'','Content-Type':'application/json'},...(data?{body:JSON.stringify(data)}:{})});
   const create={title:'合成双周组会',...rule('2039-01-01')};
   assert.equal((await call('POST','',create)).status,404);
-  changeMeetingAccess(db,'admin',g,{kind:'series-creator',enabled:true,userId:'owner'});
+  (await changeMeetingAccess(db,'admin',g,{kind:'series-creator',enabled:true,userId:'owner'}));
   const result=await call('POST','',create); assert.equal(result.status,201);
   const series=await result.json() as MeetingSeries;
   const url='/'+series.id;
@@ -97,11 +97,11 @@ async function check() {
   const command=[ '--import','tsx',fileURLToPath(import.meta.url),'--tick',path,'2040-04-01T12:00Z'];
   const run=()=>promisify(execFile)(process.execPath,command,{timeout:30000});
   await Promise.all([run(),run()]);
-  const counts=()=>db.prepare("SELECT count(*) AS n FROM meeting_schedule_events WHERE kind='generate'").get()?.n;
-  const n=counts(); await run(); assert.equal(counts(),n);
-  assert.equal(db.prepare('SELECT count(*) AS n FROM meeting_occurrences').get()?.n,n);
+  const counts=async ()=>(await db.prepare("SELECT count(*) AS n FROM meeting_schedule_events WHERE kind='generate'").get())?.n;
+  const n=(await counts()); await run(); assert.equal((await counts()),n);
+  assert.equal((await db.prepare('SELECT count(*) AS n FROM meeting_occurrences').get())?.n,n);
   assert.equal((await read()).occurrences[0]!.status,'cancelled');
-  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
-  db.close();
+  assert.deepEqual((await db.prepare('PRAGMA foreign_key_check').all()),[]);
+  (await db.close());
   console.log('PASS calendar boundaries and DST; series permissions, HTTP revision conflicts and finite state transitions, concurrent restart and bounded catch-up.');
 }

@@ -1,3 +1,4 @@
+import { withWriteTransaction } from '../../db/index.ts';
 /**
  * 种子导入的实际动作。CLI（`seed-cli.ts`）与验证脚本（`journal-check.ts`）
  * 共用这一份 —— 验证脚本要是自己另抄一遍循环，那它测的就只是"另抄的那份对不对"，
@@ -54,12 +55,12 @@ export interface ImportSummary {
  * 在机械盘上能跑出一分钟去；而且中途出错会留下一个"导到一半"的库 ——
  * 那比没导更糟，用户看不出哪些刊有分区、哪些没有。
  */
-export function importSeed(
+export async function importSeed(
   db: Db,
   seed: SeedFile,
   now: string,
   options: { force?: boolean } = {},
-): ImportSummary {
+): Promise<ImportSummary> {
   const outcomes: Record<ImportRankingOutcome, number> = {
     created: 0,
     updated: 0,
@@ -69,15 +70,14 @@ export function importSeed(
   let journalsCreated = 0;
   let totalRankings = 0;
 
-  db.exec('BEGIN');
-  try {
+  await withWriteTransaction(db, async () => {
     for (const j of seed.journals) {
-      const { id, created } = upsertJournal(db, { name: j.name, issn: j.issn, field: j.field }, now);
+      const { id, created } = (await upsertJournal(db, { name: j.name, issn: j.issn, field: j.field }, now));
       if (created) journalsCreated += 1;
 
       for (const r of j.rankings) {
         totalRankings += 1;
-        const { outcome } = upsertImportedRanking(
+        const { outcome } = (await upsertImportedRanking(
           db,
           {
             journalId: id,
@@ -91,15 +91,12 @@ export function importSeed(
           },
           now,
           options,
-        );
+        ));
         outcomes[outcome] += 1;
       }
     }
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+
+  });
 
   return {
     journalsCreated,

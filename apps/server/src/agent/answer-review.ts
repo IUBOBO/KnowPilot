@@ -1,3 +1,4 @@
+import { someAsync } from '../db/async-collections.ts';
 import { recordContentFingerprint } from "../retrieval/records.ts";
 import { createReadPaperTool } from "./tools.ts";
 import { EvidencePool } from "./evidence.ts";
@@ -9,6 +10,7 @@ import type {
 import {
   currentUser,
   sourceValid,
+  dependencyOf,
   type SourceDependency,
 } from "../research/sources.ts";
 import { hash, now } from "../research/repo.ts";
@@ -23,6 +25,8 @@ import {
 } from "@knowpilot/shared";
 import { submissionScope } from "../auth/scope.ts";
 import { getChunkContext } from "../documents/repo.ts";
+import { PgDatabase } from '../db/pg-database.ts';
+import { readResearchSource } from './knowledge-sources.ts';
 import { getRunTrace } from "../trace/repo.ts";
 import { insertUsageEvent } from "../usage/repo.ts";
 import type { AskDeps } from "./ask-run.ts";
@@ -72,7 +76,7 @@ async function performReview(
   },
 ): Promise<AskEvidenceReview> {
   const { db } = deps;
-  const trace = getRunTrace(db, input.runId);
+  const trace = (await getRunTrace(db, input.runId));
   if (trace === null || trace.userId !== input.user.id)
     throw new AppError("not_found", "没有找到这次问答的来源记录。");
 
@@ -80,18 +84,27 @@ async function performReview(
   const sourceDependencies: SourceDependency[] = [];
   const readPool = new EvidencePool();
   readPool.reserveIds(trace.citationMap.map((ref) => ref.id));
-  const activeUser = currentUser(db, input.user.id);
+  const activeUser = (await currentUser(db, input.user.id));
   let used = 0;
   let invalidatedSource = false;
   for (const ref of trace.citationMap) {
     const remaining = MAX_SOURCE_CHARS - used;
     if (remaining < 200) break;
     let text: string | undefined;
-    if (
+    if (ref.source && db instanceof PgDatabase && hasPermission(activeUser.role, 'knowledge.read')) {
+      const dependency: SourceDependency = { kind: 'knowledge', source: ref.source, sourceVersion: ref.source.revision };
+      if (await sourceValid(db, activeUser, dependency)) {
+        const read = await readResearchSource(db, ref.source);
+        text = read.text;
+        sourceDependencies.push(dependency);
+        readPool.restore([{ kind: 'knowledge', id: ref.id, source: read.source, sourceVersion: read.source.revision,
+          title: read.title, text, originalChars: text.length, score: 0, originRootIds: [read.source.sourceId] }]);
+      }
+    } else if (
       ref.chunkId !== null &&
       hasPermission(activeUser.role, "knowledge.read")
     ) {
-      const context = getChunkContext(db, ref.chunkId);
+      const context = (await getChunkContext(db, ref.chunkId));
       const version = ref.sourceVersion ?? context?.sourceVersion;
       if (context && version !== undefined) {
         const dependency: SourceDependency = {
@@ -100,7 +113,7 @@ async function performReview(
           chunkId: ref.chunkId,
           sourceVersion: version,
         };
-        if (sourceValid(db, activeUser, dependency)) {
+        if ((await sourceValid(db, activeUser, dependency))) {
           text = context.chunk.text;
           sourceDependencies.push(dependency);
           readPool.restore([
@@ -126,14 +139,14 @@ async function performReview(
         (record) => record.recordId === ref.recordId,
       );
       if (refRecord !== undefined) {
-        const record = resolveRecordEvidence({
+        const record = (await resolveRecordEvidence({
           db,
           user: activeUser,
           scope: submissionScope(activeUser),
           codeRoots: deps.config.codeRoots,
           refs: [{ ...refRecord, sourceVersion: ref.sourceVersion }],
           queryTime: trace.askedAt,
-        }).records[0];
+        })).records[0];
         if (record !== undefined) {
           text = renderRecordBody(record.fields);
           sourceDependencies.push({
@@ -166,7 +179,7 @@ async function performReview(
     throw new AppError("not_found", "这次回答的引用目前无法回读，无法复核。");
 
   const unavailableSourceCount = trace.citationMap.length - sources.size;
-  const settings = requireModelSettings(db, deps.config);
+  const settings = (await requireModelSettings(db, deps.config));
   const { model } = resolveRuntimeModel(
     deps.models,
     DEEPSEEK,
@@ -174,16 +187,15 @@ async function performReview(
     DEFAULT_REASONER_MODEL,
   );
   const started = Date.now();
-  db.prepare(
+  (await db.prepare(
     "UPDATE answer_reviews SET source_versions_json=? WHERE id=? AND owner_id=?",
-  ).run(JSON.stringify(sourceDependencies), input.reviewId, input.user.id);
-  function revalidate() {
-    const fresh = currentUser(db, input.user.id);
+  ).run(JSON.stringify(sourceDependencies), input.reviewId, input.user.id));
+  async function revalidate() {
+    const fresh = (await currentUser(db, input.user.id));
     if (
       hash(fresh) !== hash(activeUser) ||
-      sourceDependencies.some(
-        (dep) => !sourceValid(db, fresh, dep, deps.config.codeRoots),
-      )
+      (await someAsync(sourceDependencies, async (dep) => !(await sourceValid(db, fresh, dep, deps.config.codeRoots)),
+      ))
     )
       throw new AppError(
         "permission_denied",
@@ -195,7 +207,7 @@ async function performReview(
   const signal = AbortSignal.any([input.signal, AbortSignal.timeout(35000)]);
   const allowedDocuments = new Set(
     sourceDependencies.flatMap((d) =>
-      d.kind === "document" ? [d.documentId] : [],
+      d.kind === 'knowledge' ? [d.source.sourceId] : d.kind === "document" ? [d.documentId] : [],
     ),
   );
   const readPaper = createReadPaperTool({
@@ -203,8 +215,8 @@ async function performReview(
     config: deps.config,
     pool: readPool,
     contextBudget: new EvidenceContextBudget(8000),
-    validateScope: () => {
-      revalidate();
+    validateScope: async () => {
+      (await revalidate());
       return allowedDocuments;
     },
   });
@@ -245,37 +257,37 @@ async function performReview(
     request: ModelContext,
     maxTokens: number,
   ): Promise<AssistantMessage> {
-    revalidate();
+    (await revalidate());
     const requestId = input.reviewId + ":" + ++requestCount;
     if (requestCount > 2 || signal.aborted)
       throw new AppError(
         "upstream_unavailable",
         "复核调用次数或时间已到上限。",
       );
-    const parent = db
+    const parent = (await db
       .prepare(
-        "SELECT COALESCE(SUM(COALESCE(input_tokens,0)+COALESCE(output_tokens,0)+COALESCE(cache_read,0)+COALESCE(cache_creation,0)),0) AS tokens FROM usage_events WHERE run_id=? AND purpose<>'verify'",
+        "SELECT CAST(COALESCE(SUM(COALESCE(input_tokens,0)+COALESCE(output_tokens,0)+COALESCE(cache_read,0)+COALESCE(cache_creation,0)),0) AS BIGINT) AS tokens FROM usage_events WHERE run_id=? AND purpose<>'verify'",
       )
-      .get(input.runId) as { tokens: number };
-    const others = db
+      .get(input.runId)) as { tokens: number };
+    const others = (await db
       .prepare(
-        "SELECT COALESCE(SUM(COALESCE(actual_tokens,reserved_tokens)),0) AS tokens FROM answer_review_calls WHERE parent_run_id=?",
+        "SELECT CAST(COALESCE(SUM(COALESCE(actual_tokens,reserved_tokens)),0) AS BIGINT) AS tokens FROM answer_review_calls WHERE parent_run_id=?",
       )
-      .get(input.runId) as { tokens: number };
-    const budget = db
+      .get(input.runId)) as { tokens: number };
+    const budget = (await db
       .prepare(
-        "SELECT COALESCE(SUM(COALESCE(actual_tokens,reserved_tokens)),0) AS tokens FROM research_requests WHERE run_id=?",
+        "SELECT CAST(COALESCE(SUM(COALESCE(actual_tokens,reserved_tokens)),0) AS BIGINT) AS tokens FROM research_requests WHERE run_id=?",
       )
-      .get(input.runId) as { tokens: number };
+      .get(input.runId)) as { tokens: number };
     const reserved = assertRequestFits(request, {
       spent: Math.max(parent.tokens, budget.tokens) + others.tokens,
       maxTokens: 200000,
       outputReserve: maxTokens,
       signal,
     });
-    db.prepare(
+    (await db.prepare(
       "INSERT INTO answer_review_calls(id,review_id,parent_run_id,owner_id,reserved_tokens) VALUES(?,?,?,?,?)",
-    ).run(requestId, input.reviewId, input.runId, input.user.id, reserved);
+    ).run(requestId, input.reviewId, input.runId, input.user.id, reserved));
     const message = await deps.models.completeSimple(
       { ...model, baseUrl: settings.baseUrl },
       request,
@@ -286,8 +298,8 @@ async function performReview(
         temperature: 0,
         maxRetries: 0,
         signal,
-        onPayload: () => {
-          revalidate();
+        onPayload: async () => {
+          (await revalidate());
         },
       },
     );
@@ -304,13 +316,13 @@ async function performReview(
         ? usage.cost.total
         : null;
     totalCost = cost === null || totalCost === null ? null : totalCost + cost;
-    db.prepare(
+    (await db.prepare(
       "UPDATE answer_review_calls SET actual_tokens=?,cost_usd=? WHERE id=? AND owner_id=?",
-    ).run(tokens, cost, requestId, input.user.id);
-    db.prepare(
+    ).run(tokens, cost, requestId, input.user.id));
+    (await db.prepare(
       "UPDATE answer_reviews SET actual_tokens=?,reserved_tokens=(SELECT COALESCE(SUM(reserved_tokens),0) FROM answer_review_calls WHERE review_id=?) WHERE id=? AND owner_id=?",
-    ).run(totalTokens, input.reviewId, input.reviewId, input.user.id);
-    insertUsageEvent(db, {
+    ).run(totalTokens, input.reviewId, input.reviewId, input.user.id));
+    (await insertUsageEvent(db, {
       eventId: requestId,
       runId: input.reviewId,
       userId: input.user.id,
@@ -323,10 +335,10 @@ async function performReview(
       costUsd: cost,
       durationMs: Date.now() - started,
       createdAt: now(),
-    });
-    db.prepare(
+    }));
+    (await db.prepare(
       "UPDATE usage_events SET parent_run_id=?,review_id=?,request_id=? WHERE event_id=?",
-    ).run(input.runId, input.reviewId, requestId, requestId);
+    ).run(input.runId, input.reviewId, requestId, requestId));
     return message;
   }
   let message = await call(context, pilot ? 1200 : 3600);
@@ -358,7 +370,7 @@ async function performReview(
           "invalid_argument",
           "补读缺少有效原引用定位或章节线索，已停止。",
         );
-      revalidate();
+      (await revalidate());
       if (signal.aborted)
         throw new AppError("upstream_unavailable", "补读已取消。");
       const result = await readPaper.execute(
@@ -369,21 +381,16 @@ async function performReview(
       const ids = result.details.evidenceIds;
       for (const id of ids) {
         const evidence = readPool.get(id);
-        if (evidence?.kind !== "document") continue;
-        const dependency: SourceDependency = {
-          kind: "document",
-          chunkId: evidence.chunkId,
-          documentId: evidence.documentId,
-          sourceVersion: evidence.sourceVersion,
-        };
-        if (!sourceValid(db, currentUser(db, input.user.id), dependency))
+        if (evidence === undefined || evidence.kind === 'record') continue;
+        const dependency = dependencyOf(evidence);
+        if (!(await sourceValid(db, (await currentUser(db, input.user.id)), dependency)))
           throw new AppError("permission_denied", "补读来源已变化。");
         sourceDependencies.push(dependency);
         sources.set(id, evidence.text);
       }
-      db.prepare(
+      (await db.prepare(
         "UPDATE answer_reviews SET source_versions_json=? WHERE id=? AND owner_id=?",
-      ).run(JSON.stringify(sourceDependencies), input.reviewId, input.user.id);
+      ).run(JSON.stringify(sourceDependencies), input.reviewId, input.user.id));
       toolMessages.push({
         role: "toolResult",
         toolCallId: read.id,
@@ -405,7 +412,7 @@ async function performReview(
     );
   }
   const costUsd = totalCost;
-  revalidate();
+  (await revalidate());
   if (message.stopReason === "aborted")
     throw new AppError("upstream_unavailable", "这次复核等待超时或已取消。");
   const upstreamError = toAppError(message);
@@ -488,16 +495,16 @@ export async function reviewAnswer(
   deps: AskDeps,
   input: ReviewInput,
 ): Promise<AskEvidenceReview> {
-  const trace = getRunTrace(deps.db, input.runId);
+  const trace = (await getRunTrace(deps.db, input.runId));
   if (!trace || trace.userId !== input.user.id)
     throw new AppError("not_found", "没有找到这次问答。");
-  currentUser(deps.db, input.user.id);
+  (await currentUser(deps.db, input.user.id));
   const key = input.clientRequestId ?? randomUUID();
-  const prior = deps.db
+  const prior = (await deps.db
     .prepare(
       "SELECT * FROM answer_reviews WHERE owner_id=? AND parent_run_id=? AND request_id=?",
     )
-    .get(input.user.id, input.runId, key) as
+    .get(input.user.id, input.runId, key)) as
     | {
         id: string;
         answer_hash: string;
@@ -512,24 +519,23 @@ export async function reviewAnswer(
       "同一复核请求标识不能用于不同正文。",
       { httpStatus: 409 },
     );
-  let active = runningReviews.get(deps.db);
+  let active = (await runningReviews.get(deps.db));
   if (!active) {
     active = new Map();
     runningReviews.set(deps.db, active);
   }
   if (prior?.status === "completed" && prior.result_json) {
     const cached = JSON.parse(prior.result_json) as AskEvidenceReview;
-    const stale = (
+    const stale = (await someAsync((
       JSON.parse(prior.source_versions_json) as SourceDependency[]
-    ).some(
-      (dep) =>
-        !sourceValid(
+    ), async (dep) =>
+        !(await sourceValid(
           deps.db,
-          currentUser(deps.db, input.user.id),
+          (await currentUser(deps.db, input.user.id)),
           dep,
           deps.config.codeRoots,
-        ),
-    );
+        )),
+    ));
     return stale ? { ...cached, status: "stale" } : cached;
   }
   const existing = prior ? active.get(prior.id) : undefined;
@@ -542,28 +548,28 @@ export async function reviewAnswer(
     );
   const reviewId = randomUUID(),
     at = now();
-  deps.db
+  (await deps.db
     .prepare(
       "INSERT INTO answer_reviews(id,parent_run_id,owner_id,request_id,answer_hash,status,created_at,updated_at) VALUES(?,?,?,?,?,'running',?,?)",
     )
-    .run(reviewId, input.runId, input.user.id, key, hash(input.answer), at, at);
+    .run(reviewId, input.runId, input.user.id, key, hash(input.answer), at, at));
   const pending = performReview(deps, { ...input, reviewId })
-    .then((result) => {
+    .then(async (result) => {
       const enriched = {
         ...result,
         reviewId,
         parentRunId: input.runId,
         status: "completed" as const,
       };
-      deps.db
+      (await deps.db
         .prepare(
           "UPDATE answer_reviews SET status='completed',result_json=?,updated_at=? WHERE id=? AND owner_id=?",
         )
-        .run(JSON.stringify(enriched), now(), reviewId, input.user.id);
+        .run(JSON.stringify(enriched), now(), reviewId, input.user.id));
       return enriched;
     })
-    .catch((error) => {
-      deps.db
+    .catch(async (error) => {
+      (await deps.db
         .prepare(
           "UPDATE answer_reviews SET status=?,reason=?,updated_at=? WHERE id=? AND owner_id=?",
         )
@@ -575,7 +581,7 @@ export async function reviewAnswer(
           now(),
           reviewId,
           input.user.id,
-        );
+        ));
       throw error;
     })
     .finally(() => active!.delete(reviewId));

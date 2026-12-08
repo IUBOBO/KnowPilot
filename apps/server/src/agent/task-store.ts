@@ -1,3 +1,4 @@
+import { withWriteTransaction } from '../db/index.ts';
 /**
  * 可续跑任务的 SQLite 存储（V3 / S7 X1b）。
  *
@@ -42,18 +43,21 @@ export type AgentAttemptState =
  * 记录类证据走 `CheckpointRecordRef`，由 `evidence-restore.ts` 重验可见性与版本后重建。
  */
 export interface CheckpointDocumentRef {
+  evidenceId?:string;
   chunkId: string;
   documentId: string;
   sourceVersion: string;
 }
 
 export interface CheckpointRecordRef {
+  evidenceId?:string;
   recordType: string;
   recordId: string;
   sourceVersion: string;
 }
 
 export interface CheckpointSubgoal {
+  evidenceSourceKeys?: readonly string[];
   id: string;
   kind: SubgoalKind;
   /** 新线索产生的核对目标。只用于恢复任务。 */
@@ -72,6 +76,9 @@ export interface CheckpointSubgoal {
 }
 
 export interface TaskCheckpointData {
+  rag?: import('../retrieval/run-state.ts').RagRunSnapshot;
+  ragEvidence?: readonly {id:string;bundle:import('../retrieval/run-state.ts').RagEvidenceSnapshot}[];
+  sources?: readonly import('@knowpilot/shared').SourceRefV2[];
   documentScope?: import('@knowpilot/shared').AskDocumentScopeV1;
   coverage: string;
   coverageRatio: number;
@@ -138,7 +145,7 @@ export function questionHash(question: string): string {
   return createHash('sha256').update(question.trim(), 'utf8').digest('hex');
 }
 
-export function createTask(
+export async function createTask(
   db: Db,
   input: {
     taskId: string;
@@ -148,9 +155,9 @@ export function createTask(
     now: string;
     ttlDays?: number;
   },
-): AgentTaskRow {
+): Promise<AgentTaskRow> {
   const now = input.now;
-  db.prepare(
+  (await db.prepare(
     `INSERT INTO agent_tasks
        (id, run_id, owner_id, question, question_hash, status, created_at, updated_at, expires_at)
      VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?)`,
@@ -163,39 +170,39 @@ export function createTask(
     now,
     now,
     addDays(now, input.ttlDays ?? DEFAULT_TASK_TTL_DAYS),
-  );
-  return getTask(db, input.taskId)!;
+  ));
+  return (await getTask(db, input.taskId))!;
 }
 
-export function startAttempt(
+export async function startAttempt(
   db: Db,
   input: { attemptId: string; taskId: string; now: string; leaseMs?: number },
-): void {
+): Promise<void> {
   const lease = isoPlus(input.now, input.leaseMs ?? DEFAULT_LEASE_MS);
-  db.prepare(
+  (await db.prepare(
     `INSERT INTO agent_task_attempts
        (id, task_id, state, started_at, lease_expires_at)
      VALUES (?, ?, 'running', ?, ?)`,
-  ).run(input.attemptId, input.taskId, input.now, lease);
-  db.prepare(
+  ).run(input.attemptId, input.taskId, input.now, lease));
+  (await db.prepare(
     `UPDATE agent_tasks SET active_attempt_id = ?, status = 'running', updated_at = ?
       WHERE id = ?`,
-  ).run(input.attemptId, input.now, input.taskId);
+  ).run(input.attemptId, input.now, input.taskId));
 }
 
-export function getTask(db: Db, taskId: string): AgentTaskRow | undefined {
-  return db.prepare('SELECT * FROM agent_tasks WHERE id = ?').get(taskId) as unknown as
+export async function getTask(db: Db, taskId: string): Promise<AgentTaskRow | undefined> {
+  return (await db.prepare('SELECT * FROM agent_tasks WHERE id = ?').get(taskId)) as unknown as
     | AgentTaskRow
     | undefined;
 }
 
-export function getLatestCheckpoint(db: Db, taskId: string): CheckpointRow | undefined {
-  return db
+export async function getLatestCheckpoint(db: Db, taskId: string): Promise<CheckpointRow | undefined> {
+  return (await db
     .prepare(
       `SELECT * FROM agent_task_checkpoints
         WHERE task_id = ? ORDER BY version DESC LIMIT 1`,
     )
-    .get(taskId) as unknown as CheckpointRow | undefined;
+    .get(taskId)) as unknown as CheckpointRow | undefined;
 }
 
 export function parseCheckpoint(row: CheckpointRow): {
@@ -204,8 +211,9 @@ export function parseCheckpoint(row: CheckpointRow): {
     coverageRatio: number;
     subgoals: readonly CheckpointSubgoal[];
     documentScope?: TaskCheckpointData['documentScope'];
+    rag?:TaskCheckpointData['rag'];
   };
-  evidence: { documents: readonly CheckpointDocumentRef[]; records: readonly CheckpointRecordRef[] };
+  evidence: { ragEvidence?:TaskCheckpointData['ragEvidence']; documents: readonly CheckpointDocumentRef[]; records: readonly CheckpointRecordRef[]; sources?: TaskCheckpointData['sources'] };
   pendingStepIds: readonly string[];
   queryHistory: readonly string[];
   rewriteRounds: number;
@@ -219,8 +227,11 @@ export function parseCheckpoint(row: CheckpointRow): {
       coverageRatio: number;
       subgoals: readonly CheckpointSubgoal[];
       documentScope?: TaskCheckpointData['documentScope'];
+    rag?:TaskCheckpointData['rag'];
     },
     evidence: JSON.parse(row.evidence_json) as {
+      sources?: TaskCheckpointData['sources'];
+      ragEvidence?:TaskCheckpointData['ragEvidence'];
       documents: readonly CheckpointDocumentRef[];
       records: readonly CheckpointRecordRef[];
     },
@@ -237,7 +248,7 @@ export function parseCheckpoint(row: CheckpointRow): {
  * 在工具完成/终态时写检查点。只有当前活跃 attempt 才能写；版本单调递增。
  * 返回值是本次检查点版本；失败（attempt 不匹配）抛错，由调用方决定是否忽略。
  */
-export function commitCheckpoint(
+export async function commitCheckpoint(
   db: Db,
   input: {
     taskId: string;
@@ -245,18 +256,17 @@ export function commitCheckpoint(
     now: string;
     data: TaskCheckpointData;
   },
-): number {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const task = getTask(db, input.taskId);
+): Promise<number> {
+  return await withWriteTransaction(db, async () => {
+    const task = (await getTask(db, input.taskId));
     if (task === undefined || task.active_attempt_id !== input.attemptId) {
       throw new Error('检查点写入失败：当前 attempt 不是这个任务的活跃执行者。');
     }
-    const row = db
+    const row = (await db
       .prepare('SELECT COALESCE(MAX(version), 0) AS v FROM agent_task_checkpoints WHERE task_id = ?')
-      .get(input.taskId) as unknown as { v: number };
+      .get(input.taskId)) as unknown as { v: number };
     const version = row.v + 1;
-    db.prepare(
+    (await db.prepare(
       `INSERT INTO agent_task_checkpoints
          (task_id, version, plan_json, evidence_json, pending_step_ids_json, query_history_json,
           rewrite_rounds, rewrite_events_json, cumulative_json, stop_reason, created_at)
@@ -265,12 +275,13 @@ export function commitCheckpoint(
       input.taskId,
       version,
       JSON.stringify({
+        rag: input.data.rag,
         coverage: input.data.coverage,
         coverageRatio: input.data.coverageRatio,
         subgoals: input.data.subgoals,
         ...(input.data.documentScope === undefined ? {} : { documentScope: input.data.documentScope }),
       }),
-      JSON.stringify({ documents: input.data.documents, records: input.data.records }),
+      JSON.stringify({ ragEvidence:input.data.ragEvidence, documents: input.data.documents, records: input.data.records, ...(input.data.sources ? { sources: input.data.sources } : {}) }),
       JSON.stringify(input.data.pendingStepIds),
       JSON.stringify(input.data.queryHistory),
       input.data.rewriteRounds,
@@ -278,8 +289,8 @@ export function commitCheckpoint(
       JSON.stringify(input.data.cumulative),
       input.data.stopReason,
       input.now,
-    );
-    db.prepare(
+    ));
+    (await db.prepare(
       `UPDATE agent_tasks
           SET last_checkpoint_version = ?, updated_at = ?,
               cumulative_query_calls = ?, cumulative_tool_calls = ?,
@@ -293,20 +304,17 @@ export function commitCheckpoint(
       input.data.cumulative.tokens,
       input.data.cumulative.costUsd,
       input.taskId,
-    );
-    db.prepare(
+    ));
+    (await db.prepare(
       'UPDATE agent_task_attempts SET lease_expires_at = ? WHERE id = ?',
-    ).run(isoPlus(input.now, DEFAULT_LEASE_MS), input.attemptId);
-    db.exec('COMMIT');
+    ).run(isoPlus(input.now, DEFAULT_LEASE_MS), input.attemptId));
+
     return version;
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+  });
 }
 
 /** 把任务收尾到某个终态；只有活跃 attempt 能收尾（幂等：重复调用只生效一次）。 */
-export function finishTask(
+export async function finishTask(
   db: Db,
   input: {
     taskId: string;
@@ -317,15 +325,14 @@ export function finishTask(
     stopReason: string | null;
     cumulative: TaskCheckpointData['cumulative'];
   },
-): void {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const task = getTask(db, input.taskId);
+): Promise<void> {
+  return await withWriteTransaction(db, async () => {
+    const task = (await getTask(db, input.taskId));
     if (task === undefined || task.active_attempt_id !== input.attemptId) {
-      db.exec('COMMIT');
+
       return;
     }
-    db.prepare(
+    (await db.prepare(
       `UPDATE agent_task_attempts
           SET state = ?, stop_reason = ?, ended_at = ?, lease_expires_at = NULL,
               cumulative_query_calls = ?, cumulative_tool_calls = ?,
@@ -340,8 +347,8 @@ export function finishTask(
       input.cumulative.tokens,
       input.cumulative.costUsd,
       input.attemptId,
-    );
-    db.prepare(
+    ));
+    (await db.prepare(
       `UPDATE agent_tasks
           SET status = ?, active_attempt_id = NULL, updated_at = ?,
               cumulative_query_calls = ?, cumulative_tool_calls = ?,
@@ -355,20 +362,17 @@ export function finishTask(
       input.cumulative.tokens,
       input.cumulative.costUsd,
       input.taskId,
-    );
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+    ));
+
+  });
 }
 
 /**
  * 把"running 但 lease 已过期"的任务标成 interrupted/process_lost。
  * 只在 GET/Resume 时调用（不引入后台守护进程）。
  */
-export function expireStaleTasks(db: Db, now: string): void {
-  const stale = db
+export async function expireStaleTasks(db: Db, now: string): Promise<void> {
+  const stale = (await db
     .prepare(
       `SELECT t.id AS task_id, t.active_attempt_id AS attempt_id
          FROM agent_tasks t
@@ -378,26 +382,22 @@ export function expireStaleTasks(db: Db, now: string): void {
           AND a.lease_expires_at IS NOT NULL
           AND a.lease_expires_at < ?`,
     )
-    .all(now) as unknown as { task_id: string; attempt_id: string }[];
+    .all(now)) as unknown as { task_id: string; attempt_id: string }[];
   for (const row of stale) {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      db.prepare(
+    await withWriteTransaction(db, async () => {
+      (await db.prepare(
         `UPDATE agent_task_attempts
             SET state = 'process_lost', stop_reason = 'process_lost',
                 ended_at = ?, lease_expires_at = NULL
           WHERE id = ?`,
-      ).run(now, row.attempt_id);
-      db.prepare(
+      ).run(now, row.attempt_id));
+      (await db.prepare(
         `UPDATE agent_tasks
             SET status = 'interrupted', active_attempt_id = NULL, updated_at = ?
           WHERE id = ? AND active_attempt_id = ?`,
-      ).run(now, row.task_id, row.attempt_id);
-      db.exec('COMMIT');
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
-    }
+      ).run(now, row.task_id, row.attempt_id));
+
+    });
   }
 }
 
@@ -408,22 +408,19 @@ export type ResumeClaim =
 /**
  * 原子地抢占续跑权。返回 ok=false 时调用方应返回 404/409，不要启动第二个执行者。
  */
-export function claimResume(
+export async function claimResume(
   db: Db,
   input: { taskId: string; ownerId: string; attemptId: string; now: string; leaseMs?: number },
-): ResumeClaim {
-  expireStaleTasks(db, input.now);
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const task = db
+): Promise<ResumeClaim> {
+  (await expireStaleTasks(db, input.now));
+  return await withWriteTransaction(db, async () => {
+    const task = (await db
       .prepare('SELECT * FROM agent_tasks WHERE id = ?')
-      .get(input.taskId) as unknown as AgentTaskRow | undefined;
+      .get(input.taskId)) as unknown as AgentTaskRow | undefined;
     if (task === undefined || task.owner_id !== input.ownerId) {
-      db.exec('ROLLBACK');
       return { ok: false, reason: 'not_found' };
     }
     if (task.expires_at < input.now) {
-      db.exec('ROLLBACK');
       return { ok: false, reason: 'expired', status: task.status };
     }
     // 【先判 busy，再判状态】第一个 Resume 抢占之后任务已经变成 running，
@@ -431,18 +428,15 @@ export function claimResume(
     // 但界面拿到的理由是错的（用户以为任务坏了，而不是"正在跑、别急"）。
     if (task.active_attempt_id !== null) {
       // 正常情况下 expireStaleTasks 已清掉过期 attempt；仍非空就是另一个执行者。
-      db.exec('ROLLBACK');
       return { ok: false, reason: 'busy', status: task.status };
     }
     if (task.status !== 'interrupted' && task.status !== 'partial') {
-      db.exec('ROLLBACK');
       return { ok: false, reason: 'not_resumable', status: task.status };
     }
     if (task.last_checkpoint_version === null) {
-      db.exec('ROLLBACK');
       return { ok: false, reason: 'not_resumable', status: task.status };
     }
-    db.prepare(
+    (await db.prepare(
       `INSERT INTO agent_task_attempts
          (id, task_id, state, started_at, lease_expires_at)
        VALUES (?, ?, 'running', ?, ?)`,
@@ -451,18 +445,15 @@ export function claimResume(
       input.taskId,
       input.now,
       isoPlus(input.now, input.leaseMs ?? DEFAULT_LEASE_MS),
-    );
-    db.prepare(
+    ));
+    (await db.prepare(
       `UPDATE agent_tasks
           SET status = 'running', active_attempt_id = ?, updated_at = ?
         WHERE id = ? AND status IN ('interrupted','partial') AND active_attempt_id IS NULL`,
-    ).run(input.attemptId, input.now, input.taskId);
-    db.exec('COMMIT');
-    return { ok: true, task: getTask(db, input.taskId)! };
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+    ).run(input.attemptId, input.now, input.taskId));
+
+    return { ok: true, task: (await getTask(db, input.taskId))! };
+  });
 }
 
 /** 任务是否可续跑（视图层用；不改变状态）。 */

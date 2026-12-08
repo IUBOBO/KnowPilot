@@ -29,40 +29,40 @@ models.streamSimple = () => { throw new Error('Unexpected external model call');
 models.completeSimple = async () => { throw new Error('Unexpected external model call'); };
 const at = new Date().toISOString();
 const old = new DatabaseSync(path);
-old.exec('CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL)');
+(await old.exec('CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL)'));
 for (const { version, name, sql } of MIGRATIONS.filter((migration) => migration.version <= 38)) {
-  old.exec(sql);
+  (await old.exec(sql));
   const checksum = createHash('sha256').update(sql.replace(/\s+/g, ' ').trim()).digest('hex');
-  old.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?, ?)').run(version, name, checksum, at);
+  (await old.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?, ?)').run(version, name, checksum, at));
 }
-old.prepare("INSERT INTO documents (id, material, title, content_hash, status, created_at) VALUES ('legacy', 'paper', '旧资料', 'legacy-hash', 'ready', ?)").run(at);
+(await old.prepare("INSERT INTO documents (id, material, title, content_hash, status, created_at) VALUES ('legacy', 'paper', '旧资料', 'legacy-hash', 'ready', ?)").run(at));
 await backup(old, join(root, 'v38.sqlite'));
-old.close();
+(await old.close());
 let { db, migration } = openDb(path);
 const restored = new DatabaseSync(join(root, 'v38.sqlite'), { readOnly: true });
-assert.equal(restored.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v, 38);
-assert.equal(restored.prepare('SELECT title FROM documents WHERE id = ?').get('legacy')?.title, '旧资料');
-restored.close();
+assert.equal((await restored.prepare('SELECT max(version) AS v FROM schema_migrations').get())?.v, 38);
+assert.equal((await restored.prepare('SELECT title FROM documents WHERE id = ?').get('legacy'))?.title, '旧资料');
+(await restored.close());
 assert.deepEqual(migration.applied, MIGRATIONS.filter(({ version }) => version > 38).map(({ version, name }) => `v${version}:${name}`));
-assert.equal(db.prepare("SELECT title FROM documents WHERE id = 'legacy'").get()?.title, '旧资料');
+assert.equal((await db.prepare("SELECT title FROM documents WHERE id = 'legacy'").get())?.title, '旧资料');
 console.log('PASS v38 backup, additive migrations, and existing records');
 
 const addUser = db.prepare(`INSERT INTO users (id, username, display_name, role, password_hash, created_at, updated_at)
   VALUES (?, ?, ?, ?, 'fixture', ?, ?)`);
-addUser.run('owner', 'owner', '上传成员', 'member', at, at);
-addUser.run('other', 'other', '另一用户', 'admin', at, at);
-addUser.run('disabled', 'disabled', '禁用账号', 'member', at, at);
-function session(userId: string) {
-  return SESSION_COOKIE + '=' + createSession(db, {
+(await addUser.run('owner', 'owner', '上传成员', 'member', at, at));
+(await addUser.run('other', 'other', '另一用户', 'admin', at, at));
+(await addUser.run('disabled', 'disabled', '禁用账号', 'member', at, at));
+async function session(userId: string) {
+  return SESSION_COOKIE + '=' + (await createSession(db, {
     userId, now: new Date(), idleDays: 1, maxDays: 1, ip: null, userAgent: null,
-  }).token;
+  })).token;
 }
-const owner = session('owner');
-const other = session('other');
-const disabled = session('disabled');
-db.exec("UPDATE users SET status = 'disabled' WHERE id = 'disabled'");
-const create = () => createApp({ db, config, models, schemaVersion: migration.toVersion, startedAt: Date.now() });
-let app = create();
+const owner = (await session('owner'));
+const other = (await session('other'));
+const disabled = (await session('disabled'));
+(await db.exec("UPDATE users SET status = 'disabled' WHERE id = 'disabled'"));
+const create = async () => (await createApp({ db, config, models, schemaVersion: migration.toVersion, startedAt: Date.now() }));
+let app = (await create());
 const endpoint = '/api/v1/document-ingest-jobs';
 const call = (url: string, cookie = owner, init?: RequestInit) => app.request(url, { ...init, headers: { cookie } });
 const upload = (name: string, content: string, cookie = owner, consent = true) => {
@@ -92,7 +92,7 @@ assert.equal((await upload('blocked.txt', '合成拒绝素材', owner, false)).s
 assert.equal((await upload('blocked.txt', '合成拒绝素材', '')).status, 401);
 assert.equal((await upload('blocked.txt', '合成拒绝素材', disabled)).status, 401);
 assert.equal((await call(endpoint, '')).status, 401);
-assert.equal(db.prepare('SELECT count(*) AS n FROM document_ingest_jobs').get()?.n, 0);
+assert.equal((await db.prepare('SELECT count(*) AS n FROM document_ingest_jobs').get())?.n, 0);
 const documents: UploadDocumentResponse[] = [];
 for (const [name, content] of entries) {
   const response = await upload(name, content);
@@ -120,49 +120,49 @@ assert.equal((await readJob(renamed.job.jobId)).status, 'QUEUED');
 assert.equal((await call(endpoint + '/' + first.job.jobId, other)).status, 404);
 assert.equal((await call(endpoint + '/' + first.job.jobId + '/retry', other, { method: 'POST' })).status, 404);
 assert.equal(((await (await call(endpoint, other)).json()) as ListDocumentIngestJobsResponse).items.length, 1);
-assert.equal(db.prepare('SELECT count(*) AS n FROM document_ingest_jobs').get()?.n, 5);
-assert.equal(db.prepare("SELECT count(*) AS n FROM documents WHERE uploaded_by = 'owner' AND consent_confirmed_by = 'owner'").get()?.n, 5);
+assert.equal((await db.prepare('SELECT count(*) AS n FROM document_ingest_jobs').get())?.n, 5);
+assert.equal((await db.prepare("SELECT count(*) AS n FROM documents WHERE uploaded_by = 'owner' AND consent_confirmed_by = 'owner'").get())?.n, 5);
 console.log('PASS early upload receipt, five queued jobs, consent, authentication, private deduplication receipts');
 
 const peer = openDb(path).db;
-const held = claimDocumentIngestJob(db);
-const heldElsewhere = claimDocumentIngestJob(peer);
+const held = (await claimDocumentIngestJob(db));
+const heldElsewhere = (await claimDocumentIngestJob(peer));
 assert(held && heldElsewhere);
 assert.notEqual(held.documentId, heldElsewhere.documentId);
-assert.equal(claimDocumentIngestJob(db), undefined);
+assert.equal((await claimDocumentIngestJob(db)), undefined);
 assert.equal((await call('/api/v1/documents/' + held.documentId + '/reindex', other, { method: 'POST' })).status, 409);
-assert.throws(() => withdrawDocument(db, held.documentId), /正在解析/u);
+await assert.rejects(async () => (await withdrawDocument(db, held.documentId)), /正在解析/u);
 const toDelete = await (await upload('to-delete.txt', '此排队任务随文档删除。')).json() as UploadDocumentResponse;
-assert.equal(withdrawDocument(db, toDelete.document.id), 1);
+assert.equal((await withdrawDocument(db, toDelete.document.id)), 1);
 assert.equal((await call(endpoint + '/' + toDelete.job.jobId)).status, 404);
 
 // Persist an interrupted claim at each in-flight stage, then reopen SQLite as a new service would.
-db.prepare("UPDATE document_ingest_jobs SET status = 'INDEXING' WHERE document_id = ?").run(heldElsewhere.documentId);
-db.exec('UPDATE document_ingest_leases SET expires_at = 0');
-const replacement = claimDocumentIngestJob(peer);
+(await db.prepare("UPDATE document_ingest_jobs SET status = 'INDEXING' WHERE document_id = ?").run(heldElsewhere.documentId));
+(await db.exec('UPDATE document_ingest_leases SET expires_at = 0'));
+const replacement = (await claimDocumentIngestJob(peer));
 assert(replacement);
 assert.equal(replacement.documentId, held.documentId);
-assert.throws(() => held.lease.validate(), /失去执行权/u);
-held.lease.release();
-assert(replacement.lease.owned());
-db.exec('UPDATE document_ingest_leases SET expires_at = 0');
-const missingOriginal = db.prepare('SELECT source_path FROM documents WHERE id = ?').get(missing.document.id);
+await assert.rejects(async () => (await held.lease.validate()), /失去执行权/u);
+(await held.lease.release());
+assert((await replacement.lease.owned()));
+(await db.exec('UPDATE document_ingest_leases SET expires_at = 0'));
+const missingOriginal = (await db.prepare('SELECT source_path FROM documents WHERE id = ?').get(missing.document.id));
 assert(typeof missingOriginal?.source_path === 'string');
 rmSync(resolve(root, missingOriginal.source_path));
-peer.close();
-db.close();
+(await peer.close());
+(await db.close());
 ({ db, migration } = openDb(path));
-app = create();
-db.exec(`CREATE TEMP TABLE observed_ingest (id TEXT, status TEXT);
+app = (await create());
+(await db.exec(`CREATE TEMP TABLE observed_ingest (id TEXT, status TEXT);
   CREATE TEMP TRIGGER observed_update AFTER UPDATE OF status ON document_ingest_jobs
-  BEGIN INSERT INTO observed_ingest VALUES (NEW.document_id, NEW.status); END;`);
+  BEGIN INSERT INTO observed_ingest VALUES (NEW.document_id, NEW.status); END;`));
 let stop = startDocumentIngestWorker(db, config);
 try {
-  await waitFor(async () => (await Promise.all(documents.map(({ job }) => readJob(job.jobId)))).every(terminal));
+  await waitFor(async () => (await Promise.all(documents.map(async ({ job }) => (readJob(job.jobId))))).every(terminal));
   for (const receipt of [first, fourth, fifth]) assert.equal((await readJob(receipt.job.jobId)).status, 'COMPLETED');
   assert.equal((await readJob(corrupt.job.jobId)).status, 'FAILED');
   assert.match((await readJob(missing.job.jobId)).error ?? '', /原件.*丢失/u);
-  assert.deepEqual(db.prepare('SELECT status FROM observed_ingest WHERE id = ? ORDER BY rowid').all(first.document.id)
+  assert.deepEqual((await db.prepare('SELECT status FROM observed_ingest WHERE id = ? ORDER BY rowid').all(first.document.id))
     .map(({ status }) => status), ['PROCESSING', 'INDEXING', 'COMPLETED']);
 } finally {
   await stop();
@@ -188,13 +188,13 @@ try {
 const search = await call('/api/v1/search?q=queuealphaprobe&mode=keyword');
 assert.equal(search.status, 200);
 assert.match(await search.text(), /queuealphaprobe/u);
-assert.deepEqual(db.prepare('SELECT status FROM observed_ingest WHERE id = ? ORDER BY rowid').all(missing.document.id)
+assert.deepEqual((await db.prepare('SELECT status FROM observed_ingest WHERE id = ? ORDER BY rowid').all(missing.document.id))
   .map(({ status }) => status), ['PROCESSING', 'FAILED', 'QUEUED', 'PROCESSING', 'INDEXING', 'COMPLETED']);
-assert.equal(db.prepare('SELECT count(*) AS n FROM doc_chunks WHERE doc_id = ?').get(first.document.id)?.n, 1);
+assert.equal((await db.prepare('SELECT count(*) AS n FROM doc_chunks WHERE doc_id = ?').get(first.document.id))?.n, 1);
 await verifyDocumentDeletion({
   db, config, first, corrupt, call, owner, admin: other,
   upload: async (name, content) => (await upload(name, content)).json() as Promise<UploadDocumentResponse>,
 });
-assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
-db.close();
+assert.deepEqual((await db.prepare('PRAGMA foreign_key_check').all()), []);
+(await db.close());
 console.log('PASS missing-source restoration, single-job retry, no duplicate indexing, and existing keyword search');

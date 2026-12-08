@@ -21,7 +21,13 @@
 .dialog:has(.pdf-preview-controls) > .dialog-body { min-height: 0; overflow: auto; }
 .dialog:has(.pdf-preview-controls) > .dialog-actions { flex: none; margin-top: .5rem; }
 .pdf-preview-page { position: relative; width: max-content; margin-inline: auto; }
-.pdf-preview-page canvas { display: block; max-width: none; background: #fff; }
+.pdf-preview-page canvas {
+  display: block;
+  max-width: none;
+  background: #fff;
+  /* The anchor is measured before and after sizing in the same layout pass. */
+  transition-property: none;
+}
 .pdf-preview-page [data-pdf-highlight] {
   position: absolute;
   pointer-events: none;
@@ -36,6 +42,7 @@
   line-height: 1;
   text-size-adjust: none;
 }
+.pdf-preview-page [data-pdf-region] { position:absolute;pointer-events:none;background:rgb(20 142 146 / 12%);outline:2px dashed rgb(20 110 117 / 80%); }
 .pdf-text-measurement > span {
   position: absolute;
   white-space: pre;

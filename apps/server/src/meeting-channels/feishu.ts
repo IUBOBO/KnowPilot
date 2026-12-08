@@ -66,6 +66,6 @@ export async function receiveFeishu(db: Db, settings: FeishuSettings | undefined
   // For new proposals, require an explicit occurrence rather than inferring the next calendar slot.
   const target = text.match(/场次[：:]\s*([a-f\d-]{36})/i)?.[1];
   if (!target) return { ignored: true };
-  forwardScheduleMessage(db, binding.group, binding.series, binding.manager, { occurrenceId: target, sourceRef: 'feishu:' + createHash('sha256').update(binding.tenant + '|' + binding.chat).digest('hex').slice(0, 16) + ':' + message.message_id, text }, 'feishu');
+  (await forwardScheduleMessage(db, binding.group, binding.series, binding.manager, { occurrenceId: target, sourceRef: 'feishu:' + createHash('sha256').update(binding.tenant + '|' + binding.chat).digest('hex').slice(0, 16) + ':' + message.message_id, text }, 'feishu'));
   return { accepted: true };
 }

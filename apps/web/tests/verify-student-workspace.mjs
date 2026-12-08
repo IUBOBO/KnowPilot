@@ -13,15 +13,15 @@ await withMeetingBrowser(async({db,config,principal})=>{
   assert.equal((await m.request.get('/api/v1/student-workspace')).status(),403);
   await m.goto('/student-workspace');await m.getByText('学生本人可访问此工作区。').waitFor();
   assert.equal(await m.getByRole('link',{name:'我的科研工作区',exact:true}).count(),0);
-  const g=createMeetingGroup(db,'admin','学生科研组').id;
-  for(const userId of [mentor,student,'student-b'])changeMeetingAccess(db,'admin',g,{kind:'membership',enabled:true,userId});
-  changeMeetingAccess(db,'admin',g,{kind:'series-creator',enabled:true,userId:mentor});
-  changeMeetingAccess(db,'admin',g,{kind:'mentorship',enabled:true,mentorId:mentor,studentId:student});
+  const g=(await createMeetingGroup(db,'admin','学生科研组')).id;
+  for(const userId of [mentor,student,'student-b'])await changeMeetingAccess(db,'admin',g,{kind:'membership',enabled:true,userId});
+  await changeMeetingAccess(db,'admin',g,{kind:'series-creator',enabled:true,userId:mentor});
+  await changeMeetingAccess(db,'admin',g,{kind:'mentorship',enabled:true,mentorId:mentor,studentId:student});
   const now=new Date(),prior=new Date(now.getTime()-15*86400000);
-  const series=createMeetingSeries(db,g,mentor,{title:'组内科研讨论',anchorDate:prior.toISOString().slice(0,10),localTime:'00:00',timeZone:'UTC'},prior);
-  const meetings=readSchedule(db,g,series.id,mentor).occurrences;
+  const series=await createMeetingSeries(db,g,mentor,{title:'组内科研讨论',anchorDate:prior.toISOString().slice(0,10),localTime:'00:00',timeZone:'UTC'},prior);
+  const meetings=(await readSchedule(db,g,series.id,mentor)).occurrences;
   for(const [i,when] of [prior,now].entries()){
-    changeOccurrence(db,g,series.id,meetings[i].id,mentor,{action:'hold',expectedRevision:1},when);
+    await changeOccurrence(db,g,series.id,meetings[i].id,mentor,{action:'hold',expectedRevision:1},when);
     await enter();const row=a.locator('li').filter({has:a.getByText('组内科研讨论 · 第 '+(i+1)+' 场',{exact:true})});
     await row.getByRole('link',{name:'填写会后提交'}).click();
     if(i===1){
@@ -63,7 +63,7 @@ await withMeetingBrowser(async({db,config,principal})=>{
   await a.getByText(/第 2 周期 · 已更新 1 次/).waitFor();await a.screenshot({path:join(out,'student-workspace.png'),animations:'disabled'});
   await a.setViewportSize({width:360,height:800});assert(await a.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await a.screenshot({path:join(out,'student-workspace-mobile.png'),animations:'disabled'});
   const other=await (await peer.request.get('/api/v1/student-workspace')).json();assert.equal(other.ownerId,'student-b');assert(other.groups[0].meetings.every(r=>!r.version&&!r.draftReady));
-  changeMeetingAccess(db,'admin',g,{kind:'membership',enabled:false,userId:student});
+  await changeMeetingAccess(db,'admin',g,{kind:'membership',enabled:false,userId:student});
   await enter();await a.getByText(/已离组/).waitFor();assert.equal(await a.getByRole('link',{name:'填写会后提交'}).count(),0);
   db.prepare("UPDATE users SET status='disabled' WHERE id=?").run(student);assert.equal((await a.request.get('/api/v1/student-workspace')).status(),401);
   console.log('PASS Edge student workspace: two held cycles, optional text-only and failed upload, offline Agent failure/manual confirmation, current progress, historical records, scoped tasks, retry, keyboard, 360px, role/identity lifecycle.');

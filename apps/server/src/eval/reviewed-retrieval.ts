@@ -33,13 +33,13 @@ const db=new DatabaseSync(cfg.dbPath,{readOnly:true});
 const results=[];
 let snapshot='';
 try{
- db.exec('BEGIN');
- const docs=db.prepare('SELECT id,title,content_hash,index_version FROM documents ORDER BY title').all() as {id:string;title:string;content_hash:string;index_version:number}[];
- const chunks=db.prepare('SELECT id,doc_id,ordinal,page,section_path,text FROM doc_chunks ORDER BY doc_id,ordinal').all() as {id:string;doc_id:string;ordinal:number;page:number|null;section_path:string|null;text:string}[];
+ (await db.exec('BEGIN'));
+ const docs=(await db.prepare('SELECT id,title,content_hash,index_version FROM documents ORDER BY title').all()) as {id:string;title:string;content_hash:string;index_version:number}[];
+ const chunks=(await db.prepare('SELECT id,doc_id,ordinal,page,section_path,text FROM doc_chunks ORDER BY doc_id,ordinal').all()) as {id:string;doc_id:string;ordinal:number;page:number|null;section_path:string|null;text:string}[];
  snapshot=createHash('sha256').update(JSON.stringify({docs:docs.map(d=>[d.id,d.content_hash,d.index_version]),chunks})).digest('hex');
  if(snapshot!==input.snapshot)throw Error('资料或索引快照已变化，不能直接与本批人工标记比较。请冻结对应快照或重新确认来源。');
- const vectors=db.prepare('SELECT COUNT(*) AS n FROM chunk_embeddings WHERE model=?').get(embeddingModelKey(cfg)) as {n:number};
- const fts=db.prepare('SELECT COUNT(*) AS n FROM doc_chunks c JOIN doc_chunks_fts_docsize f ON f.id=c.rowid').get() as {n:number};
+ const vectors=(await db.prepare('SELECT COUNT(*) AS n FROM chunk_embeddings WHERE model=?').get(embeddingModelKey(cfg))) as {n:number};
+ const fts=(await db.prepare('SELECT COUNT(*) AS n FROM doc_chunks c JOIN doc_chunks_fts_docsize f ON f.id=c.rowid').get()) as {n:number};
  if(vectors.n!==chunks.length || fts.n!==chunks.length)throw Error('向量或FTS覆盖不完整，不能作为同配置混合检索基线。');
  for(const c of cases){
   if(c.review?.answer!==0 || c.review?.evidence!==0 || c.review?.needsContext || !c.evidence.length)throw Error(c.id+' 状态与人工标记不一致');
@@ -73,8 +73,8 @@ try{
    shownReferenceHit:shownChunkIds.some(id=>refs.has(id)),shownChunkIds,sectionEvidenceChunkIds:details.sectionEvidenceChunkIds??[],
    renderedChars:details.renderedChars??0,hits,notice:found.notice??null});
  }
- db.exec('COMMIT');
-}finally{db.close();}
+ (await db.exec('COMMIT'));
+}finally{(await db.close());}
 const summary={cases:results.length,documentHitAt8:results.filter(c=>c.documentHitAt8).length,
  referenceHitAt8:results.filter(c=>c.referenceHitAt8).length,referenceHitAt30:results.filter(c=>c.referenceHitAt30).length,
  referenceMrrAt8:results.reduce((s,c)=>s+c.referenceMrrAt8,0)/results.length,

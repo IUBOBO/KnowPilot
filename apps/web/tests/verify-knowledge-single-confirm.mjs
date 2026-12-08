@@ -64,8 +64,8 @@ const group = await createKnowledgeDrafts(deps,user,{
   {kind:'fact',content:paraphrase,evidence:byline,claim:'literature'},
 ]}));
 db.prepare("UPDATE knowledge_entries SET note=json_remove(note,'$.draftSource.documentContext') WHERE group_id=?").run(group.groupId);
-const {token} = createSession(db,{userId:user.id,now:new Date(),idleDays:1,maxDays:1,ip:null,userAgent:null});
-const api = serve({hostname:'127.0.0.1',port:0,fetch:createApp({...deps,schemaVersion:migration.toVersion,startedAt:Date.now()}).fetch});
+const {token} = await createSession(db,{userId:user.id,now:new Date(),idleDays:1,maxDays:1,ip:null,userAgent:null});
+const api = serve({hostname:'127.0.0.1',port:0,fetch:(await createApp({...deps,schemaVersion:migration.toVersion,startedAt:Date.now()})).fetch});
 if (!api.listening) await once(api,'listening');
 let browser;
 let web;
@@ -223,7 +223,7 @@ try {
 
   const bulkId = 'compact-layout-bulk';
   const bulkContent = ['每周五记录低温培养箱的实际温度以备交接。','会议纪要放在工作区对应项目的资料目录。'];
-  insertEntries(db,bulkContent.map((content,index)=>({
+  await insertEntries(db,bulkContent.map((content,index)=>({
     id:bulkId+'-'+index, kind:'fact',content,sourceType:'manual',sourceId:null,sessionId:null,
     observedAt:new Date().toISOString(),groupId:bulkId,createdBy:user.id,
   })));

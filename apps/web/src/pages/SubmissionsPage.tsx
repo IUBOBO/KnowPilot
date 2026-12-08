@@ -1,3 +1,4 @@
+import {ActionMenu,Button} from '../components/ui/controls.tsx';
 import { JournalSummary } from '../components/JournalSummary.tsx';
 import { JournalMark } from '../components/JournalMark.tsx';
 import { JournalNameField } from '../components/JournalNameField.tsx';
@@ -900,19 +901,10 @@ function SubmissionItem({
           {patrolTask !== undefined && <OverduePill task={patrolTask} />}
         </div>
         {canEdit && (
-          <button type="button" className="sub-record-edit" onClick={onEditDetails}>
-            编辑资料
-          </button>
+          <Button size="small" onClick={onEditDetails}>编辑资料</Button>
         )}
         {(recordedByMe || can('ledger.delete.all')) && (
-          <button
-            type="button"
-            className="sub-record-delete"
-            aria-label={`删除投稿「${s.title}」`}
-            onClick={onDelete}
-          >
-            删除记录
-          </button>
+          <ActionMenu compact ariaLabel={'投稿更多操作：'+s.title} items={[{label:'删除记录',danger:true,onSelect:onDelete}]}/>
         )}
         <button
           type="button"

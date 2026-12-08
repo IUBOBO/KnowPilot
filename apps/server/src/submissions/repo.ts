@@ -1,3 +1,5 @@
+import { cursorColumn } from '../db/dialect.ts';
+import { withWriteTransaction } from '../db/index.ts';
 /**
  * 投稿台账的读写。数据库列名是 snake_case，对外契约是 camelCase，
  * 转换只在这一个文件里发生（与 documents/repo.ts 同一条约定）。
@@ -135,26 +137,26 @@ const SUBMISSION_FROM = `FROM submissions s
  * 而这是个共享字段，不同人填的粒度不一样（"计算机视觉" vs "CV"），
  * 谁最后录入谁说话会让它来回跳。要改领域走管理端（阶段 4）。
  */
-export function findOrCreateJournal(
+export async function findOrCreateJournal(
   db: Db,
   name: string,
   field: string | undefined,
   now: string,
-): { id: string; created: boolean } {
+): Promise<{ id: string; created: boolean }> {
   const trimmed = name.trim();
-  const existing = db
-    .prepare('SELECT id FROM journals WHERE name = ? COLLATE NOCASE LIMIT 1')
-    .get(trimmed) as unknown as { id: string } | undefined;
+  const existing = (await db
+    .prepare('SELECT id FROM journals WHERE lower(name) = lower(?) LIMIT 1')
+    .get(trimmed)) as unknown as { id: string } | undefined;
   if (existing !== undefined) return { id: existing.id, created: false };
 
   const id = randomUUID();
-  db.prepare(
+  (await db.prepare(
     'INSERT INTO journals (id, name, issn, field, created_at) VALUES (?, ?, NULL, ?, ?)',
-  ).run(id, trimmed, field ?? null, now);
+  ).run(id, trimmed, field ?? null, now));
   return { id, created: true };
 }
 
-export function insertSubmission(
+export async function insertSubmission(
   db: Db,
   input: {
     title: string;
@@ -174,9 +176,9 @@ export function insertSubmission(
     submissionNumber?: string | null;
   },
   now: string,
-): string {
+): Promise<string> {
   const id = randomUUID();
-  db.prepare(
+  (await db.prepare(
     `INSERT INTO submissions
        (id, user_id, title, journal_id, status, submitted_at, updated_at, notes, created_at,
         algorithm_abbr, submitter_name, submitter_person_id, status_since)
@@ -195,11 +197,11 @@ export function insertSubmission(
     input.submitterName ?? null,
     input.submitterPersonId ?? null,
     input.statusSince ?? null,
-  );
+  ));
 
   // 每条稿件至少有一轮投稿。低层插入函数也负责这一格，
   // 否则测试或导入脚本造的记录会变成“没有轮次的稿件”。
-  db.prepare(
+  (await db.prepare(
     `INSERT INTO submission_rounds
        (id, submission_id, round_no, journal_id, submission_number, submitted_on,
         status, status_since, notes, created_at, updated_at, created_by)
@@ -215,7 +217,7 @@ export function insertSubmission(
     now,
     now,
     input.userId,
-  );
+  ));
 
   return id;
 }
@@ -225,7 +227,7 @@ export function insertSubmission(
  *
  * `fromStatus` 为 null 表示建档 —— 时间线的第一格没有"从哪来"。
  */
-export function insertHistory(
+export async function insertHistory(
   db: Db,
   input: {
     submissionId: string;
@@ -236,8 +238,8 @@ export function insertHistory(
     changedBy: string | null;
   },
   now: string,
-): void {
-  db.prepare(
+): Promise<void> {
+  (await db.prepare(
     `INSERT INTO submission_history
        (id, submission_id, from_status, to_status, changed_by, changed_at, note)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -249,18 +251,18 @@ export function insertHistory(
     input.changedBy,
     now,
     input.note,
-  );
+  ));
 }
 
-function listHistory(db: Db, submissionId: string): SubmissionHistoryEntry[] {
-  const rows = db
+async function listHistory(db: Db, submissionId: string): Promise<SubmissionHistoryEntry[]> {
+  const rows = (await db
     .prepare(
       `SELECT id, from_status, to_status, changed_at, changed_by, note
        FROM submission_history
        WHERE submission_id = ?
-       ORDER BY changed_at, rowid`,
+       ORDER BY changed_at, ${cursorColumn(db)}`,
     )
-    .all(submissionId) as unknown as {
+    .all(submissionId)) as unknown as {
     id: string;
     from_status: string | null;
     to_status: string;
@@ -296,8 +298,8 @@ function listHistory(db: Db, submissionId: string): SubmissionHistoryEntry[] {
  * 只取一条、而不是把两个体系都返回：现在的界面一行只放得下一个档位。
  * 阶段 4 的管理端要并排看两个体系时再改成数组。
  */
-export function loadLatestRanking(db: Db, journalId: string): JournalRanking | null {
-  const row = db
+export async function loadLatestRanking(db: Db, journalId: string): Promise<JournalRanking | null> {
+  const row = (await db
     .prepare(
       `SELECT r.id, r.year, r.system, r.category, r.category_level, r.rank, r.top, r.note,
               r.source, r.verified, r.source_url, r.fetched_at
@@ -307,7 +309,7 @@ export function loadLatestRanking(db: Db, journalId: string): JournalRanking | n
                 (r.category = j.field) DESC, r.verified DESC, r.fetched_at DESC
        LIMIT 1`,
     )
-    .get(journalId) as unknown as RankingRow | undefined;
+    .get(journalId)) as unknown as RankingRow | undefined;
 
   return row === undefined ? null : toRanking(row);
 }
@@ -322,27 +324,27 @@ export function loadLatestRanking(db: Db, journalId: string): JournalRanking | n
  *
  * 刊名比较同样用 COLLATE NOCASE，与唯一索引同一口径（见 findOrCreateJournal）。
  */
-export function findJournal(
+export async function findJournal(
   db: Db,
   query: { name?: string | undefined; issn?: string | undefined },
-): Journal | null {
+): Promise<Journal | null> {
   const id = query.issn !== undefined && query.issn !== ''
-    ? (db.prepare('SELECT id FROM journals WHERE issn = ? LIMIT 1').get(query.issn) as
+    ? ((await db.prepare('SELECT id FROM journals WHERE issn = ? LIMIT 1').get(query.issn)) as
         | { id: string }
         | undefined)?.id
     : undefined;
 
   const resolved = id ?? (query.name !== undefined && query.name !== ''
-    ? (db
-        .prepare('SELECT id FROM journals WHERE name = ? COLLATE NOCASE LIMIT 1')
-        .get(query.name.trim()) as { id: string } | undefined)?.id
+    ? ((await db
+        .prepare('SELECT id FROM journals WHERE lower(name) = lower(?) LIMIT 1')
+        .get(query.name.trim())) as { id: string } | undefined)?.id
     : undefined);
 
   if (resolved === undefined) return null;
 
-  const row = db
+  const row = (await db
     .prepare('SELECT id, name, abbr, issn, field, website FROM journals WHERE id = ?')
-    .get(resolved) as unknown as {
+    .get(resolved)) as unknown as {
     id: string;
     name: string;
     abbr: string | null;
@@ -354,10 +356,10 @@ export function findJournal(
 }
 
 /** 按 id 取一本刊。分区库的写接口要先确认这本刊真的存在。 */
-export function getJournalById(db: Db, id: string): Journal | null {
-  const row = db
+export async function getJournalById(db: Db, id: string): Promise<Journal | null> {
+  const row = (await db
     .prepare('SELECT id, name, abbr, issn, field, website FROM journals WHERE id = ?')
-    .get(id) as unknown as
+    .get(id)) as unknown as
     | {
         id: string;
         name: string;
@@ -383,7 +385,7 @@ export function getJournalById(db: Db, id: string): Journal | null {
  *   覆盖已有值会让"这本刊的 ISSN 由最后一次导入决定"—— 而用户可能在
  *   分区库里手工订正过它。要改已有值走界面上的编辑，不靠一次批量导入。
  */
-export function upsertJournal(
+export async function upsertJournal(
   db: Db,
   input: {
     name: string;
@@ -393,14 +395,14 @@ export function upsertJournal(
     website?: string | null;
   },
   now: string,
-): { id: string; created: boolean } {
+): Promise<{ id: string; created: boolean }> {
   const trimmed = input.name.trim();
-  const existing = db
-    .prepare('SELECT id FROM journals WHERE name = ? COLLATE NOCASE LIMIT 1')
-    .get(trimmed) as unknown as { id: string } | undefined;
+  const existing = (await db
+    .prepare('SELECT id FROM journals WHERE lower(name) = lower(?) LIMIT 1')
+    .get(trimmed)) as unknown as { id: string } | undefined;
 
   if (existing !== undefined) {
-    db.prepare(
+    (await db.prepare(
       `UPDATE journals
           SET abbr = COALESCE(abbr, ?), issn = COALESCE(issn, ?),
               field = COALESCE(field, ?), website = COALESCE(website, ?)
@@ -411,12 +413,12 @@ export function upsertJournal(
       input.field ?? null,
       input.website ?? null,
       existing.id,
-    );
+    ));
     return { id: existing.id, created: false };
   }
 
   const id = randomUUID();
-  db.prepare(
+  (await db.prepare(
     'INSERT INTO journals (id, name, abbr, issn, field, website, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
   ).run(
     id,
@@ -426,7 +428,7 @@ export function upsertJournal(
     input.field ?? null,
     input.website ?? null,
     now,
-  );
+  ));
   return { id, created: true };
 }
 
@@ -441,7 +443,7 @@ export function upsertJournal(
  *
  * 返回 null = 没有这个 id 的刊（界面据此报 404，而不是假装改成功了）。
  */
-export function updateJournal(
+export async function updateJournal(
   db: Db,
   id: string,
   input: {
@@ -451,10 +453,10 @@ export function updateJournal(
     field?: string | null;
     website?: string | null;
   },
-): Journal | null {
-  const current = getJournalById(db, id);
+): Promise<Journal | null> {
+  const current = (await getJournalById(db, id));
   if (current === null) return null;
-  const result = db
+  const result = (await db
     .prepare('UPDATE journals SET abbr = ?, issn = ?, field = ?, website = ? WHERE id = ?')
     .run(
       input.abbr === undefined ? current.abbr : input.abbr,
@@ -462,9 +464,9 @@ export function updateJournal(
       input.field === undefined ? current.field : input.field,
       input.website === undefined ? current.website : input.website,
       id,
-    );
+    ));
   if (Number(result.changes) === 0) return null;
-  return getJournalById(db, id);
+  return (await getJournalById(db, id));
 }
 
 /**
@@ -492,11 +494,11 @@ function journalSearchFilter(keyword: string | undefined): { clause: string; par
  * 不给关键词 = 全库总数（分区库页那句"库里共收录 N 本"）；
  * 给关键词 = **命中多少本**（界面用它判断列表有没有被 limit 截断）。
  */
-export function countJournals(db: Db, keyword?: string): number {
+export async function countJournals(db: Db, keyword?: string): Promise<number> {
   const { clause, params } = journalSearchFilter(keyword);
-  const row = db
+  const row = (await db
     .prepare(`SELECT COUNT(*) AS n FROM journals ${clause}`)
-    .get(...params) as unknown as { n: number };
+    .get(...params)) as unknown as { n: number };
   return row.n;
 }
 
@@ -506,18 +508,18 @@ export function countJournals(db: Db, keyword?: string): number {
  * 空关键词 = 列前 N 本（按刊名）。给分区库页一个"不搜也能看"的落地态 ——
  * 一进页面就是空白，用户不知道库里到底有没有东西。
  */
-export function searchJournals(
+export async function searchJournals(
   db: Db,
   query: { keyword: string | undefined; limit: number },
-): Journal[] {
+): Promise<Journal[]> {
   const { clause, params } = journalSearchFilter(query.keyword);
 
-  const rows = db
+  const rows = (await db
     .prepare(
       `SELECT id, name, abbr, issn, field, website FROM journals ${clause}
-       ORDER BY name COLLATE NOCASE LIMIT ?`,
+       ORDER BY lower(name) LIMIT ?`,
     )
-    .all(...params, query.limit) as unknown as {
+    .all(...params, query.limit)) as unknown as {
     id: string;
     name: string;
     abbr: string | null;
@@ -555,7 +557,7 @@ export type ImportRankingOutcome =
  *   是他对着别的依据改的，一次批量导入把它冲掉，用户看不出发生了什么。
  *   要强推走 `--force`。
  */
-export function upsertImportedRanking(
+export async function upsertImportedRanking(
   db: Db,
   input: {
     journalId: string;
@@ -569,18 +571,18 @@ export function upsertImportedRanking(
   },
   now: string,
   options: { force?: boolean } = {},
-): { ranking: JournalRanking; outcome: ImportRankingOutcome } {
+): Promise<{ ranking: JournalRanking; outcome: ImportRankingOutcome }> {
   if (!Number.isInteger(input.year)) {
     throw new Error(`分区必须带年份，收到 ${String(input.year)}`);
   }
 
-  const existing = db
+  const existing = (await db
     .prepare(
       `SELECT ${RANKING_COLUMNS}
        FROM journal_rankings
        WHERE journal_id = ? AND year = ? AND system = ? AND category = ?`,
     )
-    .get(input.journalId, input.year, input.system, input.category) as unknown as RankingRow | undefined;
+    .get(input.journalId, input.year, input.system, input.category)) as unknown as RankingRow | undefined;
 
   const top = input.top ? 1 : 0;
 
@@ -595,11 +597,11 @@ export function upsertImportedRanking(
       existing.note === input.note;
     if (same) return { ranking: toRanking(existing), outcome: 'unchanged' };
 
-    db.prepare(
+    (await db.prepare(
       `UPDATE journal_rankings
        SET rank = ?, top = ?, note = ?, source = 'official', source_url = ?, fetched_at = ?
        WHERE id = ?`,
-    ).run(input.rank, top, input.note, input.sourceUrl, now, existing.id);
+    ).run(input.rank, top, input.note, input.sourceUrl, now, existing.id));
 
     return {
       ranking: {
@@ -616,7 +618,7 @@ export function upsertImportedRanking(
   }
 
   const id = randomUUID();
-  db.prepare(
+  (await db.prepare(
     `INSERT INTO journal_rankings
        (id, journal_id, year, system, category, rank, top, note, source, verified,
         verified_by, verified_at, source_url, fetched_at, created_at)
@@ -633,7 +635,7 @@ export function upsertImportedRanking(
     input.sourceUrl,
     now,
     now,
-  );
+  ));
 
   return {
     ranking: {
@@ -661,7 +663,7 @@ export function upsertImportedRanking(
  *   与"导入批量冲掉人工值"相反，这不算无声降级 —— 是人在说话。
  *   覆盖后来源变成 manual，界面上会如实标成"人工录入"而不是冒充官方数据。
  */
-export function insertManualRanking(
+export async function insertManualRanking(
   db: Db,
   input: {
     journalId: string;
@@ -674,28 +676,28 @@ export function insertManualRanking(
     sourceUrl: string | null;
   },
   now: string,
-): JournalRanking {
+): Promise<JournalRanking> {
   if (!Number.isInteger(input.year)) {
     throw new Error(`分区必须带年份，收到 ${String(input.year)}`);
   }
 
-  const existing = db
+  const existing = (await db
     .prepare(
       `SELECT ${RANKING_COLUMNS}
        FROM journal_rankings
        WHERE journal_id = ? AND year = ? AND system = ? AND category = ?`,
     )
-    .get(input.journalId, input.year, input.system, input.category) as unknown as RankingRow | undefined;
+    .get(input.journalId, input.year, input.system, input.category)) as unknown as RankingRow | undefined;
 
   const top = input.top ? 1 : 0;
 
   if (existing !== undefined) {
-    db.prepare(
+    (await db.prepare(
       `UPDATE journal_rankings
        SET rank = ?, top = ?, note = ?, source = 'manual', verified = 0,
            verified_by = NULL, verified_at = NULL, source_url = ?, fetched_at = ?
        WHERE id = ?`,
-    ).run(input.rank, top, input.note, input.sourceUrl, now, existing.id);
+    ).run(input.rank, top, input.note, input.sourceUrl, now, existing.id));
     return {
       ...toRanking(existing),
       rank: input.rank,
@@ -709,7 +711,7 @@ export function insertManualRanking(
   }
 
   const id = randomUUID();
-  db.prepare(
+  (await db.prepare(
     `INSERT INTO journal_rankings
        (id, journal_id, year, system, category, rank, top, note, source, verified,
         verified_by, verified_at, source_url, fetched_at, created_at)
@@ -726,7 +728,7 @@ export function insertManualRanking(
     input.sourceUrl,
     now,
     now,
-  );
+  ));
 
   return {
     id,
@@ -751,10 +753,10 @@ export function insertManualRanking(
  *   的按钮，而用户点的时候多半以为删的只是自己刚加错的那条。
  *   要清掉导入的数据，正确做法是改种子文件后重导，那是可复现的。
  */
-export function deleteManualRanking(db: Db, journalId: string, rankingId: string): boolean {
-  const result = db
+export async function deleteManualRanking(db: Db, journalId: string, rankingId: string): Promise<boolean> {
+  const result = (await db
     .prepare(`DELETE FROM journal_rankings WHERE id = ? AND journal_id = ? AND source = 'manual'`)
-    .run(rankingId, journalId);
+    .run(rankingId, journalId));
   return Number(result.changes) > 0;
 }
 
@@ -785,7 +787,7 @@ export type UpdateRankingResult =
  *   "把**这一条**改对"，他心里瞄准的是这一条；此时去覆盖**另一条**，
  *   他完全看不到自己刚弄丢了什么。所以宁可让他知道"那个键已经有人占了"。
  */
-export function updateManualRanking(
+export async function updateManualRanking(
   db: Db,
   journalId: string,
   rankingId: string,
@@ -800,27 +802,27 @@ export function updateManualRanking(
     sourceUrl: string | null;
   },
   now: string,
-): UpdateRankingResult {
+): Promise<UpdateRankingResult> {
   if (!Number.isInteger(input.year)) {
     throw new Error(`分区必须带年份，收到 ${String(input.year)}`);
   }
 
-  const existing = db
+  const existing = (await db
     .prepare(
       `SELECT ${RANKING_COLUMNS}
        FROM journal_rankings
        WHERE id = ? AND journal_id = ? AND source = 'manual'`,
     )
-    .get(rankingId, journalId) as unknown as RankingRow | undefined;
+    .get(rankingId, journalId)) as unknown as RankingRow | undefined;
   if (existing === undefined) return { outcome: 'not_found', ranking: null };
 
-  const clash = db
+  const clash = (await db
     .prepare(
       `SELECT id FROM journal_rankings
        WHERE journal_id = ? AND year = ? AND system = ? AND category = ? AND id <> ?
        LIMIT 1`,
     )
-    .get(journalId, input.year, input.system, input.category, rankingId) as unknown as
+    .get(journalId, input.year, input.system, input.category, rankingId)) as unknown as
     | { id: string }
     | undefined;
   if (clash !== undefined) return { outcome: 'conflict', ranking: null };
@@ -828,7 +830,7 @@ export function updateManualRanking(
   const storedLevel = input.categoryLevel ??
     (existing.system === input.system && existing.category === input.category ? existing.category_level : 'unknown');
   const top = input.top ? 1 : 0;
-  db.prepare(
+  (await db.prepare(
     `UPDATE journal_rankings
      SET year = ?, system = ?, category = ?, category_level = ?, rank = ?, top = ?, note = ?,
          source_url = ?, fetched_at = ?
@@ -844,7 +846,7 @@ export function updateManualRanking(
     input.sourceUrl,
     now,
     rankingId,
-  );
+  ));
 
   return {
     outcome: 'updated',
@@ -871,26 +873,26 @@ export function updateManualRanking(
  * 它会以为库里只有这一条，于是把另一个体系也说成不存在。
  * 上限 20 条：分区一年一更、体系两三个，正常期刊不会有几十条。
  */
-export function getRankingByPeriod(
+export async function getRankingByPeriod(
   db: Db, journalId: string, year: number, system: string, category: string,
-): JournalRanking | null {
-  const row = db.prepare(
+): Promise<JournalRanking | null> {
+  const row = (await db.prepare(
     `SELECT ${RANKING_COLUMNS} FROM journal_rankings
      WHERE journal_id = ? AND year = ? AND system = ? AND category = ?`,
-  ).get(journalId, year, system, category) as unknown as RankingRow | undefined;
+  ).get(journalId, year, system, category)) as unknown as RankingRow | undefined;
   return row === undefined ? null : toRanking(row);
 }
 
-export function listRankings(db: Db, journalId: string, limit: number): JournalRanking[] {
-  const rows = db
+export async function listRankings(db: Db, journalId: string, limit: number): Promise<JournalRanking[]> {
+  const rows = (await db
     .prepare(
       `SELECT ${RANKING_COLUMNS}
        FROM journal_rankings
        WHERE journal_id = ?
        ORDER BY year DESC, (system = '中科院') DESC, system, category, fetched_at DESC
-       LIMIT ?`,
+       ${limit < 0 ? '' : 'LIMIT ?'}`,
     )
-    .all(journalId, limit) as unknown as RankingRow[];
+    .all(journalId, ...(limit < 0 ? [] : [limit]))) as unknown as RankingRow[];
 
   return rows.map(toRanking);
 }
@@ -903,18 +905,18 @@ export function listRankings(db: Db, journalId: string, limit: number): JournalR
  * 换成一条 JOIN 会得到一个"同一份台账记录被重复 N 行"的结果集，
  * 再在 JS 里拼回去 —— 代码复杂度换来的收益基本为零。
  */
-export function journalDetail(db: Db, journal: Journal): JournalDetail {
-  const impactFactors = db.prepare('SELECT year, value, origin, reference FROM journal_impact_factors WHERE journal_id=? ORDER BY year DESC').all(journal.id) as unknown as JournalImpactFactor[];
-  return { ...journal, impactFactors, rankings: listRankings(db, journal.id, -1) };
+export async function journalDetail(db: Db, journal: Journal): Promise<JournalDetail> {
+  const impactFactors = (await db.prepare('SELECT year, value, origin, reference FROM journal_impact_factors WHERE journal_id=? ORDER BY year DESC').all(journal.id)) as unknown as JournalImpactFactor[];
+  return { ...journal, impactFactors, rankings: (await listRankings(db, journal.id, -1)) };
 }
 
-export function saveImpactFactor(db: Db, id: string, metric: JournalImpactFactor) {
-  db.prepare(`INSERT INTO journal_impact_factors(journal_id,year,value,origin,reference) VALUES (?,?,?,?,?)
+export async function saveImpactFactor(db: Db, id: string, metric: JournalImpactFactor) {
+  (await db.prepare(`INSERT INTO journal_impact_factors(journal_id,year,value,origin,reference) VALUES (?,?,?,?,?)
     ON CONFLICT(journal_id,year) DO UPDATE SET value=excluded.value,origin=excluded.origin,reference=excluded.reference`)
-    .run(id,metric.year,metric.value,metric.origin,metric.reference);
+    .run(id,metric.year,metric.value,metric.origin,metric.reference));
 }
 
-function toSubmission(db: Db, row: SubmissionRow): Submission {
+async function toSubmission(db: Db, row: SubmissionRow): Promise<Submission> {
   const journal: Journal | null =
     row.journal_id === null
       ? null
@@ -931,8 +933,8 @@ function toSubmission(db: Db, row: SubmissionRow): Submission {
     id: row.id,
     title: row.title,
     journal,
-    ranking: journal === null ? null : loadLatestRanking(db, journal.id),
-    journalDetail: journal === null ? null : journalDetail(db, journal),
+    ranking: journal === null ? null : (await loadLatestRanking(db, journal.id)),
+    journalDetail: journal === null ? null : (await journalDetail(db, journal)),
     status: row.status as SubmissionStatus,
     submittedAt: row.submitted_at,
     submittedOn: row.submitted_on,
@@ -942,15 +944,15 @@ function toSubmission(db: Db, row: SubmissionRow): Submission {
     statusSince: row.status_since,
     currentRoundNo: row.current_round_no ?? 1,
     submissionNumber: row.submission_number,
-    rounds: listSubmissionRounds(db, row.id),
+    rounds: (await listSubmissionRounds(db, row.id)),
     revision: row.revision,
     updatedAt: row.updated_at,
     createdAt: row.created_at,
     notes: row.notes,
     submittedById: row.user_id,
     submittedByName: row.submitted_by_name,
-    history: listHistory(db, row.id),
-    edits: listRecordEdits(db, 'submission', row.id),
+    history: (await listHistory(db, row.id)),
+    edits: (await listRecordEdits(db, 'submission', row.id)),
   };
 }
 
@@ -983,22 +985,21 @@ export interface CreateSubmissionInput {
  * 留下一本没有任何投稿记录的空期刊，用户下次录同一本刊时会以为
  * "这刊已经录过了"，而它其实只是上一次失败留下的残渣。
  */
-export function createSubmission(
+export async function createSubmission(
   db: Db,
   input: CreateSubmissionInput,
   now: string,
-): { id: string; journalCreated: boolean } {
+): Promise<{ id: string; journalCreated: boolean }> {
   let journalCreated = false;
-  db.exec('BEGIN');
-  try {
+  return await withWriteTransaction(db, async () => {
     let journalId: string | null = null;
     if (input.journalName !== undefined) {
-      const journal = findOrCreateJournal(db, input.journalName, input.journalField, now);
+      const journal = (await findOrCreateJournal(db, input.journalName, input.journalField, now));
       journalId = journal.id;
       journalCreated = journal.created;
     }
 
-    const id = insertSubmission(
+    const id = (await insertSubmission(
       db,
       {
         title: input.title,
@@ -1015,8 +1016,8 @@ export function createSubmission(
         submissionNumber: input.submissionNumber ?? null,
       },
       now,
-    );
-    insertHistory(
+    ));
+    (await insertHistory(
       db,
       {
         submissionId: id,
@@ -1026,25 +1027,22 @@ export function createSubmission(
         changedBy: input.userId,
       },
       now,
-    );
+    ));
 
-    db.exec('COMMIT');
+
     return { id, journalCreated };
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+  });
 }
 
-export function getSubmission(db: Db, id: string): Submission | null {
-  const row = db
+export async function getSubmission(db: Db, id: string): Promise<Submission | null> {
+  const row = (await db
     .prepare(`SELECT ${SUBMISSION_COLUMNS} ${SUBMISSION_FROM} WHERE s.id = ? AND s.deleted_at IS NULL`)
-    .get(id) as unknown as SubmissionRow | undefined;
-  return row === undefined ? null : toSubmission(db, row);
+    .get(id)) as unknown as SubmissionRow | undefined;
+  return row === undefined ? null : (await toSubmission(db, row));
 }
 
 /** 订正主记录与当前轮次。旧轮次始终不动，状态变更仍由独立时间线接口负责。 */
-export function updateSubmissionDetails(
+export async function updateSubmissionDetails(
   db: Db,
   id: string,
   patch: {
@@ -1062,9 +1060,9 @@ export function updateSubmissionDetails(
   now: string,
   actor: { userId: string; canWriteAll: boolean },
   expectedRevision?: number,
-): { submission: Submission; journalCreated: boolean } | null {
-  const before = getSubmission(db, id);
-  if (before === null || !canWriteThisRow(db, id, actor)) return null;
+): Promise<{ submission: Submission; journalCreated: boolean } | null> {
+  const before = (await getSubmission(db, id));
+  if (before === null || !(await canWriteThisRow(db, id, actor))) return null;
   if (expectedRevision !== undefined && expectedRevision !== before.revision) {
     throw new AppError('invalid_argument', '这条投稿已被其他人更新，请刷新后重新编辑。', { httpStatus: 409 });
   }
@@ -1072,14 +1070,13 @@ export function updateSubmissionDetails(
   if (latest === undefined) throw new Error('投稿记录缺少当前轮次，无法订正。');
 
   let journalCreated = false;
-  db.exec('BEGIN');
-  try {
+  await withWriteTransaction(db, async () => {
     let journalId = before.journal?.id ?? null;
     if (patch.journalName !== undefined) {
       if (patch.journalName === null) {
         journalId = null;
       } else {
-        const found = findOrCreateJournal(db, patch.journalName, patch.journalField ?? undefined, now);
+        const found = (await findOrCreateJournal(db, patch.journalName, patch.journalField ?? undefined, now));
         journalId = found.id;
         journalCreated = found.created;
       }
@@ -1101,19 +1098,19 @@ export function updateSubmissionDetails(
       submissionNumber !== latest.submissionNumber || notes !== before.notes ||
       submittedAt !== before.submittedAt;
     if (changed) {
-      const updated = db.prepare(
+      const updated = (await db.prepare(
         `UPDATE submissions SET title = ?, algorithm_abbr = ?, submitter_name = ?, submitter_person_id = ?,
            journal_id = ?, submitted_at = ?, status_since = ?, notes = ?, updated_at = ?
          WHERE id = ? AND revision = ?`,
-      ).run(title, algorithmAbbr, submitterName, submitterPersonId, journalId, submittedAt, statusSince, notes, now, id, before.revision);
+      ).run(title, algorithmAbbr, submitterName, submitterPersonId, journalId, submittedAt, statusSince, notes, now, id, before.revision));
       if (updated.changes !== 1) {
         throw new AppError('invalid_argument', '这条投稿已被其他人更新，请刷新后重新编辑。', { httpStatus: 409 });
       }
-      db.prepare(
+      (await db.prepare(
         `UPDATE submission_rounds SET journal_id = ?, submitted_on = ?,
            status_since = ?, submission_number = ?, updated_at = ? WHERE id = ?`,
-      ).run(journalId, submittedOn, statusSince, submissionNumber, now, latest.id);
-      recordEdit(db, 'submission', id, {
+      ).run(journalId, submittedOn, statusSince, submissionNumber, now, latest.id));
+      (await recordEdit(db, 'submission', id, {
         title: before.title,
         algorithmAbbr: before.algorithmAbbr,
         submitterName: before.submitterName,
@@ -1133,14 +1130,11 @@ export function updateSubmissionDetails(
         statusSince,
         submissionNumber,
         notes,
-      }, actor.userId, now);
+      }, actor.userId, now));
     }
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
-  const submission = getSubmission(db, id);
+
+  });
+  const submission = (await getSubmission(db, id));
   if (submission === null) throw new Error('投稿资料订正后无法读取。');
   return { submission, journalCreated };
 }
@@ -1158,12 +1152,12 @@ export function updateSubmissionDetails(
  *   403 等于确认"这条记录存在，只是你不能看"。记录的存在性本身
  *   （"某某投了某某刊"）就是信息。所以不可见与不存在对外必须长得一模一样。
  */
-export function getSubmissionFor(db: Db, id: string, scope: RowScope): Submission | null {
+export async function getSubmissionFor(db: Db, id: string, scope: RowScope): Promise<Submission | null> {
   const { sql: visible, params } = scopePredicate('s.user_id', scope);
-  const row = db
+  const row = (await db
     .prepare(`SELECT ${SUBMISSION_COLUMNS} ${SUBMISSION_FROM} WHERE s.id = ? AND s.deleted_at IS NULL AND ${visible}`)
-    .get(id, ...params) as unknown as SubmissionRow | undefined;
-  return row === undefined ? null : toSubmission(db, row);
+    .get(id, ...params)) as unknown as SubmissionRow | undefined;
+  return row === undefined ? null : (await toSubmission(db, row));
 }
 
 /**
@@ -1172,15 +1166,15 @@ export function getSubmissionFor(db: Db, id: string, scope: RowScope): Submissio
  * 可见性**在 WHERE 里**过滤（见 auth/scope.ts 顶部）：
  * 先查再筛会让 LIMIT 的语义变形（"限 200 条"变成"限 200 条之后剩下的"）。
  */
-export function listSubmissions(db: Db, limit: number, scope: RowScope): Submission[] {
+export async function listSubmissions(db: Db, limit: number, scope: RowScope): Promise<Submission[]> {
   const { sql: visible, params } = scopePredicate('s.user_id', scope);
-  const rows = db
+  const rows = (await db
     .prepare(
       `SELECT ${SUBMISSION_COLUMNS} ${SUBMISSION_FROM}
         WHERE s.deleted_at IS NULL AND ${visible} ORDER BY s.updated_at DESC LIMIT ?`,
     )
-    .all(...params, limit) as unknown as SubmissionRow[];
-  return rows.map((row) => toSubmission(db, row));
+    .all(...params, limit)) as unknown as SubmissionRow[];
+  return (await Promise.all(rows.map(async (row) => (await toSubmission(db, row)))));
 }
 
 /**
@@ -1191,14 +1185,14 @@ export function listSubmissions(db: Db, limit: number, scope: RowScope): Submiss
  *   否则首页会把阶段 1–3 无主的历史投稿也算成"我登记的"。两个问题共用谓词
  *   必然有一边是错的。
  */
-export function listSubmissionsByUser(db: Db, userId: string, limit: number): Submission[] {
-  const rows = db
+export async function listSubmissionsByUser(db: Db, userId: string, limit: number): Promise<Submission[]> {
+  const rows = (await db
     .prepare(
       `SELECT ${SUBMISSION_COLUMNS} ${SUBMISSION_FROM}
         WHERE s.deleted_at IS NULL AND s.user_id = ? ORDER BY s.updated_at DESC LIMIT ?`,
     )
-    .all(userId, limit) as unknown as SubmissionRow[];
-  return rows.map((row) => toSubmission(db, row));
+    .all(userId, limit)) as unknown as SubmissionRow[];
+  return (await Promise.all(rows.map(async (row) => (await toSubmission(db, row)))));
 }
 
 /**
@@ -1267,23 +1261,23 @@ function submissionSearchWhere(query: SubmissionSearch) {
   return { clause: `WHERE ${where.join(' AND ')}`, params };
 }
 
-export function countMatchingSubmissions(db: Db, query: SubmissionSearch): number {
+export async function countMatchingSubmissions(db: Db, query: SubmissionSearch): Promise<number> {
   const { clause, params } = submissionSearchWhere(query);
-  return (db.prepare(`SELECT COUNT(*) AS n ${SUBMISSION_FROM} ${clause}`)
-    .get(...params) as { n: number }).n;
+  return ((await db.prepare(`SELECT COUNT(*) AS n ${SUBMISSION_FROM} ${clause}`)
+    .get(...params)) as { n: number }).n;
 }
 
-export function searchSubmissions(
+export async function searchSubmissions(
   db: Db,
   query: SubmissionSearch & { limit: number; offset?: number },
-): Submission[] {
+): Promise<Submission[]> {
   const { clause, params } = submissionSearchWhere(query);
-  const rows = db
+  const rows = (await db
     .prepare(
       `SELECT ${SUBMISSION_COLUMNS} ${SUBMISSION_FROM} ${clause} ORDER BY s.updated_at DESC, s.id DESC LIMIT ? OFFSET ?`,
     )
-    .all(...params, query.limit, query.offset ?? 0) as unknown as SubmissionRow[];
-  return rows.map((row) => toSubmission(db, row));
+    .all(...params, query.limit, query.offset ?? 0)) as unknown as SubmissionRow[];
+  return (await Promise.all(rows.map(async (row) => (await toSubmission(db, row)))));
 }
 
 /**
@@ -1295,7 +1289,7 @@ export function searchSubmissions(
  *
  * 返回 null 表示这条记录不存在（由调用方转成 404）。
  */
-export function updateSubmissionStatus(
+export async function updateSubmissionStatus(
   db: Db,
   id: string,
   nextStatus: SubmissionStatus,
@@ -1303,28 +1297,27 @@ export function updateSubmissionStatus(
   note: string | null,
   now: string,
   actor: { userId: string; canWriteAll: boolean },
-): Submission | null {
-  const before = getSubmission(db, id);
+): Promise<Submission | null> {
+  const before = (await getSubmission(db, id));
   if (before === null) return null;
 
-  if (!canWriteThisRow(db, id, actor)) return null;
+  if (!(await canWriteThisRow(db, id, actor))) return null;
 
-  db.exec('BEGIN');
-  try {
-    db.prepare('UPDATE submissions SET status = ?, status_since = ?, updated_at = ? WHERE id = ?').run(
+  await withWriteTransaction(db, async () => {
+    (await db.prepare('UPDATE submissions SET status = ?, status_since = ?, updated_at = ? WHERE id = ?').run(
       nextStatus,
       statusSince,
       now,
       id,
-    );
+    ));
     // 当前轮次与主表同步。status_since 是“实际进入该状态的日期”，
     // updated_at 仍是写入时刻 —— 两者不能互相冒充。
-    db.prepare(
+    (await db.prepare(
       `UPDATE submission_rounds SET status = ?, status_since = ?, updated_at = ?
        WHERE submission_id = ?
          AND round_no = (SELECT MAX(round_no) FROM submission_rounds WHERE submission_id = ?)`,
-    ).run(nextStatus, statusSince, now, id, id);
-    insertHistory(
+    ).run(nextStatus, statusSince, now, id, id));
+    (await insertHistory(
       db,
       {
         submissionId: id,
@@ -1334,14 +1327,11 @@ export function updateSubmissionStatus(
         changedBy: actor.userId,
       },
       now,
-    );
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+    ));
 
-  return getSubmission(db, id);
+  });
+
+  return (await getSubmission(db, id));
 }
 
 interface RoundRow {
@@ -1398,11 +1388,11 @@ function toRound(row: RoundRow): SubmissionRound {
 }
 
 /** 一篇稿件的全部投稿轮次，按轮次升序。 */
-export function listSubmissionRounds(db: Db, submissionId: string): SubmissionRound[] {
-  const rows = db
+export async function listSubmissionRounds(db: Db, submissionId: string): Promise<SubmissionRound[]> {
+  const rows = (await db
     .prepare(`SELECT ${ROUND_COLUMNS} ${ROUND_FROM}
               WHERE r.submission_id = ? ORDER BY r.round_no ASC`)
-    .all(submissionId) as unknown as RoundRow[];
+    .all(submissionId)) as unknown as RoundRow[];
   return rows.map(toRound);
 }
 
@@ -1424,32 +1414,31 @@ export interface CreateRoundInput {
  * 不动任何历史轮次。状态没变时不再写时间线 —— 时间线记的是状态变化，
  * 转投这件事本身由轮次列表表达。
  */
-export function createSubmissionRound(
+export async function createSubmissionRound(
   db: Db,
   submissionId: string,
   input: CreateRoundInput,
   now: string,
-): { round: SubmissionRound; journalCreated: boolean } {
+): Promise<{ round: SubmissionRound; journalCreated: boolean }> {
   let journalCreated = false;
-  db.exec('BEGIN');
-  try {
-    const before = getSubmission(db, submissionId);
+  return await withWriteTransaction(db, async () => {
+    const before = (await getSubmission(db, submissionId));
     if (before === null) throw new Error('submission not found');
 
     let journalId: string | null = null;
     if (input.journalName !== undefined) {
-      const journal = findOrCreateJournal(db, input.journalName, input.journalField, now);
+      const journal = (await findOrCreateJournal(db, input.journalName, input.journalField, now));
       journalId = journal.id;
       journalCreated = journal.created;
     }
 
-    const maxRow = db
+    const maxRow = (await db
       .prepare('SELECT MAX(round_no) AS n FROM submission_rounds WHERE submission_id = ?')
-      .get(submissionId) as unknown as { n: number | null };
+      .get(submissionId)) as unknown as { n: number | null };
     const roundNo = (maxRow.n ?? 0) + 1;
 
     const roundId = randomUUID();
-    db.prepare(
+    (await db.prepare(
       `INSERT INTO submission_rounds
          (id, submission_id, round_no, journal_id, submission_number, submitted_on,
           status, status_since, notes, created_at, updated_at, created_by)
@@ -1467,14 +1456,14 @@ export function createSubmissionRound(
       now,
       now,
       input.userId,
-    );
+    ));
 
-    db.prepare(
+    (await db.prepare(
       'UPDATE submissions SET journal_id = ?, status = ?, status_since = ?, updated_at = ? WHERE id = ?',
-    ).run(journalId, input.status, input.statusSince, now, submissionId);
+    ).run(journalId, input.status, input.statusSince, now, submissionId));
 
     if (before.status !== input.status) {
-      insertHistory(
+      (await insertHistory(
         db,
         {
           submissionId,
@@ -1484,19 +1473,16 @@ export function createSubmissionRound(
           changedBy: input.userId,
         },
         now,
-      );
+      ));
     }
 
-    db.exec('COMMIT');
 
-    const row = db
+
+    const row = (await db
       .prepare(`SELECT ${ROUND_COLUMNS} ${ROUND_FROM} WHERE r.id = ?`)
-      .get(roundId) as unknown as RoundRow;
+      .get(roundId)) as unknown as RoundRow;
     return { round: toRound(row), journalCreated };
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+  });
 }
 
 /**
@@ -1511,13 +1497,13 @@ export function createSubmissionRound(
  *   等于让台账里那几条最早的记录变成人人都能改写的东西，而时间线里
  *   记下的 changed_by 也不是当初那个人。宁可让它们只有管理员能碰。
  */
-function canWriteThisRow(
+async function canWriteThisRow(
   db: Db,
   id: string,
   actor: { userId: string; canWriteAll: boolean },
-): boolean {
+): Promise<boolean> {
   if (actor.canWriteAll) return true;
-  const row = db.prepare('SELECT user_id FROM submissions WHERE id = ?').get(id) as unknown as
+  const row = (await db.prepare('SELECT user_id FROM submissions WHERE id = ?').get(id)) as unknown as
     | { user_id: string | null }
     | undefined;
   return row !== undefined && row.user_id !== null && row.user_id === actor.userId;

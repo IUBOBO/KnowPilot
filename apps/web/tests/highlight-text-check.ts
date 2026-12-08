@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {exactQuoteRange} from '../src/components/evidence/highlight-text.tsx';
+const text='前文。先记录\n  基线，再进行三轮对照。后文。';
+const range=exactQuoteRange(text,'先记录基线，再进行三轮对照。');assert.ok(range);assert.equal(text.slice(...range),'先记录\n  基线，再进行三轮对照。');
+assert.equal(exactQuoteRange('重复段。重 复段。','重复段。'),null,'Whitespace-equivalent duplicate cannot pick an arbitrary occurrence');
+assert.equal(exactQuoteRange(text,'先记录基线,再进行三轮对照。'),null,'Punctuation remains exact');
+assert.equal(exactQuoteRange('样品浓度为20mL，需核对。','样品浓度为2mL，需核对。'),null,'Numbers are never normalized');
+assert.equal(exactQuoteRange('不要加热，先进行复核。','要加热，先复核。'),null,'Negation is never normalized');
+const unicode='开始。🧪校准\n完成。结束';const u=exactQuoteRange(unicode,'🧪校准完成。');assert.ok(u);assert.equal(unicode.slice(...u),'🧪校准\n完成。');
+assert.equal(exactQuoteRange(text,' \n '),null);assert.equal(exactQuoteRange(text,undefined),null);
+console.log('PASS: original-offset whitespace matching, duplicate refusal, punctuation/numbers/negation preserved, UTF-16 positions, empty input.');

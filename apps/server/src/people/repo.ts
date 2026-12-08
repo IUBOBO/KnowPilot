@@ -30,7 +30,7 @@ interface PersonRow {
 }
 
 const COLUMNS = `p.id, p.name, p.student_no,
-  CASE WHEN p.student_no GLOB '[0-9][0-9][0-9][0-9]*'
+  CASE WHEN length(p.student_no)>=4 AND substr(p.student_no,1,1) BETWEEN '0' AND '9' AND substr(p.student_no,2,1) BETWEEN '0' AND '9' AND substr(p.student_no,3,1) BETWEEN '0' AND '9' AND substr(p.student_no,4,1) BETWEEN '0' AND '9'
        THEN SUBSTR(p.student_no, 3, 2) ELSE NULL END AS grade,
   p.group_id, p.status, p.user_id,
   p.note, p.created_at, p.updated_at, u.username AS linked_username`;
@@ -73,12 +73,12 @@ function filterFor(keyword: string | undefined, viewer: PersonViewer): {
     : { clause: `WHERE p.name LIKE ? ESCAPE '\\'`, params: [like] };
 }
 
-export function listPeople(
+export async function listPeople(
   db: Db,
   query: { keyword: string | undefined; limit: number; offset?: number; groupId?: string; status?: PersonStatus },
   viewer: PersonViewer,
-): { items: Person[]; total: number; matched: number } {
-  const total = (db.prepare('SELECT COUNT(*) AS n FROM people').get() as unknown as { n: number }).n;
+): Promise<{ items: Person[]; total: number; matched: number }> {
+  const total = ((await db.prepare('SELECT COUNT(*) AS n FROM people').get()) as unknown as { n: number }).n;
   const filter = filterFor(query.keyword, viewer);
   const filters = filter.clause === '' ? [] : [filter.clause.slice('WHERE '.length)];
   const params = [...filter.params];
@@ -86,17 +86,17 @@ export function listPeople(
   if (query.status !== undefined) { filters.push('p.status = ?'); params.push(query.status); }
   const clause = filters.length > 0 ? `WHERE ${filters.join(' AND ')}` : '';
   const matched = (
-    db.prepare(`SELECT COUNT(*) AS n FROM people p ${clause}`).get(...params) as unknown as { n: number }
+    (await db.prepare(`SELECT COUNT(*) AS n FROM people p ${clause}`).get(...params)) as unknown as { n: number }
   ).n;
-  const rows = db
-    .prepare(`SELECT ${COLUMNS} ${FROM} ${clause}
-      ORDER BY grade IS NULL, grade ASC, p.name COLLATE NOCASE, p.id LIMIT ? OFFSET ?`)
-    .all(...params, query.limit, query.offset ?? 0) as unknown as PersonRow[];
+  const rows = (await db
+    .prepare(`SELECT * FROM (SELECT ${COLUMNS} ${FROM} ${clause}) visible_people
+      ORDER BY grade IS NULL, grade ASC, lower(name), id LIMIT ? OFFSET ?`)
+    .all(...params, query.limit, query.offset ?? 0)) as unknown as PersonRow[];
   return { items: rows.map((r) => toPerson(r, viewer)), total, matched };
 }
 
-export function getPerson(db: Db, id: string, viewer: PersonViewer): Person | null {
-  const row = db.prepare(`SELECT ${COLUMNS} ${FROM} WHERE p.id = ?`).get(id) as unknown as
+export async function getPerson(db: Db, id: string, viewer: PersonViewer): Promise<Person | null> {
+  const row = (await db.prepare(`SELECT ${COLUMNS} ${FROM} WHERE p.id = ?`).get(id)) as unknown as
     | PersonRow
     | undefined;
   return row === undefined ? null : toPerson(row, viewer);
@@ -112,9 +112,9 @@ export interface CreatePersonInput {
   createdBy: string | null;
 }
 
-export function insertPerson(db: Db, input: CreatePersonInput, now: string): string {
+export async function insertPerson(db: Db, input: CreatePersonInput, now: string): Promise<string> {
   const id = randomUUID();
-  db.prepare(
+  (await db.prepare(
     `INSERT INTO people
        (id, name, student_no, group_id, status, user_id, note, created_at, updated_at, created_by)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -129,7 +129,7 @@ export function insertPerson(db: Db, input: CreatePersonInput, now: string): str
     now,
     now,
     input.createdBy,
-  );
+  ));
   return id;
 }
 
@@ -142,12 +142,12 @@ export interface UpdatePersonInput {
   note?: string | null;
 }
 
-export function updatePerson(
+export async function updatePerson(
   db: Db,
   id: string,
   input: UpdatePersonInput,
   now: string,
-): boolean {
+): Promise<boolean> {
   const sets: string[] = [];
   const args: (string | null)[] = [];
   if (input.name !== undefined) {
@@ -178,22 +178,22 @@ export function updatePerson(
   sets.push('updated_at = ?');
   args.push(now);
   args.push(id);
-  const result = db.prepare(`UPDATE people SET ${sets.join(', ')} WHERE id = ?`).run(...args);
+  const result = (await db.prepare(`UPDATE people SET ${sets.join(', ')} WHERE id = ?`).run(...args));
   return Number(result.changes) > 0;
 }
 
 /** 学号 / 账号绑定是否已被别人占用。路由用它给 409 的人话报错。 */
-export function findPersonByStudentNo(db: Db, studentNo: string): { id: string } | null {
-  const row = db
+export async function findPersonByStudentNo(db: Db, studentNo: string): Promise<{ id: string } | null> {
+  const row = (await db
     .prepare('SELECT id FROM people WHERE student_no = ? LIMIT 1')
-    .get(studentNo) as unknown as { id: string } | undefined;
+    .get(studentNo)) as unknown as { id: string } | undefined;
   return row ?? null;
 }
 
-export function findPersonByUserId(db: Db, userId: string): { id: string } | null {
-  const row = db
+export async function findPersonByUserId(db: Db, userId: string): Promise<{ id: string } | null> {
+  const row = (await db
     .prepare('SELECT id FROM people WHERE user_id = ? LIMIT 1')
-    .get(userId) as unknown as { id: string } | undefined;
+    .get(userId)) as unknown as { id: string } | undefined;
   return row ?? null;
 }
 

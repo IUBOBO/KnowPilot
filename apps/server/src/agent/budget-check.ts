@@ -246,16 +246,16 @@ async function scenario(opts: {
   }
 }
 
-function askRecordCount(db: Db): number {
-  const row = db.prepare('SELECT COUNT(*) AS n FROM ask_records').get() as unknown as { n: number };
+async function askRecordCount(db: Db): Promise<number> {
+  const row = (await db.prepare('SELECT COUNT(*) AS n FROM ask_records').get()) as unknown as { n: number };
   return row.n;
 }
 
 /** 终态唯一性：每个场景都要过这一关。 */
-function checkSingleTerminal(label: string, r: ScenarioResult): void {
+async function checkSingleTerminal(label: string, r: ScenarioResult): Promise<void> {
   check(`${label}：onFinalize 恰好回调一次`, r.finalizations.length === 1, `实际 ${r.finalizations.length} 次`);
-  check(`${label}：ask_records 恰好一行`, askRecordCount(r.db) === 1, `实际 ${askRecordCount(r.db)} 行`);
-  const saved = r.db.prepare('SELECT delivery_status FROM ask_records').get() as unknown as { delivery_status: string } | undefined;
+  check(`${label}：ask_records 恰好一行`, (await askRecordCount(r.db)) === 1, `实际 ${(await askRecordCount(r.db))} 行`);
+  const saved = (await r.db.prepare('SELECT delivery_status FROM ask_records').get()) as unknown as { delivery_status: string } | undefined;
   check(`${label}：记录中的交付状态与终态一致`, saved?.delivery_status === r.finalizations[0]?.deliveryStatus, String(saved?.delivery_status));
 }
 
@@ -268,7 +268,7 @@ console.log('预算 · 轮次维：查询次数到顶后封掉查询工具，仍
     budget: { maxQueryCalls: 2, maxToolCalls: 15, maxTokens: 1_000_000, maxWallMs: 30_000 },
     strategy: (turn) => (turn < 3 ? retrieveSpec(`第 ${turn + 1} 次检索`) : submitSpec('已按手上的证据作答 [E1]')),
   });
-  checkSingleTerminal('轮次维', r);
+  (await checkSingleTerminal('轮次维', r));
   const f = r.finalizations[0];
   check('轮次维：终态是 ok（到上限不是失败）', f?.outcome === 'ok', String(f?.outcome));
   check('轮次维：stopReason 指认是轮次', f?.stopReason === 'rounds', String(f?.stopReason));
@@ -290,7 +290,7 @@ console.log('预算 · 工具维：模型死循环般地调工具时，循环被
     budget: { maxQueryCalls: 100, maxToolCalls: 3, maxTokens: 1_000_000, maxWallMs: 30_000 },
     strategy: () => retrieveSpec('死循环检索'),
   });
-  checkSingleTerminal('工具维', r);
+  (await checkSingleTerminal('工具维', r));
   const f = r.finalizations[0];
   check('工具维：stopReason 指认是工具总量', f?.stopReason === 'tool_calls', String(f?.stopReason));
   check('工具维：工具调用总量停在上限 3 次', f?.budget.used.toolCalls === 3, String(f?.budget.used.toolCalls));
@@ -318,7 +318,7 @@ console.log('预算 · Token 维：累计 token 越线后不再放行查询');
     budget: { maxQueryCalls: 100, maxToolCalls: 100, maxTokens: 1000, maxWallMs: 30_000 },
     strategy: () => { throw new Error('预算不足时不允许调用上游'); },
   });
-  checkSingleTerminal('Token 维', r);
+  (await checkSingleTerminal('Token 维', r));
   const f = r.finalizations[0];
   check('Token 维：请求前拒绝被记录为 Token 停止', f?.stopReason === 'tokens', String(f?.stopReason));
   check('Token 维：被拦请求不伪造真实用量', f?.budget.used.tokens === 0, String(f?.budget.used.tokens));
@@ -340,7 +340,7 @@ console.log('终态 · 中止：抛 AskAbortedError，但不产出半截答案')
       if (ev.type === 'status' && ev.phase === 'retrieval' && ev.state === 'start') controller.abort();
     },
   });
-  checkSingleTerminal('中止', r);
+  (await checkSingleTerminal('中止', r));
   const f = r.finalizations[0];
   check('中止：抛的是 AskAbortedError', r.error instanceof AskAbortedError, String(r.error));
   check('中止：没有交出答案', r.answer === undefined);
@@ -361,7 +361,7 @@ console.log('预算 · 时间维：请求一直不返回时，到点中止并如
     // 第一次调用就一直挂着 —— 超时拦的就是这种"上游不响"的形态。
     strategy: () => ({ hang: true }),
   });
-  checkSingleTerminal('时间维', r);
+  (await checkSingleTerminal('时间维', r));
   const f = r.finalizations[0];
   check('时间维：没有抛错，而是返回了一段说明', r.error === undefined, String(r.error));
   check('时间维：outcome 是 timeout', f?.outcome === 'timeout', String(f?.outcome));

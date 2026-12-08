@@ -25,17 +25,17 @@ type Strategy = (turn: number, context: Context) => Spec;
 
 async function scenario(strategy: Strategy, budget = {}, signal?: AbortSignal, extraEvidence = false, longContext = false) {
   const { db } = openDb(':memory:');
-  db.prepare('INSERT INTO documents(id,title,material,content_hash,created_at) VALUES(?,?,?,?,?)').run('doc', '样品处理规程', 'method', 'hash', '2026-01-01');
-  db.prepare('INSERT INTO doc_chunks(id,doc_id,ordinal,text,text_seg,page,section_path,token_count) VALUES(?,?,?,?,?,?,?,?)').run('chunk', 'doc', 0, source, segmentForIndex(source), 1, '["离心条件"]', source.length);
+  (await db.prepare('INSERT INTO documents(id,title,material,content_hash,created_at) VALUES(?,?,?,?,?)').run('doc', '样品处理规程', 'method', 'hash', '2026-01-01'));
+  (await db.prepare('INSERT INTO doc_chunks(id,doc_id,ordinal,text,text_seg,page,section_path,token_count) VALUES(?,?,?,?,?,?,?,?)').run('chunk', 'doc', 0, source, segmentForIndex(source), 1, '["离心条件"]', source.length));
   if (extraEvidence) {
     const second = source + '离心后的上清液应立即转移至新容器。';
-    db.prepare('INSERT INTO doc_chunks(id,doc_id,ordinal,text,text_seg,page,section_path,token_count) VALUES(?,?,?,?,?,?,?,?)').run('chunk-2', 'doc', 1, second, segmentForIndex(second), 2, '["离心条件"]', second.length);
+    (await db.prepare('INSERT INTO doc_chunks(id,doc_id,ordinal,text,text_seg,page,section_path,token_count) VALUES(?,?,?,?,?,?,?,?)').run('chunk-2', 'doc', 1, second, segmentForIndex(second), 2, '["离心条件"]', second.length));
   }
   if (longContext) {
     const longText = '测试长文本'.repeat(2000);
-    db.prepare('INSERT INTO doc_chunks(id,doc_id,ordinal,text,text_seg,page,section_path,token_count) VALUES(?,?,?,?,?,?,?,?)').run(
+    (await db.prepare('INSERT INTO doc_chunks(id,doc_id,ordinal,text,text_seg,page,section_path,token_count) VALUES(?,?,?,?,?,?,?,?)').run(
       'long-chunk', 'doc', 1, longText, segmentForIndex(longText), 2, '[]', longText.length,
-    );
+    ));
   }
   const config = { ...loadConfig(), deepseekApiKey: 'fake-latency-key', embedModelDir: '__latency_check_no_model__', rerankEnabled: false };
   const models = createLabModels();
@@ -70,11 +70,11 @@ async function scenario(strategy: Strategy, budget = {}, signal?: AbortSignal, e
     const response = await runAsk({ db, config, models }, { question, consentConfirmed: true, user: null, budget }, {
       onEvent: (event) => events.push(event), onFinalize: (entry) => finalizations.push(entry), ...(signal === undefined ? {} : { signal }),
     });
-    const usageRows = db.prepare('SELECT duration_ms FROM usage_events ORDER BY created_at,event_id').all() as { duration_ms: number }[];
+    const usageRows = (await db.prepare('SELECT duration_ms FROM usage_events ORDER BY created_at,event_id').all()) as { duration_ms: number }[];
     const f = finalizations[0]!;
-    insertRunTrace(db, { finalization: f, userId: null, askedAt: new Date().toISOString(), recordedAt: new Date().toISOString() });
-    const disk = db.prepare('SELECT tool_trace_json, rewrite_events_json FROM ask_run_traces WHERE run_id = ?')
-      .get(f.runId) as { tool_trace_json: string; rewrite_events_json: string };
+    (await insertRunTrace(db, { finalization: f, userId: null, askedAt: new Date().toISOString(), recordedAt: new Date().toISOString() }));
+    const disk = (await db.prepare('SELECT tool_trace_json, rewrite_events_json FROM ask_run_traces WHERE run_id = ?')
+      .get(f.runId)) as { tool_trace_json: string; rewrite_events_json: string };
     for (const call of f.toolTrace ?? []) {
       if (call.query !== null && call.query !== '') assert(!disk.tool_trace_json.includes(call.query));
     }
@@ -82,7 +82,7 @@ async function scenario(strategy: Strategy, budget = {}, signal?: AbortSignal, e
     return { response, events, f, turns, usageRows, error: undefined };
   } catch (error) {
     return { response: undefined, events, f: finalizations[0]!, turns, usageRows: [], error };
-  } finally { db.close(); }
+  } finally { (await db.close()); }
 }
 
 for (const q of ['硕士毕业要求是什么？', question, 'DeepLab论文采用了什么方法？']) {
@@ -226,7 +226,7 @@ check('预算跳过在 Trace 和 SSE 中明确可见，缺少候选与检索耗�
       assert.equal(result.details?.lookup, undefined);
     });
   } finally {
-    db.close();
+    (await db.close());
   }
 }
 console.log(`\n问答延迟回归 ${passed}/${passed} 通过（假模型，零云端调用）。`);

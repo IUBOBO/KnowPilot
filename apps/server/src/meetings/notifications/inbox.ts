@@ -22,14 +22,13 @@ function decodeCursor(raw: string | undefined): [number,string] {
   }
 }
 
-export function readInbox(db: Db, actor: string, cursor?: string): MeetingNotificationInbox {
+export async function readInbox(db: Db, actor: string, cursor?: string): Promise<MeetingNotificationInbox> {
   const [before,id]=decodeCursor(cursor);
-  db.exec('BEGIN');
-  try {
-    const unread=countUnread(db,actor);
-    const rows=db.prepare("SELECT j.id,j.kind,j.series_id,j.sequence_no,j.occurrence_id,o.delivered_at,o.read_at "+scope+
+  return await withWriteTransaction(db, async () => {
+    const unread=(await countUnread(db,actor));
+    const rows=(await db.prepare("SELECT j.id,j.kind,j.series_id,j.sequence_no,j.occurrence_id,o.delivered_at,o.read_at "+scope+
       " AND (o.delivered_at<? OR (o.delivered_at=? AND j.id<?)) ORDER BY o.delivered_at DESC,j.id DESC LIMIT ?")
-      .all(actor,before,before,id,pageSize+1);
+      .all(actor,before,before,id,pageSize+1));
     const page=rows.slice(0,pageSize);
     const items=page.map((r):MeetingNotification=>({
       id:String(r['id']),kind:r['kind'] as MeetingReminderKind,seriesId:String(r['series_id']),sequence:Number(r['sequence_no']),
@@ -39,24 +38,21 @@ export function readInbox(db: Db, actor: string, cursor?: string): MeetingNotifi
     }));
     const last=page.at(-1);
     const next=rows.length>pageSize&&last?Buffer.from(JSON.stringify([last['delivered_at'],last['id']])).toString('base64url'):null;
-    db.exec('COMMIT');
+
     return {items,unread,next};
-  } catch(error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
+  });
 }
 
-export function countUnread(db: Db, actor: string): number {
-  return Number(db.prepare("SELECT COUNT(*) AS count "+scope+" AND o.read_at IS NULL").get(actor)?.['count']??0);
+export async function countUnread(db: Db, actor: string): Promise<number> {
+  return Number((await db.prepare("SELECT COUNT(*) AS count "+scope+" AND o.read_at IS NULL").get(actor))?.['count']??0);
 }
 
-export function markNotificationRead(db: Db, actor: string, id: string, now: number): {readAt:string} {
-  return withWriteTransaction(db,()=>{
-    const row=db.prepare('SELECT o.read_at '+scope+' AND j.id=?').get(actor,id);
+export async function markNotificationRead(db: Db, actor: string, id: string, now: number): Promise<{readAt:string}> {
+  return (await withWriteTransaction(db,async ()=>{
+    const row=(await db.prepare('SELECT o.read_at '+scope+' AND j.id=?').get(actor,id));
     if(!row) throw new AppError('not_found','找不到这条组会提醒。');
     const readAt=row['read_at']===null?now:Number(row['read_at']);
-    if (row['read_at']===null) db.prepare('UPDATE meeting_notification_outbox SET read_at=? WHERE job_id=?').run(readAt,id);
+    if (row['read_at']===null) (await db.prepare('UPDATE meeting_notification_outbox SET read_at=? WHERE job_id=?').run(readAt,id));
     return {readAt:new Date(readAt).toISOString()};
-  });
+  }));
 }

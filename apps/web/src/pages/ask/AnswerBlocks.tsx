@@ -23,7 +23,7 @@ function SourceMark({ id, citations, citationOpen }: SourceProps & { id: string 
 }
 
 function titleOf(cite: Citation): string {
-  return cite.sourceType === 'record' ? cite.recordTitle : cite.documentTitle;
+  return cite.sourceType === 'knowledge' ? cite.title : cite.sourceType === 'record' ? cite.recordTitle : cite.documentTitle;
 }
 
 function MetricBlock({ block, source }: {
@@ -97,7 +97,7 @@ function SourcesBlock({ block, source }: {
         return (
           <li key={id}>
             <strong>{titleOf(cite)}</strong> <SourceMark id={id} {...source} />
-            {cite.sourceType === 'document' ? (
+            {cite.sourceType === 'knowledge' ? <p>{(cite.quote ?? cite.excerpt).slice(0,240)}</p> : cite.sourceType === 'document' ? (
               <>
                 <p className="dim answer-block-context">
                   {cite.page === null ? '无页码' : `第 ${cite.page} 页`}

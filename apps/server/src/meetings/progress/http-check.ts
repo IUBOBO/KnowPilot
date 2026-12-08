@@ -16,25 +16,25 @@ import {backup,DatabaseSync} from 'node:sqlite';
 
 const root=mkdtempSync(join(tmpdir(),'kp-progress-http-')),file=join(root,'fixture.sqlite');
 const old=new DatabaseSync(file);
-old.exec('CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,checksum TEXT NOT NULL,applied_at TEXT NOT NULL)');
+(await old.exec('CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,checksum TEXT NOT NULL,applied_at TEXT NOT NULL)'));
 for(const m of MIGRATIONS.filter(m=>m.version<=50)){
-  old.exec(m.sql);old.prepare('INSERT INTO schema_migrations VALUES(?,?,?,?)').run(m.version,m.name,createHash('sha256').update(m.sql.replace(/\s+/g,' ').trim()).digest('hex'),'fixture');
+  (await old.exec(m.sql));(await old.prepare('INSERT INTO schema_migrations VALUES(?,?,?,?)').run(m.version,m.name,createHash('sha256').update(m.sql.replace(/\s+/g,' ').trim()).digest('hex'),'fixture'));
 }
-old.prepare("INSERT INTO documents(id,material,title,content_hash,created_at) VALUES('legacy','paper','合成记录','hash','2026')").run();
-const copy=join(root,'prior.sqlite');await backup(old,copy);old.close();
+(await old.prepare("INSERT INTO documents(id,material,title,content_hash,created_at) VALUES('legacy','paper','合成记录','hash','2026')").run());
+const copy=join(root,'prior.sqlite');await backup(old,copy);(await old.close());
 const {db,migration}=openDb(file);assert.equal(migration.fromVersion,50);assert(migration.toVersion>=51);
 const restored=new DatabaseSync(copy,{readOnly:true});
-assert.deepEqual(restored.prepare('SELECT * FROM documents').all(),db.prepare('SELECT * FROM documents').all());assert.equal(restored.prepare('PRAGMA integrity_check').get()?.integrity_check,'ok');restored.close();
+assert.deepEqual((await restored.prepare('SELECT * FROM documents').all()),(await db.prepare('SELECT * FROM documents').all()));assert.equal((await restored.prepare('PRAGMA integrity_check').get())?.integrity_check,'ok');(await restored.close());
 const config={...loadConfig(),repoRoot:root,dbPath:file,deepseekApiKey:undefined as string|undefined,modelBaseUrl:'https://fixture.invalid'};
 const models=createLabModels(),deps={db,models,config};
-const app=createApp({...deps,schemaVersion:migration.toVersion,startedAt:Date.now()});
+const app=(await createApp({...deps,schemaVersion:migration.toVersion,startedAt:Date.now()}));
 const cookies=new Map<string,string>();
 for(const [id,role] of [['admin','admin'],['mentor-a','mentor'],['mentor-b','mentor'],['student-a','member'],['student-b','member']] as const){
-  db.prepare("INSERT INTO users(id,username,display_name,role,password_hash,created_at,updated_at) VALUES(?,?,?,?,'fixture','2026','2026')").run(id,id,id,role);
-  cookies.set(id,SESSION_COOKIE+'='+createSession(db,{userId:id,now:new Date(),idleDays:1,maxDays:1,ip:null,userAgent:null}).token);
+  (await db.prepare("INSERT INTO users(id,username,display_name,role,password_hash,created_at,updated_at) VALUES(?,?,?,?,'fixture','2026','2026')").run(id,id,id,role));
+  cookies.set(id,SESSION_COOKIE+'='+(await createSession(db,{userId:id,now:new Date(),idleDays:1,maxDays:1,ip:null,userAgent:null})).token);
 }
 
-const {series,owner,tasks}=seedProgress(deps);
+const {series,owner,tasks}=(await seedProgress(deps));
 const rootUrl='/api/v1/research-progress',url=rootUrl+'/'+series+'/cycles/1/'+owner;
 const call=(actor:string,method:string,path:string,data?:FormData|Record<string,unknown>)=>app.request(path,{method,headers:{cookie:cookies.get(actor)??'',...(data instanceof FormData?{}:{'content-type':'application/json'})},...(data?{body:data instanceof FormData?data:JSON.stringify(data)}:{})});
 const view=async(actor=owner,path=url)=>await (await call(actor,'GET',path)).json() as ResearchProgressView;
@@ -55,5 +55,5 @@ assert.equal((await call('student-b','GET',original)).status,404);
 const analyze=rootUrl+'/analysis/'+id;assert.equal((await call('mentor-a','GET',analyze)).status,404);
 const preview=await (await call(owner,'GET',analyze)).json() as {available:boolean;sources:string[]};assert.equal(preview.available,false);assert(preview.sources.includes('已关联科研任务名称'));
 assert.equal((await call(owner,'POST',url+'/'+id+'/withdraw',{revision:1})).status,200);assert.equal((await call('mentor-a','GET',original)).status,404);
-assert.equal((await view('mentor-a')).updates.length,0);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM documents').get()?.n,1);
-db.close();console.log('PASS v50 backup/recovery→51, Hono sessions/current and previous cycles, actual task selectors, linked labels for mentor, worker/private download and withdrawal.');
+assert.equal((await view('mentor-a')).updates.length,0);assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM documents').get())?.n,1);
+(await db.close());console.log('PASS v50 backup/recovery→51, Hono sessions/current and previous cycles, actual task selectors, linked labels for mentor, worker/private download and withdrawal.');

@@ -12,15 +12,15 @@ function noteFilename(title: string, extension: 'md' | 'pdf') {
   return (!shortened || reserved.test(shortened) ? '研究笔记' : shortened) + '.' + extension;
 }
 
-export function researchNoteExportResponse(
+export async function researchNoteExportResponse(
   db: Db,
   owner: AuthUser,
   noteId: string,
   format: string,
   contentDisposition: (filename: string) => string,
-): Response {
+): Promise<Response> {
   if (format !== 'md' && format !== 'pdf') throw new AppError('invalid_argument', '请选择 Markdown 或 PDF 格式。');
-  const note = collectNoteExport(db, owner, noteId);
+  const note = (await collectNoteExport(db, owner, noteId));
   const body = format === 'md' ? renderNoteMarkdown(note) : new Uint8Array(renderNotePdf(note));
   return new Response(body, { headers: {
     'Content-Type': format === 'md' ? 'text/markdown; charset=utf-8' : 'application/pdf',

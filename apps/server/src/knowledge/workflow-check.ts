@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import {checkChatHistory} from '../chat/check-support.ts';
+import {checkKnowledgeScheduling} from './scheduling-check.ts';
+import {randomUUID} from 'node:crypto';
+import type {Client} from 'pg';
+import type {AuthUser} from '@knowpilot/shared';
+import {createAssistantMessageEventStream,type AssistantMessage} from '@earendil-works/pi-ai';
+import {createLabModels} from '../agent/models.ts';
+import type {AppConfig} from '../config.ts';
+import type {PgDatabase} from '../db/pg-database.ts';
+import {asWorkspaceUser} from '../db/application.ts';
+import {IndexWorker} from '../indexing/worker.ts';
+import type {KnowledgeVectorIndex} from '../indexing/qdrant.ts';
+import {embeddingHash,embeddingInput} from '../indexing/sources.ts';
+import {vecToBlob} from '../documents/embed.ts';
+import {getProposal,listProposals,saveProposal,transitionProposal} from './proposals.ts';
+import {faqDecision,normalizeFaqQuestion} from './faq.ts';
+import {previewFaqImport,commitFaqImport} from './faq-import.ts';
+import {previewKnowledgeModel,confirmKnowledgeModel,executeKnowledgeJob} from './model-workflow.ts';
+
+export async function checkKnowledgeWorkflow(db:PgDatabase,owner:Client,config:AppConfig,admin:AuthUser,workspace:string,vectors:KnowledgeVectorIndex){
+ const under=<T>(run:()=>Promise<T>)=>asWorkspaceUser(db,admin,workspace,run),worker=new IndexWorker(db,config,{vectors});
+ const draft=await under(()=>saveProposal(db,{kind:'wiki',title:'合成知识手册',body:'# 保存\n合成样品需要低温保存。',dependencies:[]}));
+ const member={...admin,id:'check-member',username:'check-member',role:'member' as const};
+ assert.ok(!(await asWorkspaceUser(db,member,workspace,()=>listProposals(db))).some(p=>p.id===draft.id));
+ await assert.rejects(under(()=>transitionProposal(db,config,draft.id,1,'publish-workspace')));
+ const submitted=await under(()=>transitionProposal(db,config,draft.id,1,'submit'));
+ await assert.rejects(under(()=>transitionProposal(db,config,draft.id,1,'reject')));
+ const published=await under(()=>transitionProposal(db,config,draft.id,submitted.proposal.revision,'publish-workspace'));assert.ok(published.index);
+ async function activate(receipt:{sourceId:string;revision:number;jobId:string}){
+   const parts=(await owner.query('SELECT p.id,p.body,p.locator,v.metadata FROM source_parts p JOIN source_versions v ON v.source_id=p.source_id AND v.revision=p.revision WHERE p.source_id=$1 AND p.revision=$2',[receipt.sourceId,receipt.revision])).rows;
+   for(const p of parts)await owner.query('UPDATE source_parts SET embedding=$3,embedding_model=$4,embedding_dim=4,embedding_hash=$5 WHERE source_id=$1 AND revision=$2 AND id=$6',[receipt.sourceId,receipt.revision,vecToBlob(new Float32Array([1,0,0,0])),vectors.model.key,embeddingHash(embeddingInput(p.metadata.title,p.body,p.locator)),p.id]);
+   await owner.query('UPDATE index_outbox SET model_key=$2 WHERE id=$1',[receipt.jobId,vectors.model.key]);const job=await worker.claim();assert.equal(job?.job_id,receipt.jobId);await worker.process(job!);
+ }
+ await activate(published.index!);
+ const original=(await under(()=>db.postgres.query<{content_hash:string}>('SELECT content_hash FROM source_versions WHERE source_id=$1 AND revision=1',[published.index!.sourceId])))[0]!;
+ const faq={question:'合成样品如何保存？',aliases:['合成样品怎么保存'],answer:'在批准条件下低温保存。',conditions:['样品已审批'],counterexamples:['合成样品不需要审批也能保存？']};
+ const f=await under(()=>saveProposal(db,{kind:'faq',title:faq.question,body:faq.answer,faq,dependencies:[{sourceId:published.index!.sourceId,revision:1,contentHash:original.content_hash}]}));
+ await under(()=>transitionProposal(db,config,f.id,1,'submit'));const formal=await under(()=>transitionProposal(db,config,f.id,2,'publish-workspace'));await activate(formal.index!);
+ assert.ok((await under(()=>faqDecision(db,faq.question))).clarification);
+ assert.equal((await under(()=>faqDecision(db,'合成样品怎么保存',['样品已审批']))).direct?.mode,'faq_direct');
+ assert.equal((await under(()=>faqDecision(db,'合成样品的保管方法',['样品已审批']))).direct,undefined);
+ assert.ok((await under(()=>faqDecision(db,faq.counterexamples[0]!))).excludedSourceIds.includes(formal.index!.sourceId));
+ assert.notEqual(normalizeFaqQuestion('不要保存 10 mL'),normalizeFaqQuestion('保存 1 mL'));
+ const csv=Buffer.from('标准问,答案\n导入问,导入答\n导入问,冲突答案\n缺答案,\n','utf8');
+ const batch=await under(()=>previewFaqImport(db,'fixture.csv',csv));assert.equal(batch.rows.filter(r=>r.errors.length).length,2);
+ const committed=await under(()=>commitFaqImport(db,batch.batchId));assert.equal((committed as {proposals:unknown[]}).proposals.length,1);assert.deepEqual(await under(()=>commitFaqImport(db,batch.batchId)),committed);
+ let calls=0;const models=createLabModels();models.streamSimple=(model,context)=>{
+   calls++;const stream=createAssistantMessageEventStream();const message=context.messages.at(-1)!;
+   const content='content' in message?message.content:'';const text=typeof content==='string'?content:Array.isArray(content)?content.filter(p=>p.type==='text').map(p=>p.text).join(''):'';
+   const input=JSON.parse(text),e=input.evidence[0];
+   if(input.task==='answer'){assert.deepEqual(new Set(input.evidence.map((s:{kind:string})=>s.kind)),new Set(['document','wiki','faq']));assert.ok(input.evidence.find((s:{kind:string})=>s.kind==='faq').applicability.conditions.includes('样品已审批'));}
+   const output:AssistantMessage={role:'assistant',api:model.api,provider:model.provider,model:model.id,content:[{type:'toolCall',id:randomUUID(),name:'submit_verified_result',arguments:input.task==='answer'?{text:'合成综合回答；需核对条件和原文。',citations:input.evidence.map((s:{key:string;text:string})=>({key:s.key,excerpt:s.text.slice(0,5)}))}:{title:'合成候选',body:'低温保存。',...(input.task==='faq'?{faq:{question:'合成候选问题',aliases:['合成草稿相似问'],answer:'低温保存。',conditions:[],counterexamples:[]}}:{}),citations:[{key:e.key,excerpt:e.text.slice(0,5)}]}}],usage:{input:input.task==='faq'?0:100,output:input.task==='faq'?0:50,cacheRead:0,cacheWrite:0,totalTokens:input.task==='faq'?0:150,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}},stopReason:'toolUse',timestamp:Date.now()};
+   queueMicrotask(()=>{stream.push({type:'done',reason:'toolUse',message:output});stream.end();});return stream;
+ };
+ const deps={db,config:{...config,embedModelDir:'does-not-exist',rerankEnabled:false},models};
+ const preview=await under(()=>previewKnowledgeModel(deps,{kind:'wiki',question:'合成保存',sourceIds:[published.index!.sourceId],maxRequests:1,maxTokens:24000}));assert.equal(calls,0);
+ const queued=await under(()=>confirmKnowledgeModel(db,preview.consentId,'fixture-generate'));assert.equal(calls,0);assert.deepEqual(await under(()=>confirmKnowledgeModel(db,preview.consentId,'fixture-generate')),queued);
+ const claim=(await db.postgres.query<{job_id:string;token:string}>('SELECT * FROM knowpilot.claim_knowledge_job()'))[0]!;
+ await under(()=>executeKnowledgeJob(deps,claim.job_id,claim.token,undefined,{vectors,embedQuery:async()=>new Float32Array([1,0,0,0])}));assert.equal(calls,1);
+ const receipt=(await under(()=>db.postgres.query<{status:string;result:{proposalId:string}}>('SELECT status,result FROM platform_jobs WHERE id=$1',[queued.jobId])))[0]!;assert.equal(receipt.status,'completed');assert.equal((await under(()=>getProposal(db,receipt.result.proposalId))).state,'draft');
+ assert.equal((await owner.query('SELECT state FROM platform_sources WHERE id=$1',[published.index!.sourceId])).rows[0].state,'published');
+ const faqPreview=await under(()=>previewKnowledgeModel(deps,{kind:'faq',question:'合成保存',sourceIds:[published.index!.sourceId],maxRequests:1,maxTokens:24000}));assert.equal(calls,1);
+ const faqQueued=await under(()=>confirmKnowledgeModel(db,faqPreview.consentId,'fixture-faq-generate'));
+ const faqClaim=(await db.postgres.query<{job_id:string;token:string}>('SELECT * FROM knowpilot.claim_knowledge_job()'))[0]!;
+ await under(()=>executeKnowledgeJob(deps,faqClaim.job_id,faqClaim.token,undefined,{vectors,embedQuery:async()=>new Float32Array([1,0,0,0])}));assert.equal(calls,2);
+ const faqReceipt=(await under(()=>db.postgres.query<{result:{proposalId:string}}>('SELECT result FROM platform_jobs WHERE id=$1',[faqQueued.jobId])))[0]!;
+ const faqCandidate=await under(()=>getProposal(db,faqReceipt.result.proposalId));assert.equal(faqCandidate.kind,'faq');assert.equal(faqCandidate.state,'draft');assert.equal((await under(()=>faqDecision(db,'合成草稿相似问'))).direct,undefined);
+ const uncertain=(await owner.query('SELECT tokens FROM model_consents WHERE id=$1',[faqPreview.consentId])).rows[0];assert.ok(uncertain.tokens>0,'Unknown usage must retain the transport reservation');
+ assert.equal((await owner.query('SELECT input_tokens,cost_usd FROM usage_events WHERE event_id=$1',[faqQueued.jobId+':1'])).rows[0].input_tokens,null);
+ const answerPreview=await under(()=>previewKnowledgeModel(deps,{kind:'answer',question:'合成保存流程和限制',sourceIds:['check-doc',published.index!.sourceId,formal.index!.sourceId],maxRequests:1,maxTokens:24000}));
+ const answerQueued=await under(()=>confirmKnowledgeModel(db,answerPreview.consentId,'fixture-three-source-answer'));
+ const answerClaim=(await db.postgres.query<{job_id:string;token:string}>('SELECT * FROM knowpilot.claim_knowledge_job()'))[0]!;
+ await under(()=>executeKnowledgeJob(deps,answerClaim.job_id,answerClaim.token,undefined,{vectors,embedQuery:async()=>new Float32Array([1,0,0,0])}));assert.equal(calls,3);
+ const answerReceipt=(await under(()=>db.postgres.query<{result:{mode:string;citations:{source:{kind:string}}[]}}>('SELECT result FROM platform_jobs WHERE id=$1',[answerQueued.jobId])))[0]!;assert.equal(answerReceipt.result.mode,'rag');assert.deepEqual(new Set(answerReceipt.result.citations.map(c=>c.source.kind)),new Set(['document','wiki','faq']));
+ console.log('PASS: one mock RAG answer receives document/Wiki/FAQ together, includes FAQ applicability, returns host-verified citations for all three kinds.');
+ await checkChatHistory(db,owner,config,admin,workspace,formal.index!.sourceId,answerQueued.jobId);
+ const cancelledPreview=await under(()=>previewKnowledgeModel(deps,{kind:'faq',question:'合成保存',sourceIds:[published.index!.sourceId],maxRequests:1,maxTokens:24000}));
+ const cancelledJob=await under(()=>confirmKnowledgeModel(db,cancelledPreview.consentId,'fixture-faq-cancel'));
+ await under(()=>db.postgres.query("UPDATE platform_jobs SET status='cancelled',cancel_requested=true WHERE id=$1",[cancelledJob.jobId]));assert.equal((await db.postgres.query('SELECT * FROM knowpilot.claim_knowledge_job()')).length,0);assert.equal(calls,3);
+ console.log('PASS: FAQ candidate mock generation stays private, draft aliases never direct-answer, unknown usage retains budget/null accounting, cancelled queued work makes zero calls.');
+ await checkKnowledgeScheduling(db,owner,admin,workspace);
+ console.log('PASS: private proposals, manual review, stale conflicts, real FAQ index/direct/conditions/counterexamples, import row errors/idempotence, consent preview zero calls and mock generation producing draft only.');
+}

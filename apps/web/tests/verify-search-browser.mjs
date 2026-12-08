@@ -116,7 +116,7 @@ models.streamSimple = (model, context) => {
   });
   return stream;
 };
-const api = createApp({ db, config, schemaVersion: migration.toVersion, startedAt: Date.now(), models });
+const api = await createApp({ db, config, schemaVersion: migration.toVersion, startedAt: Date.now(), models });
 const server = serve({ fetch: api.fetch, hostname: '127.0.0.1', port: apiPort });
 
 const readabilityKeyword = '热台漂移';
@@ -191,7 +191,7 @@ async function verifyReadability(browser) {
     { theme: 'dark', width: 1450, height: 940 },
     { theme: 'light', width: 360, height: 820 },
   ]) {
-    const page = await makePage(browser, { width, height }, session().token);
+    const page = await makePage(browser, { width, height }, (await session()).token);
     await page.addInitScript((value) => localStorage.setItem('knowpilot.theme.v1', value), theme);
     const result = await runSearch(page, readabilityKeyword);
     const [primaryTitle, secondaryTitle] = readabilityTitles;
@@ -291,7 +291,7 @@ try {
     headless: true,
     ...(process.env.KP_UI_BROWSER === undefined ? {} : { executablePath: process.env.KP_UI_BROWSER }),
   });
-  const member = session();
+  const member = await session();
   const desktop = await makePage(browser, { width: 1450, height: 940 }, member.token);
   const pageErrors = [];
   desktop.on('pageerror', (error) => pageErrors.push(error));
@@ -393,7 +393,7 @@ try {
   assert(seen.length > 0);
   assert(seen.every((id) => [firstId, lastId].includes(id)));
   const beforeDiscoveryPanel = modelCalls.length;
-  const discoveryPage = await makePage(browser, { width: 1200, height: 950 }, session().token);
+  const discoveryPage = await makePage(browser, { width: 1200, height: 950 }, (await session()).token);
   await discoveryPage.goto(origin + '/knowledge');
   const discovery = discoveryPage.locator('.knowledge-discovery');
   const summary = discovery.locator(':scope > summary');
@@ -585,7 +585,7 @@ try {
   }
   console.log('PASS invalid explicit URL scope blocks both searches until cleared and retains valid filters');
 
-  const mobileSession = session();
+  const mobileSession = await session();
   const mobile = await makePage(browser, { width: 390, height: 844 }, mobileSession.token);
   await runSearch(mobile, marker, { material: 'sop' });
   const mobilePanel = bodyPanel(mobile);
@@ -604,7 +604,7 @@ try {
   assert.equal(await mobileHit.evaluate((link) => link === document.activeElement), true);
 
   // The selected source was authorized at search time, then its session was revoked server-side.
-  deleteSession(db, mobileSession.token);
+  await deleteSession(db, mobileSession.token);
   await mobileHit.click();
   await dialog.getByText(/此证据不可读取/).waitFor();
   assert.equal(await dialog.locator('mark').count(), 0);
@@ -680,7 +680,7 @@ try {
   console.log('PASS title filters before the quick-search limit, ID intersection, legacy and permission behavior');
 
   // All existing roles have knowledge.read. Exercise the UI's withheld-permission branch with a modified /me response.
-  const withheld = await makePage(browser, { width: 980, height: 760 }, session().token);
+  const withheld = await makePage(browser, { width: 980, height: 760 }, (await session()).token);
   await withheld.route('**/api/v1/auth/me', async (route) => {
     const response = await route.fetch();
     const me = await response.json();
@@ -704,7 +704,7 @@ try {
   const noteSourceText = exactQuote + ' 仅用于测试的研究笔记来源。';
   insertChunk.run(noteChunk, noteDocument, 0, noteSourceText, segmentForIndex(noteSourceText), 1,
     JSON.stringify(['合成章节']), noteSourceText.length);
-  const notePage = await makePage(browser, { width: 1440, height: 980 }, session().token);
+  const notePage = await makePage(browser, { width: 1440, height: 980 }, (await session()).token);
   notePage.on('pageerror', (error) => pageErrors.push(error));
   await notePage.addInitScript(() => localStorage.setItem('knowpilot.ask.consent.v1', '1'));
   includeNoteCode = true;
@@ -804,11 +804,11 @@ try {
   // Use the same note that came from the real ask response and both downloads.
   const stageNoteId = new URL(fullNoteUrl).searchParams.get('note');
   assert(stageNoteId);
-  const stagePage = await makePage(browser, { width: 1440, height: 980 }, session().token);
+  const stagePage = await makePage(browser, { width: 1440, height: 980 }, (await session()).token);
   const otherUser = await insertUser(db, 'g3-stage-observer', {
     displayName: 'G3 合成观察账号', role: 'member', password: 'fixture-only-not-a-real-password',
   }, now);
-  const observerSession = createSession(db, { userId: otherUser, now, idleDays: 1, maxDays: 1, ip: null, userAgent: null });
+  const observerSession = await createSession(db, { userId: otherUser, now, idleDays: 1, maxDays: 1, ip: null, userAgent: null });
   const observerPage = await makePage(browser, { width: 1440, height: 980 }, observerSession.token);
   stagePage.on('pageerror', (error) => pageErrors.push(error));
   observerPage.on('pageerror', (error) => pageErrors.push(error));
@@ -1088,7 +1088,7 @@ try {
   assert(linkedRun !== undefined);
   const datasetTitle = '研究笔记合成数据集';
   const version = now.toISOString();
-  const datasetId = insertCodeAsset(db, {
+  const datasetId = await insertCodeAsset(db, {
     name: datasetTitle, location: 'fixture-dataset', project: null, host: null,
     accessNote: null, notes: null, lastCheckResult: 'unchecked', createdBy: userId, profile: { version: 'v1' },
   }, version);
@@ -1205,7 +1205,7 @@ try {
   const reviewerId = await insertUser(db, 'g4-browser-reviewer', {
     displayName: '合成知识审核员', role: 'mentor', password: 'fixture-only-not-a-real-password',
   }, now);
-  const reviewerSession = createSession(db, { userId: reviewerId, now, idleDays: 1, maxDays: 1, ip: null, userAgent: null });
+  const reviewerSession = await createSession(db, { userId: reviewerId, now, idleDays: 1, maxDays: 1, ip: null, userAgent: null });
   const reviewPage = await makePage(browser, { width: 1440, height: 980 }, reviewerSession.token);
   reviewPage.on('pageerror', (error) => pageErrors.push(error));
   await reviewPage.goto(origin + '/admin/review');

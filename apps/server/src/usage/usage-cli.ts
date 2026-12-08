@@ -1,3 +1,4 @@
+import { openCliApplicationDb } from '../db/application.ts';
 /**
  * 用量流水的查账入口：`npm run usage -w @knowpilot/server [-- --limit 20]`
  *
@@ -19,18 +20,18 @@ import { listUsageByRun, sumUsageTotal, type UsageRunTotals } from './repo.ts';
 
 const DEFAULT_LIMIT = 10;
 
-function main(): void {
+async function main(): Promise<void> {
   const limit = parseLimit(process.argv.slice(2));
   const cfg = loadConfig();
   // 只读入口，不跑迁移：迁移是 npm run migrate 的事，
   // 一个查账命令顺手改库结构，是那种"跑完才发现库被动了"的意外。
-  const { db } = openDb(cfg.dbPath);
+  const { db } = await openCliApplicationDb(cfg);
 
   try {
     console.log('用量流水（C-USAGE）');
     console.log(`数据库：${cfg.dbPath}`);
 
-    const total = sumUsageTotal(db);
+    const total = (await sumUsageTotal(db));
     console.log('─'.repeat(78));
     console.log(
       `累计：${total.calls} 次模型调用，输入 ${num(total.inputTokens)} / 输出 ${num(total.outputTokens)}` +
@@ -47,18 +48,18 @@ function main(): void {
     //
     // 用 OPERATOR_SCOPE 而不是某个用户的范围：这是一个在库文件所在机器上
     // 直接开库的运维入口，对账的对象是**全部**流水，与"谁问的"无关。
-    const records = new Map(listAskRecords(db, 200, OPERATOR_SCOPE).map((r) => [r.runId, r]));
+    const records = new Map((await listAskRecords(db, 200, OPERATOR_SCOPE)).map((r) => [r.runId, r]));
 
     console.log('');
     console.log(`最近 ${limit} 次运行的用量对账：`);
     console.log(
       '  run_id      时间              调用  输入      输出     缓存读    费用         与问答记录',
     );
-    for (const run of listUsageByRun(db, limit)) {
+    for (const run of (await listUsageByRun(db, limit))) {
       printRun(run, records);
     }
   } finally {
-    db.close();
+    (await db.close());
   }
 }
 
@@ -129,4 +130,4 @@ function pad(s: string, width: number): string {
   return s.length >= width ? `${s} ` : s + ' '.repeat(width - s.length);
 }
 
-main();
+(await main());

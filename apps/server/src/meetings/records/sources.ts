@@ -4,20 +4,20 @@ import type { Db } from '../../db/index.ts';
 
 export type RecordSource=Omit<RecordAnchor,'offset'|'excerpt'> & { key:string; text:string };
 export interface ConfirmedSource { id:string; revision:number; title:string; text:string }
-export type ConfirmedHistoryReader=(db:Db,groupId:string,owner:string,before:string)=>ConfirmedSource[];
+export type ConfirmedHistoryReader=(db:Db,groupId:string,owner:string,before:string)=>ConfirmedSource[] | Promise<ConfirmedSource[]>;
 import { confirmedHistory } from './confirmed-history.ts';
-export function collectSources(db:Db,occ:string,owner:string,history:ConfirmedHistoryReader=confirmedHistory) {
-  const row=db.prepare(`SELECT sub.body,sub.revision,g.group_id,o.starts_at,s.title,m.active,o.submission_open
+export async function collectSources(db:Db,occ:string,owner:string,history:ConfirmedHistoryReader=confirmedHistory) {
+  const row=(await db.prepare(`SELECT sub.body,sub.revision,g.group_id,o.starts_at,s.title,m.active,o.submission_open
     FROM meeting_submissions sub JOIN meeting_occurrences o ON o.id=sub.occurrence_id
     JOIN meeting_series s ON s.id=o.series_id JOIN meeting_series_scopes g ON g.id=s.id
     JOIN meeting_participants p ON p.occurrence_id=o.id AND p.user_id=sub.owner_id
     JOIN meeting_memberships m ON m.group_id=g.group_id AND m.user_id=p.user_id
     JOIN meeting_subject_access a ON a.group_id=g.group_id AND a.student_id=p.user_id AND a.viewer_id=p.user_id
-    WHERE o.id=? AND sub.owner_id=? AND a.relationship='owner' AND p.included=1 AND o.status='held' AND sub.state='submitted'`).get(occ,owner);
+    WHERE o.id=? AND sub.owner_id=? AND a.relationship='owner' AND p.included=1 AND o.status='held' AND sub.state='submitted'`).get(occ,owner));
   if(!row)throw new AppError('not_found','没有可整理的本人已提交材料。');
-  const files=db.prepare(`SELECT id,name,status,sha256,blocks_json FROM meeting_materials
-    WHERE occurrence_id=? AND owner_id=? AND status<>'withdrawn' ORDER BY id`).all(occ,owner);
-  const past=history(db,String(row.group_id),owner,String(row.starts_at));
+  const files=(await db.prepare(`SELECT id,name,status,sha256,blocks_json FROM meeting_materials
+    WHERE occurrence_id=? AND owner_id=? AND status<>'withdrawn' ORDER BY id`).all(occ,owner));
+  const past=await history(db,String(row.group_id),owner,String(row.starts_at));
   const fingerprint=createHash('sha256').update(JSON.stringify(['record-v1',occ,owner,row.revision,row.body]));
   const sources:RecordSource[]=[];
   let chars=0,truncated=false;

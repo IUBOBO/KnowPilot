@@ -17,14 +17,14 @@ mkdirSync(uploadDir, { recursive: true });
 const dbPath = join(root, 'business.sqlite');
 let { db, migration } = openDb(dbPath);
 const at = new Date().toISOString();
-db.prepare("INSERT INTO users(id,username,display_name,role,password_hash,created_at,updated_at) VALUES('owner','owner','fixture','admin','unused',?,?)").run(at, at);
-const cookie = SESSION_COOKIE + '=' + createSession(db, { userId: 'owner', now: new Date(), idleDays: 1, maxDays: 1, ip: null, userAgent: null }).token;
+(await db.prepare("INSERT INTO users(id,username,display_name,role,password_hash,created_at,updated_at) VALUES('owner','owner','fixture','admin','unused',?,?)").run(at, at));
+const cookie = SESSION_COOKIE + '=' + (await createSession(db, { userId: 'owner', now: new Date(), idleDays: 1, maxDays: 1, ip: null, userAgent: null })).token;
 const bytes = Buffer.from('%PDF-1.4\nsynthetic original\n%%EOF');
 writeFileSync(join(uploadDir, 'legacy.pdf'), bytes);
 writeFileSync(join(root, 'outside.pdf'), 'outside boundary');
 const insert = db.prepare("INSERT INTO documents(id,material,title,source_path,content_hash,status,created_at,file_name,index_version) VALUES(?,'paper',?, ?,?,'ready',?, 'fixture.pdf',1)");
 for (const [id, path] of [['legacy', 'data/uploads/legacy.pdf'], ['absolute', join(uploadDir, 'legacy.pdf')], ['missing', 'data/uploads/missing.pdf'], ['unsafe', join(root, 'outside.pdf')]]) {
-  insert.run(id!, id!, path!, id!, at);
+  (await insert.run(id!, id!, path!, id!, at));
 }
 const models = createLabModels();
 models.streamSimple = () => { throw new Error('Unexpected model call'); };
@@ -34,7 +34,7 @@ const configFor = (repoRoot: string) => ({ ...loadConfig(), repoRoot, documentSo
 try {
   for (const repoRoot of [join(root, 'checkout-a'), join(root, 'checkout-b')]) {
     const config = configFor(repoRoot);
-    const app = createApp({ db, config, models, schemaVersion: migration.toVersion, startedAt: Date.now() });
+    const app = (await createApp({ db, config, models, schemaVersion: migration.toVersion, startedAt: Date.now() }));
     const get = (id: string, session = cookie) => app.request('/api/v1/documents/' + id + '/file', { headers: { cookie: session } });
     for (const id of ['legacy', 'absolute']) {
       const response = await get(id);
@@ -54,26 +54,26 @@ try {
     const uploaded = await app.request('/api/v1/documents', { method: 'POST', body: form, headers: { cookie } });
     assert.equal(uploaded.status, 201);
     const result = await uploaded.json() as { document: { id: string } };
-    const source = db.prepare('SELECT source_path FROM documents WHERE id=?').get(result.document.id)?.source_path;
+    const source = (await db.prepare('SELECT source_path FROM documents WHERE id=?').get(result.document.id))?.source_path;
     assert.equal(typeof source, 'string');
     assert.equal(readFileSync(resolve(originalRoot, String(source)), 'utf8'), content);
     const stop = startDocumentIngestWorker(db, config);
     try {
       for (let attempt = 0; attempt < 100; attempt++) {
-        if (db.prepare('SELECT status FROM documents WHERE id=?').get(result.document.id)?.status === 'ready') break;
+        if ((await db.prepare('SELECT status FROM documents WHERE id=?').get(result.document.id))?.status === 'ready') break;
         await delay(50);
       }
     } finally { await stop(); }
-    assert.equal(db.prepare('SELECT status FROM documents WHERE id=?').get(result.document.id)?.status, 'ready');
+    assert.equal((await db.prepare('SELECT status FROM documents WHERE id=?').get(result.document.id))?.status, 'ready');
     assert.equal((await get(result.document.id)).status, 200);
     const deleted = await app.request('/api/v1/documents/' + result.document.id, { method: 'DELETE', headers: { cookie } });
     assert.equal(deleted.status, 200);
-    db.close(); ({ db, migration } = openDb(dbPath));
+    (await db.close()); ({ db, migration } = openDb(dbPath));
   }
   assert.deepEqual(readFileSync(join(uploadDir, 'legacy.pdf')), bytes);
   console.log('PASS changed code roots, historical/absolute paths, new upload/ingest/delete, restart, missing/unsafe paths and anonymous access; no model calls.');
 } finally {
-  db.close();
+  (await db.close());
   assert.equal(dirname(resolve(root)), resolve(tmpdir()));
   assert(root.includes('kp-source-root-'));
   rmSync(root, { recursive: true, force: true });

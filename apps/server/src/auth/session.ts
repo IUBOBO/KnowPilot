@@ -40,7 +40,7 @@ export interface CreatedSession {
  *   一个一年前被偷走的 token 只要小偷偶尔用一下，就能一直活着。
  *   `expires_at` 是"不管你怎么用，到点就得重登"。
  */
-export function createSession(
+export async function createSession(
   db: Db,
   input: {
     userId: string;
@@ -50,12 +50,12 @@ export function createSession(
     ip: string | null;
     userAgent: string | null;
   },
-): CreatedSession {
+): Promise<CreatedSession> {
   const token = randomBytes(TOKEN_BYTES).toString('base64url');
   const nowIso = input.now.toISOString();
   const expiresAt = new Date(input.now.getTime() + input.maxDays * 86_400_000).toISOString();
 
-  db.prepare(
+  (await db.prepare(
     `INSERT INTO auth_sessions
        (token_hash, user_id, created_at, last_seen_at, expires_at, ip, user_agent)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -67,7 +67,7 @@ export function createSession(
     expiresAt,
     input.ip,
     input.userAgent,
-  );
+  ));
 
   return { token, expiresAt };
 }
@@ -100,14 +100,14 @@ export interface ResolvedSession {
  *   会话存在但用户被删了（ON DELETE CASCADE 会连会话一起删，但若库被手工
  *   改过则不会），此时 JOIN 不出行 —— 结果就是 null，正是想要的。
  */
-export function resolveSession(
+export async function resolveSession(
   db: Db,
   rawToken: string,
   now: Date,
   idleDays: number,
-): ResolvedSession | null {
+): Promise<ResolvedSession | null> {
   const tokenHash = hashToken(rawToken);
-  const row = db
+  const row = (await db
     .prepare(
       `SELECT s.token_hash, s.user_id, s.last_seen_at, s.expires_at,
               u.username, u.display_name, u.role, u.group_id, u.status
@@ -115,7 +115,7 @@ export function resolveSession(
          JOIN users u ON u.id = s.user_id
         WHERE s.token_hash = ?`,
     )
-    .get(tokenHash) as unknown as SessionUserRow | undefined;
+    .get(tokenHash)) as unknown as SessionUserRow | undefined;
 
   if (row === undefined) return null;
 
@@ -123,14 +123,14 @@ export function resolveSession(
 
   // 绝对上限
   if (new Date(row.expires_at).getTime() <= nowMs) {
-    deleteSessionByHash(db, tokenHash);
+    (await deleteSessionByHash(db, tokenHash));
     return null;
   }
 
   // 闲置上限：太久没动过就算过期。与绝对上限是两个独立条件。
   const lastSeenMs = new Date(row.last_seen_at).getTime();
   if (lastSeenMs + idleDays * 86_400_000 <= nowMs) {
-    deleteSessionByHash(db, tokenHash);
+    (await deleteSessionByHash(db, tokenHash));
     return null;
   }
 
@@ -139,7 +139,7 @@ export function resolveSession(
   //   只当未登录的话，会话行还留在库里：一旦账号又被启用，那个旧 cookie
   //   会**自动恢复有效** —— 而管理员当时的意图是"踢掉他"。
   if (row.status !== 'active') {
-    deleteUserSessions(db, row.user_id);
+    (await deleteUserSessions(db, row.user_id));
     return null;
   }
 
@@ -166,20 +166,20 @@ export function resolveSession(
  */
 export const TOUCH_INTERVAL_MS = 5 * 60_000;
 
-export function touchSession(db: Db, tokenHash: string, now: Date): void {
-  db.prepare('UPDATE auth_sessions SET last_seen_at = ? WHERE token_hash = ?').run(
+export async function touchSession(db: Db, tokenHash: string, now: Date): Promise<void> {
+  (await db.prepare('UPDATE auth_sessions SET last_seen_at = ? WHERE token_hash = ?').run(
     now.toISOString(),
     tokenHash,
-  );
+  ));
 }
 
-function deleteSessionByHash(db: Db, tokenHash: string): void {
-  db.prepare('DELETE FROM auth_sessions WHERE token_hash = ?').run(tokenHash);
+async function deleteSessionByHash(db: Db, tokenHash: string): Promise<void> {
+  (await db.prepare('DELETE FROM auth_sessions WHERE token_hash = ?').run(tokenHash));
 }
 
 /** 登出：删掉这一个会话。返回是否真的删到了（没带有效会话时是 false）。 */
-export function deleteSession(db: Db, rawToken: string): boolean {
-  const result = db.prepare('DELETE FROM auth_sessions WHERE token_hash = ?').run(hashToken(rawToken));
+export async function deleteSession(db: Db, rawToken: string): Promise<boolean> {
+  const result = (await db.prepare('DELETE FROM auth_sessions WHERE token_hash = ?').run(hashToken(rawToken)));
   return Number(result.changes) > 0;
 }
 
@@ -189,8 +189,8 @@ export function deleteSession(db: Db, rawToken: string): boolean {
  * 【为什么改密码必须踢掉旧会话】否则"我刚改了密码，怎么别人还能进"——
  *   而那条会话可能正是攻击者手里的那条，改密码这个动作等于没做。
  */
-export function deleteUserSessions(db: Db, userId: string): number {
-  const result = db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').run(userId);
+export async function deleteUserSessions(db: Db, userId: string): Promise<number> {
+  const result = (await db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').run(userId));
   return Number(result.changes);
 }
 
@@ -202,9 +202,9 @@ export function deleteUserSessions(db: Db, userId: string): number {
  *   定时器，会让进程多一个需要解释的状态（它什么时候跑？跑的时候
  *   会不会和请求抢锁？）。启动时是唯一的、且没有并发请求的时刻。
  */
-export function sweepExpiredSessions(db: Db, now: Date): number {
-  const result = db
+export async function sweepExpiredSessions(db: Db, now: Date): Promise<number> {
+  const result = (await db
     .prepare('DELETE FROM auth_sessions WHERE expires_at <= ?')
-    .run(now.toISOString());
+    .run(now.toISOString()));
   return Number(result.changes);
 }

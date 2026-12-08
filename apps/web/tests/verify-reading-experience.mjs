@@ -1,0 +1,42 @@
+import {createServer} from 'node:http';
+import {once,EventEmitter} from 'node:events';
+import {preview} from 'vite';
+import {mkdir,writeFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import assert from 'node:assert/strict';
+const runner=process.env.KP_UI_PLAYWRIGHT;assert(runner,'Set KP_UI_PLAYWRIGHT to the existing Playwright index.mjs');
+const {chromium}=await import(pathToFileURL(resolve(runner)).href);
+const output=resolve('tmp/ui/reading-feedback');await mkdir(output,{recursive:true});
+const events=new EventEmitter(),quote='先记录基线，再进行三轮对照。';
+const paragraphs=['前文说明：本文是合成资料，不代表科研结论。','操作步骤：'+quote+'完成后保留原始记录。','后文说明：异常情况下应重新核对条件。'];
+const chunks=paragraphs.map((text,n)=>({id:'chunk-'+n,ordinal:n,text,page:2,sectionPath:['方法']}));
+const doc={id:'fixture-doc',title:'合成校准手册',material:'sop',fileName:'fixture.pdf'};
+const citation={id:'E1',sourceType:'document',documentId:doc.id,documentTitle:doc.title,material:doc.material,page:2,sectionPath:['方法'],chunkId:'chunk-1',sourceVersion:'1',score:1,excerpt:chunks[1].text,quote,originalChars:chunks[1].text.length};
+const source={...doc,kind:'document',workspaceId:'fixture-lab',body:paragraphs.join('\n\n'),revision:1,currentRevision:1,contentHash:'a'.repeat(64),metadata:{fileName:'fixture.pdf'}};
+const summary={id:doc.id,workspaceId:'fixture-lab',kind:'document',title:doc.title,revision:'1',state:'published',visibility:'workspace',indexState:'ready',grounded:true,canEdit:true,updatedAt:new Date().toISOString()};
+let held,revoked=false;
+const json=(res,data,status=200)=>res.writeHead(status,{'content-type':'application/json'}).end(JSON.stringify(data));
+const server=createServer(async(req,res)=>{const data=[];for await(const c of req)data.push(c);const path=new URL(req.url,'http://127.0.0.1:4399').pathname;
+ if(path==='/api/v1/ask/stream'){res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-cache'});res.flushHeaders();held=res;events.emit('stream',{res,question:JSON.parse(Buffer.concat(data)).question});return;}
+ if(path==='/api/v1/auth/me')return json(res,{user:{id:'reading-fixture',username:'fixture',displayName:'合成验收',role:'admin',groupId:null},permissions:['chat.use','knowledge.read','material.upload','material.manage','knowledge.review']});
+ if(path==='/api/v2/workspaces')return json(res,{version:2,workspaces:[{id:'fixture-lab',name:'合成界面',role:'admin',status:'active',revision:1}]});
+ if(path==='/api/v1/chunks/chunk-1')return revoked?json(res,{error:{code:'permission_denied',title:'已撤权',message:'不可读取',retryable:false,requestId:'fixture'}},403):json(res,{sourceVersion:'1',document:doc,chunk:chunks[1],siblings:chunks,readingContext:{scope:'page',complete:true,totalChunks:3}});
+ if(path==='/api/v2/sources')return json(res,{version:2,sources:[summary],total:1});
+ if(path==='/api/v2/sources/fixture-doc')return json(res,{version:2,source});
+ if(path.endsWith('/versions'))return json(res,{version:2,versions:[{revision:1}]});
+ if(path.endsWith('/dependencies'))return json(res,{version:2,sources:[]});
+ if(path==='/api/v2/directories')return json(res,{version:2,directories:[]});
+ return json(res,{version:2,items:[],jobs:[],sources:[],hasMore:false,nextOffset:null});
+});let web,browser;const errors=[];
+try{server.listen(4399,'127.0.0.1');await once(server,'listening');web=await preview({configFile:false,root:resolve('apps/web'),preview:{host:'127.0.0.1',port:4398,strictPort:true,proxy:{'/api':'http://127.0.0.1:4399'}}});browser=await chromium.launch({headless:true});const page=await browser.newPage({viewport:{width:1600,height:1050},reducedMotion:'reduce'});page.on('pageerror',e=>errors.push(e.message));await page.goto('http://127.0.0.1:4398/workbench?mode=deep');
+ await page.getByRole('link',{name:'资料问答',exact:true}).waitFor();await page.getByRole('link',{name:'研究分析',exact:true}).waitFor();assert.equal(await page.getByRole('link',{name:'历史记录',exact:true}).count(),1);assert.equal(await page.locator('main h1').count(),1);await page.getByRole('checkbox',{name:'我已阅读并理解',exact:true}).check();
+ const pending=once(events,'stream');await page.getByRole('textbox',{name:'你的问题',exact:true}).fill('合成验收：解释校准方法');await page.getByRole('button',{name:'提问',exact:true}).click();const [{res,question}]=await pending;const draft='这是一段合成的流式回答。'.repeat(22)+'\n\n## 适用条件\n\n'+quote.repeat(8)+'收尾标记：本段已完整送达。';res.write('event: draft_delta\ndata: '+JSON.stringify({type:'draft_delta',text:draft})+'\n\n');
+ await page.getByText('收尾标记：本段已完整送达。',{exact:false}).waitFor();const metric=await page.locator('.ask-live-draft').evaluate(el=>{const p=el.querySelector('p.answer-body'),panel=el.closest('.card');return {paragraph:p.getBoundingClientRect().width,panel:panel.getBoundingClientRect().width,clipped:p.scrollHeight>p.clientHeight+2};});assert.ok(metric.paragraph/metric.panel>.8);assert.equal(metric.clipped,false);await page.screenshot({path:resolve(output,'draft-after.png'),fullPage:true});
+ const response={runId:'fixture-reading-run',question,answer:{answer:'先核对基线与对照条件。[E1]',citations:[citation],evidenceGaps:[],limits:[],confidenceNotes:[],conflicts:[],warnings:[],verification:{status:'not_checked',claims:[],counts:{}},usage:{inputTokens:0,outputTokens:0,cacheReadTokens:0,cacheWriteTokens:0,costUsd:0},rounds:1,durationMs:100},delivery:{status:'verified',stopReason:'completed',evidenceCount:1,contextChars:chunks[1].text.length,verifiedClaimIds:[],unverifiedClaimIds:[]}};res.write('event: verified_final\ndata: '+JSON.stringify({type:'verified_final',response})+'\n\n');res.end();
+ await page.locator('.cite-mark').first().click();const context=page.getByRole('region',{name:'原文上下文',exact:true});await context.waitFor();assert.equal(await context.locator('.document-context-paragraph').count(),3);assert.equal(await context.locator('mark').innerText(),quote);assert.ok((await context.innerText()).includes(paragraphs[0])&&(await context.innerText()).includes(paragraphs[2]));assert.equal(await context.locator('details').count(),0);await page.screenshot({path:resolve(output,'page-context-highlight.png'),fullPage:true});
+ await page.getByRole('link',{name:'阅读当前全文',exact:true}).click();await page.locator('.source-full-text mark').waitFor();assert.equal(await page.locator('.source-full-text mark').innerText(),quote);assert.equal(await page.locator('.source-full-text').innerText(),source.body);await page.screenshot({path:resolve(output,'full-text-highlight.png'),fullPage:true});await page.getByRole('button',{name:'排版阅读',exact:true}).click();assert.ok((await page.locator('.source-reader-body').innerText()).includes(paragraphs[2]));await page.keyboard.press('Escape');
+ await page.goto('http://127.0.0.1:4398/workbench?mode=deep');await page.locator('.cite-mark').first().click();await page.getByRole('button',{name:'关闭阅读器',exact:true}).click();revoked=true;await page.locator('.cite-mark').first().click();await page.getByText('此证据不可读取，可能已失效或当前账号无权查看。',{exact:true}).waitFor();assert.equal(await page.locator('.document-reading-context').count(),0);await page.getByRole('button',{name:'关闭阅读器',exact:true}).click();
+ for(const width of [360,1280,1600]){await page.setViewportSize({width,height:980});await page.screenshot({path:resolve(output,'layout-'+width+'.png'),fullPage:true});const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth);if(overflow)console.log({width,overflowElements:await page.locator('main *').evaluateAll(all=>all.filter(el=>el.getBoundingClientRect().right>innerWidth+1).slice(0,12).map(el=>({tag:el.tagName,class:el.className,width:el.getBoundingClientRect().width})))});assert.equal(overflow,false);}
+ await page.getByRole('link',{name:'历史记录',exact:true}).click();await page.getByRole('heading',{name:'问答历史',exact:true}).waitFor();assert.deepEqual(errors,[]);const result={status:'PASS',metric,checks:['two-explained-question-modes-and-history-action','complete-streamed-draft-uses-panel','full-page-context-visible','unique-literal-quote-highlight','complete-source-body-with-highlight','formatted-source-view-retained','revoked-source-no-cache-fallback','360-1280-1600-layouts'],externalModelCalls:0};await writeFile(resolve(output,'result.json'),JSON.stringify(result,null,2));console.log(result);
+}finally{held?.end();await browser?.close();await web?.close();await new Promise(r=>server.close(r));}

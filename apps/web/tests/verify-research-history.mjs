@@ -6,7 +6,7 @@ import {seedHistory} from '../../server/src/meetings/history/fixture.ts';
 import {createLabModels} from '../../server/src/agent/models.ts';
 
 await withMeetingBrowser(async({principal,db,config})=>{
-  const f=seedHistory({db,config,models:createLabModels()});
+  const f=await seedHistory({db,config,models:createLabModels()});
   const out=resolve(process.env.KP_UI_ARTIFACTS??'tmp/research-history');await mkdir(out,{recursive:true});
   const owner=await principal(f.owner),page='/research-history?group='+f.group+'&owner='+f.owner;
   await owner.goto(page);

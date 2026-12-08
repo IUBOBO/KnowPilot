@@ -21,9 +21,9 @@ export class KnowledgePublicationBlocked extends AppError {
   }
 }
 
-function visibleComparison(db: Db, user: AuthUser, id: string | undefined): KnowledgePublicationComparison | undefined {
-  if (!id || currentCandidateRevision(db,user,id) === undefined) return;
-  const row = findById(db,id);
+async function visibleComparison(db: Db, user: AuthUser, id: string | undefined): Promise<KnowledgePublicationComparison | undefined> {
+  if (!id || (await currentCandidateRevision(db,user,id)) === undefined) return;
+  const row = (await findById(db,id));
   if (!row) return;
   const content = row.content.trim();
   return {
@@ -32,20 +32,20 @@ function visibleComparison(db: Db, user: AuthUser, id: string | undefined): Know
   };
 }
 
-function classifyDraftForPublication(db: Db, user: AuthUser, entry: KnowledgeEntry) {
-  const match = discoverMatch(db, user, entry.content, documentFact(entry));
+async function classifyDraftForPublication(db: Db, user: AuthUser, entry: KnowledgeEntry) {
+  const match = (await discoverMatch(db, user, entry.content, documentFact(entry)));
   if (match.kind === 'duplicate') {
-    throw new KnowledgePublicationBlocked('已有完全重复的正式知识。可驳回本草稿。', visibleComparison(db,user,match.neighbor?.id));
+    throw new KnowledgePublicationBlocked('已有完全重复的正式知识。可驳回本草稿。', (await visibleComparison(db,user,match.neighbor?.id)));
   }
   if (match.kind === 'insufficient') {
     throw new KnowledgePublicationBlocked(
       `${match.reason}请编辑草稿，写清研究对象和适用条件后再确认。`,
-      visibleComparison(db,user,match.neighbor?.id));
+      (await visibleComparison(db,user,match.neighbor?.id)));
   }
   if (match.neighbor === null || (match.kind !== 'supplement' && match.kind !== 'version' && match.kind !== 'conflict')) {
     return undefined;
   }
-  const current = findById(db, match.neighbor.id);
+  const current = (await findById(db, match.neighbor.id));
   if (current === null) return undefined;
 
   const lifecycle: KnowledgeLifecycleReview = {
@@ -71,15 +71,15 @@ export async function checkDraftPublication(
 ): Promise<{ check: ConflictCheck; lifecycle?: KnowledgeLifecycleReview | undefined; vectorRevision?: VectorRevision }> {
   if (entry.note?.lifecycleVersion !== 1) return { check: await checkVectors(db, config, entry) };
 
-  const proposal = classifyDraftForPublication(db, user, entry);
+  const proposal = (await classifyDraftForPublication(db, user, entry));
   if (proposal !== undefined) return proposal;
 
   const model = embeddingModelKey(config);
-  const eligible = vectorCandidates(db, user, entry.content, model, documentFact(entry));
+  const eligible = (await vectorCandidates(db, user, entry.content, model, documentFact(entry)));
   const check = await checkVectors(db, config, entry, (id) => eligible.ids.has(id));
   if (check.kind === 'conflict') {
     const sourceStatus = entry.note?.draftSource?.kind === 'document' ? '原文依据已核对。' : '';
-    const comparison = visibleComparison(db,user,check.conflict.neighborEntryId);
+    const comparison = (await visibleComparison(db,user,check.conflict.neighborEntryId));
     throw new KnowledgePublicationBlocked(
       sourceStatus + '此条与已有正式知识表述相似，系统还无法判断两条是否属于同一事实。' +
       (comparison ? '请对照下方条目，' : '请核对正文，') + '写清原文中能够区分的对象、项目编号或适用条件。',
@@ -89,12 +89,12 @@ export async function checkDraftPublication(
   return { check, vectorRevision: { model, revision: eligible.revision } };
 }
 
-export function assertStillDirectPublication(db: Db, user: AuthUser, entry: KnowledgeEntry, vectorRevision?: VectorRevision): void {
-  assertKnowledgeDraftReady(db, entry);
+export async function assertStillDirectPublication(db: Db, user: AuthUser, entry: KnowledgeEntry, vectorRevision?: VectorRevision): Promise<void> {
+  (await assertKnowledgeDraftReady(db, entry));
   if (entry.note?.lifecycleVersion !== 1) return;
-  if (classifyDraftForPublication(db, user, entry) !== undefined ||
+  if ((await classifyDraftForPublication(db, user, entry)) !== undefined ||
       (vectorRevision !== undefined &&
-        vectorCandidates(db, user, entry.content, vectorRevision.model, documentFact(entry)).revision !== vectorRevision.revision)) {
+        (await vectorCandidates(db, user, entry.content, vectorRevision.model, documentFact(entry))).revision !== vectorRevision.revision)) {
     throw new AppError('invalid_argument', '正式知识在处理期间发生变化，请重试确认。', { httpStatus: 409 });
   }
 }
@@ -108,21 +108,21 @@ export async function resolveLifecycle(
   if (resolution === 'merge' && updatedContent === entry.content.trim()) {
     throw new AppError('invalid_argument', '请提供需要发布的完整合并内容。');
   }
-  const revalidate = () => {
-    assertKnowledgeDraftReady(db, entry);
-    const reviewer = findUserById(db, user.id);
+  const revalidate = async () => {
+    (await assertKnowledgeDraftReady(db, entry));
+    const reviewer = (await findUserById(db, user.id));
     if (reviewer === undefined || reviewer.status !== 'active' || !hasPermission(reviewer.role, 'knowledge.review')) {
       throw new AppError('permission_denied', '当前账号已不能审核知识。');
     }
-    if (currentCandidateRevision(db, user, lifecycle.targetId) !== lifecycle.targetRevision) {
+    if ((await currentCandidateRevision(db, user, lifecycle.targetId)) !== lifecycle.targetRevision) {
       throw new AppError('invalid_argument', '对照知识已经变化。请先驳回当前稿，由作者重新提交以便比对。', { httpStatus: 409 });
     }
-    if (discoverMatch(db, user, updatedContent, documentFact({...entry,content:updatedContent})).kind === 'duplicate') {
+    if ((await discoverMatch(db, user, updatedContent, documentFact({...entry,content:updatedContent}))).kind === 'duplicate') {
       throw new AppError('invalid_argument', '审核正文与已有正式知识完全重复。', { httpStatus: 409 });
     }
   };
-  revalidate();
-  const target = findById(db, lifecycle.targetId)!;
+  (await revalidate());
+  const target = (await findById(db, lifecycle.targetId))!;
   const replacing = resolution !== 'admit';
   const supersededEntryId = replacing ? target.id : null;
   const note: KnowledgeNote = {
@@ -143,14 +143,14 @@ export async function resolveLifecycle(
     actor: { id: user.id },
     note,
     revalidate,
-    onPublished: () => {
-      if (resolution === 'merge') db.prepare("UPDATE knowledge_entries SET content=? WHERE id=? AND status='active'")
-        .run(updatedContent, entry.id);
+    onPublished: async () => {
+      if (resolution === 'merge') (await db.prepare("UPDATE knowledge_entries SET content=? WHERE id=? AND status='active'")
+        .run(updatedContent, entry.id));
       if (replacing) {
-        if (target.documentId !== null) withdrawDocumentIfUnreferenced(db, target.documentId, target.id);
-        markSuperseded(db, target.id, {
+        if (target.documentId !== null) (await withdrawDocumentIfUnreferenced(db, target.documentId, target.id));
+        (await markSuperseded(db, target.id, {
           ...target.note, replacement: { kind: resolution, by: user.id, at: now, entryId: entry.id },
-        });
+        }));
       }
     },
   });

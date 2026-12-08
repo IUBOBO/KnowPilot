@@ -1,3 +1,4 @@
+import {ActionMenu} from './ui/controls.tsx';
 import { Link } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import {
@@ -52,7 +53,9 @@ export function DocumentTable({
   onReindex,
   onDelete,
   emptyAction = null,
+  onOpen,
 }: {
+  onOpen?: ((id:string)=>void)|undefined;
   items: readonly DocumentSummary[];
   /**
    * 有重建任务在跑。跑的时候【所有】按钮都禁掉，而不只是正在跑的那一行 ——
@@ -80,7 +83,7 @@ export function DocumentTable({
   if (items.length === 0) {
     return (
       <EmptyState icon="docs" illustration="no-documents" action={emptyAction}>
-        知识库还是空的。上传一份 PDF、DOCX、MD 或 TXT，解析建索引后就能用于检索与问答。
+        知识库还是空的。上传 PDF、Word、PowerPoint、Markdown 或纯文本，解析完成后即可提问。
       </EmptyState>
     );
   }
@@ -102,13 +105,14 @@ export function DocumentTable({
         </tr>
       </thead>
       <tbody>
-        {items.map((doc) => <DocumentRow key={doc.id} doc={doc} busy={busy} canReindex={canReindex} onReindex={onReindex} onDelete={onDelete} />)}
+        {items.map((doc) => <DocumentRow key={doc.id} doc={doc} busy={busy} canReindex={canReindex} onReindex={onReindex} onDelete={onDelete} onOpen={onOpen} />)}
       </tbody>
     </table>
   );
 }
 
-function DocumentRow({ doc, busy, canReindex, onReindex, onDelete }: {
+function DocumentRow({ doc, busy, canReindex, onReindex, onDelete, onOpen }: {
+  onOpen?: ((id:string)=>void)|undefined;
   onDelete: (doc: DocumentSummary) => void;
   doc: DocumentSummary;
   busy: boolean;
@@ -121,7 +125,7 @@ function DocumentRow({ doc, busy, canReindex, onReindex, onDelete }: {
       <td>
         <div className="doc-title-row">
           <FileTypeIcon fileName={doc.fileName} title={doc.title} />
-          <div className="doc-title">{doc.title}</div>
+          <div className="doc-title">{onOpen&&doc.chunkCount>0?<button className="link-btn" onClick={()=>onOpen(doc.id)}>{doc.title}</button>:doc.title}</div>
         </div>
         {doc.knowledgeEntryId === null && doc.fileName !== null && doc.fileName !== doc.title && (
           <div className="doc-file-name" title={doc.fileName}>{doc.fileName}</div>
@@ -161,20 +165,10 @@ function DocumentRow({ doc, busy, canReindex, onReindex, onDelete }: {
           {/* 按钮对每一份都显示、不等"过时"才出现（只有过时的才给按钮的话，
               用户会以为这是某种异常处理入口）。过时的行有黄色标记指路，
               想主动重切某一份时也不用先想办法把它标成过时。 */}
-          <div className="row-actions document-row-actions">
-            <button
-              type="button"
-              className="link-btn"
-              disabled={busy}
-              title={`按当前的解析与切块策略（v${INDEX_VERSION}）重新切一遍这份文档`}
-              onClick={() => onReindex(doc.id)}
-            >
-              重建
-            </button>
-            {doc.knowledgeEntryId !== null ? <Link className="link-btn" to="/knowledge">知识撤回</Link> : (
-              <button type="button" className="link-btn danger" disabled={busy} onClick={() => onDelete(doc)}>删除</button>
-            )}
-          </div>
+          <ActionMenu compact ariaLabel={'文档操作：'+doc.title} items={[
+           {label:'重建索引（v'+INDEX_VERSION+'）',disabled:busy,onSelect:()=>onReindex(doc.id)},
+           doc.knowledgeEntryId!==null?{label:'知识撤回',href:'/drafts?tab=experience'}:{label:'删除文档',danger:true,disabled:busy,onSelect:()=>onDelete(doc)},
+          ]}/>
         </td>
       )}
     </tr>

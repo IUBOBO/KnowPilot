@@ -207,7 +207,8 @@ function NoteForm({ note, url, draft, onSaved, onDeleted }: {
       version: 1, locator: source.locator, citation: { runId: run.runId, citationId: source.citationId },
     };
     const path = url + '/runs/' + encodeURIComponent(run.runId) + '/sources/' + encodeURIComponent(source.citationId);
-    return [{ request, requireMatchingVersion: true, sourcePath: source.locator.kind === 'document' ? path : path + '/record' }];
+    return [{ request, requireMatchingVersion: true, ...(source.locator.kind === 'knowledge' ? {}
+      : { sourcePath: source.locator.kind === 'document' ? path : path + '/record' }) }];
   }));
   const evidence = useEvidenceViewer(catalog, note.id + ':' + note.revision);
   const documentIds = [...new Set(catalog.flatMap(({ request }) => request.locator.kind === 'document'

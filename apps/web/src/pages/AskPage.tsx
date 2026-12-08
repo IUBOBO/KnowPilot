@@ -1,11 +1,16 @@
+import {ChatHistorySidebar, CurrentAnalysisHistory} from './ask/ChatHistorySidebar.tsx';
+import {SourceReader, type ReaderSelection} from '../components/knowledge/SourceReader.tsx';
+import {Button} from '../components/ui/controls.tsx';
 import { apiPost } from '../api.ts';
 import { ResearchTopics } from './ask/ResearchTopics.tsx';
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Link,useSearchParams } from 'react-router-dom';
 import {
   ASK_HISTORY_LIMIT,
   stripAnswerEvidenceMarkers,
   type AskHistoryTurn,
+  type AskRecordSource,
   type AskResponse,
   type AskStreamEvent,
   type AskProcessV1,
@@ -14,6 +19,7 @@ import {
   type ListDocumentsResponse,
   type Material,
   type OpenEvidence,
+  type ResearchNote,
 } from '@knowpilot/shared';
 import { ApiError, apiGet, apiPostSse, isAbort, toApiError } from '../api.ts';
 import { ConsentBar } from '../components/ConsentBar.tsx';
@@ -22,14 +28,20 @@ import { EvidenceViewer, useEvidenceViewer } from '../components/evidence/Eviden
 import { answerEvidenceSources, type EvidenceReaderSources } from '../components/evidence/evidence-reader.ts';
 import { NavGlyph } from '../nav-icons.tsx';
 import { useAuth } from '../auth.tsx';
+import { selectedWorkspace,isSwitchingWorkspace } from '../workspace-selection.ts';
 import { historyForAsk, readAskSession, writeAskSession, type AskActivity, type AskTabTurn, type SearchContext } from '../ask-session.ts';
 import { AnswerBody } from './ask/AnswerMarkdown.tsx';
 import { AnswerSources, sourceHref } from './ask/AnswerSources.tsx';
-import { AnswerNotes, AskAnswer } from './ask/AskAnswer.tsx';
-import { AskComposer, AskHistory } from './ask/AskConversation.tsx';
-import { activityLabel, appendProcess, LiveElapsedTime, QueryDetails, type AskProcessProps, type TimelineStep } from './ask/AskProcess.tsx';
+import { AskAnswer } from './ask/AskAnswer.tsx';
+import { AskComposer } from './ask/AskConversation.tsx';
+import { activityLabel, appendProcess, QueryDetails, ResearchProgress, type AskProcessProps, type TimelineStep } from './ask/AskProcess.tsx';
 import { AskWorkspace } from './ask/AskWorkspace.tsx';
+import {SourceDocumentList} from './ask/SourceDocumentList.tsx';
+import { ResearchNotesPanel,type ResearchRecordRequest } from './ask/ResearchNotesPanel.tsx';
+import type {NoteDraft} from './ask/AskNoteActions.tsx';
 import { searchContextLink, useAskDocumentScope } from './ask/useAskDocumentScope.ts';
+import { loadAnalysisContext } from './ask/history-data.ts';
+import { analysisContextIds,rememberAnalysisContext,readAnalysisThread,rememberAnalysisThread,readTopicThread,rememberTopicThread } from '../ask-session.ts';
 import './ask/ask.css';
 
 /**
@@ -39,7 +51,7 @@ import './ask/ask.css';
  * 旧版本记下的"已同意"就不能再算数了。改文案时把版本号加一，
  * 所有人会重新看到勾选框 —— 否则改完文案，用户那边还是"早就勾过了"。
  */
-const CONSENT_KEY = 'knowpilot.ask.consent.v1';
+const CONSENT_KEY = 'knowpilot.ask.consent.v3';
 const NO_DRAFT_CITATIONS: ReadonlyMap<string, Citation> = new Map();
 
 /**
@@ -58,27 +70,51 @@ export interface AskPageSlots {
   renderEvidenceReader?: (props: { citations: readonly Citation[] }) => ReactNode;
 }
 
-export function AskPage({ active, scope, onActivity, slots }: {
+export function AskPage({ active, scope, onActivity, slots,embedded=false,toolbarHost }: {
   active: boolean;
   scope: string;
   onActivity: (activity: AskActivity) => void;
   slots?: AskPageSlots;
+  embedded?:boolean;
+  toolbarHost?:HTMLElement|null;
 }) {
   const { user } = useAuth();
-  const [topicId, setTopicId] = useState<string | null>(() => sessionStorage.getItem('knowpilot.research-topic.v1:'+(user?.id??scope)));
+  // A topic belongs to one workspace; the old user-only cursor may point into another workspace.
+  const topicStorageKey = 'knowpilot.research-topic.v2:'+(selectedWorkspace()??'default')+':'+(user?.id??scope);
+  const [topicId, setTopicId] = useState<string | null>(() => {try{return sessionStorage.getItem(topicStorageKey);}catch{return null;}});
   const [reviewSources, setReviewSources] = useState<EvidenceReaderSources>([]);
   const [memorySources, setMemorySources] = useState<EvidenceReaderSources>([]);
+  const [topicHistoryHost,setTopicHistoryHost]=useState<HTMLDivElement|null>(null);
   const [topicRefresh, setTopicRefresh] = useState(0);
-  const [pendingResearch, setPendingResearch] = useState<{id:string;status:string;revision:number}|null>(null);
-  const selectTopic = useCallback((id:string|null) => { setTopicId(id); setResult(null); setCurrentQuestion('');const key='knowpilot.research-topic.v1:'+(user?.id??scope);if(id)sessionStorage.setItem(key,id);else sessionStorage.removeItem(key); }, [user?.id,scope]);
+  const [pendingResearch, setPendingResearch] = useState<{id:string;status:string;revision:number;started_at?:string}|null>(null);
+  const restoreGuard=useRef(0);
+  const selectTopic = useCallback((id:string|null) => {restoreGuard.current++;setTopicId(id); setResult(null); setCurrentQuestion('');try{if(id)sessionStorage.setItem(topicStorageKey,id);else sessionStorage.removeItem(topicStorageKey);}catch{/* Selection still works without browser storage. */} }, [topicStorageKey]);
   const showResearchResult = useCallback((response:AskResponse) => {setResult(response);setCurrentQuestion(response.question);setLoading(false);onActivity('answered');}, [onActivity]);
   const receiveResearchPending = useCallback((run:{id:string;status:string;revision:number}|null) => {setPendingResearch(run);}, []);
+  const [routeParams,setRouteParams]=useSearchParams();
+  const workspace=selectedWorkspace()??'default';
+  const [topicCursors,setTopicCursors]=useState<Record<string,string>>({});
+  const topicHistoryThread=topicId?(topicCursors[topicId]??readTopicThread(scope,workspace,topicId)):'legacy';
+  const setTopicCursor=useCallback((topic:string,thread:string)=>{
+    rememberTopicThread(scope,workspace,topic,thread);
+    setTopicCursors(prev=>prev[topic]===thread?prev:{...prev,[topic]:thread});
+  },[scope,workspace]);
+
+  useEffect(()=>{const run=routeParams.get('run');if(!active||!run)return;const ctrl=new AbortController();void apiGet<{response:AskResponse|null;topicId:string;question:string;threadId?:string}>('/api/v2/chat/history/'+encodeURIComponent('research:'+run),ctrl.signal).then(d=>{if(ctrl.signal.aborted)return;setTopicCursor(d.topicId,d.threadId??'legacy');selectTopic(d.topicId);if(d.response)showResearchResult(d.response);}).catch(e=>{if(!isAbort(e))setError(toApiError(e));});return()=>ctrl.abort();},[active,routeParams.get('run'),selectTopic,showResearchResult,setTopicCursor]);
   const [turns, setTurns] = useState(() => readAskSession(scope));
+  const [allowFullDocumentRead,setAllowFullDocumentRead]=useState(false);
   const [consent, setConsent] = useState(() => localStorage.getItem(CONSENT_KEY) === '1');
   const [question, setQuestion] = useState('');
   const documentSelection = useAskDocumentScope(active, scope, user?.id, setQuestion);
   const researchThread = documentSelection.origin?.researchThread;
-  const relevantTurns = useMemo(() => turns.filter((turn) => turn.searchContext?.researchThread === researchThread), [turns, researchThread]);
+  const [analysisCursors,setAnalysisCursors]=useState<Record<string,string>>({});
+  const cursorKey=JSON.stringify([scope,workspace,researchThread??'']);
+  const analysisThreadId=useMemo(()=>analysisCursors[cursorKey]??readAnalysisThread(scope,workspace,researchThread),[scope,workspace,researchThread,analysisCursors,cursorKey]);
+  function setAnalysisCursor(id:string){
+    rememberAnalysisThread(scope,workspace,researchThread,id);setAnalysisCursors(prev=>({...prev,[cursorKey]:id}));
+  }
+  const relevantTurns = useMemo(() => turns.filter((turn) => turn.searchContext?.researchThread === researchThread
+    && (!turn.analysisThreadId||turn.analysisThreadId===analysisThreadId)), [turns, researchThread,analysisThreadId]);
   const restoredTurn = relevantTurns.at(-1);
   const [currentQuestion, setCurrentQuestion] = useState(() => restoredTurn?.question ?? '');
   const [result, setResult] = useState<AskResponse | null>(() => restoredTurn?.response ?? null);
@@ -97,6 +133,8 @@ export function AskPage({ active, scope, onActivity, slots }: {
   const [process, setProcess] = useState<AskProcessV1>();
   /** 本次提问的起始时刻（performance.now），用于把事件换算成相对偏移 */
   const runStartedAtRef = useRef(0);
+  const [terminalElapsed, setTerminalElapsed] = useState<number>();
+  const freezeTimer = () => setTerminalElapsed(Math.max(0, performance.now()-runStartedAtRef.current));
   /**
    * 本次运行是否已经收到终态。
    *
@@ -105,6 +143,30 @@ export function AskPage({ active, scope, onActivity, slots }: {
   const runEndedRef = useRef(false);
   /** 来源抽屉（O9）。点回答底部的「来源」打开，Esc / 遮罩 / 关闭按钮都能关。 */
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [panelKind, setPanelKind] = useState<'history'|'sources'|'outline'|'notes'>('history');
+  const [sourceSelection, setSourceSelection] = useState<ReaderSelection|null>(null);
+  const [historyEvidence, setHistoryEvidence] = useState<{sources:EvidenceReaderSources; index:number; key:number}|null>(null);
+  const priorPanel = useRef<typeof panelKind>('history');
+  const historyTrigger = useRef<HTMLElement|null>(null);
+  const panelTriggerRef = useRef<HTMLButtonElement|null>(null);
+  const [recordRequest,setRecordRequest]=useState<ResearchRecordRequest|null>(null);
+  const [,setRecordAvailable]=useState(false);
+  const recordContextKey='knowpilot.research-record.v1:'+encodeURIComponent(selectedWorkspace()??'default')+':'+encodeURIComponent(user?.id??scope)+':'+encodeURIComponent(topicId??researchThread??'temporary');
+
+  const notesButtonRef = useRef<HTMLButtonElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const outlineId = useId();
+  const outlineTarget = useRef<string|null>(null);
+  const [outline, setOutline] = useState<{id:string;title:string}[]>([]);
+  useEffect(()=>{
+    const nodes=contentRef.current?.querySelectorAll<HTMLElement>('.ask-answer-article .ask-note-content .ask-answer-heading,.ask-answer-article .ask-note-content p.answer-body,.ask-answer-article > .answer-important-note');
+    const headings=Array.from(nodes??[]).filter(node=>!node.matches('p.answer-body')||(node.children.length===1&&node.firstElementChild?.tagName==='STRONG'&&node.textContent?.trim()===node.firstElementChild.textContent?.trim()));
+    setOutline(headings.map((heading,index)=>{
+      heading.id=`research-heading-${outlineId}-${index}`;
+      heading.tabIndex=-1;
+      return {id:heading.id,title:(heading.matches('.answer-important-note')?heading.querySelector('strong')?.textContent:heading.textContent)??'注意事项'};
+    }));
+  },[result?.runId,result?.answer.answer,result?.answer.evidenceGaps,result?.answer.conflicts,outlineId]);
   /** 抽屉关闭后焦点回这里 —— 不依赖"打开时谁碰巧有焦点"。 */
   const sourceButtonRef = useRef<HTMLButtonElement>(null);
   /** 本次提问的原文；终态事件到达时用它追加一轮历史。`null` = 续跑，不追加。 */
@@ -112,9 +174,45 @@ export function AskPage({ active, scope, onActivity, slots }: {
   const searchContextRef = useRef(restoredTurn?.searchContext);
   const abortRef = useRef<AbortController | null>(null);
   /** 推荐问题点一下要落回输入框，所以输入框自己留一个 ref。 */
-  const questionInputRef = useRef<HTMLInputElement>(null);
+  const questionInputRef = useRef<HTMLTextAreaElement>(null);
   const currentQuestionRef = useRef<HTMLHeadingElement>(null);
   const previousThread = useRef(researchThread);
+  useEffect(()=>{
+    if(!active||topicId||routeParams.get('new')||routeParams.get('run')||routeParams.get('q'))return;
+    const ids=new Set(analysisContextIds(analysisThreadId));
+    if(!ids.size||relevantTurns.some(turn=>turn.analysisThreadId===analysisThreadId))return;
+    const ctrl=new AbortController(),generation=restoreGuard.current;
+    void loadAnalysisContext(analysisThreadId,ASK_HISTORY_LIMIT,ctrl.signal).then(saved=>{
+      if(ctrl.signal.aborted||abortRef.current||restoreGuard.current!==generation)return;
+      const restored=saved.filter(t=>ids.has(t.response.runId)).map(t=>({...t,...(documentSelection.origin?{searchContext:documentSelection.origin}:{})}));
+      if(!restored.length)return;
+      const latest=restored.at(-1)!;
+      setTurns(previous=>[...previous.filter(t=>t.analysisThreadId!==analysisThreadId),...restored].slice(-ASK_HISTORY_LIMIT));
+      setResult(latest.response);setCurrentQuestion(latest.question);
+      lastRequest.current={question:latest.question,context:historyForAsk(restored.slice(0,-1))};onActivity('answered');
+    }).catch(e=>{if(!isAbort(e)&&!ctrl.signal.aborted)setError(toApiError(e));});
+    return()=>ctrl.abort();
+  },[active,scope,topicId,analysisThreadId]);
+
+  useEffect(()=>{
+    const incoming=routeParams.get('q');
+    if(!active||!incoming)return;
+    setQuestion(incoming.slice(0,2000));if(!loading){setCurrentQuestion('');setResult(null);}
+    if(routeParams.get('from')==='library')documentSelection.clear();
+    const next=new URLSearchParams(routeParams);next.delete('q');next.delete('from');setRouteParams(next,{replace:true});
+  },[active,routeParams.get('q')]);
+
+  useEffect(()=>{
+    if(!active||!routeParams.get('new'))return;
+    restoreGuard.current++;
+    if(topicId)setTopicCursor(topicId,crypto.randomUUID());
+    else setAnalysisCursor(crypto.randomUUID());
+    abortRef.current?.abort();abortRef.current=null;
+    setCurrentQuestion('');setResult(null);setQuestion('');setDraftText('');setLoading(false);setStopped(false);setProgress(null);setSteps([]);setProcess(undefined);setError(null);setDrawerOpen(false);
+    if(!topicId)setTurns(previous=>previous.filter(turn=>turn.searchContext?.researchThread!==researchThread));
+    lastRequest.current=null;questionRef.current=null;onActivity('idle');
+    const next=new URLSearchParams(routeParams);next.delete('new');setRouteParams(next,{replace:true});
+  },[active,routeParams.get('new')]);
 
   useEffect(() => {
     if (previousThread.current === researchThread) return;
@@ -143,7 +241,11 @@ export function AskPage({ active, scope, onActivity, slots }: {
     setDrawerOpen(false);
   }, [researchThread, relevantTurns, onActivity]);
 
-  useEffect(() => writeAskSession(scope, turns), [scope, turns]);
+  useEffect(() => {
+    writeAskSession(scope,turns);
+    const ids=turns.filter(t=>t.analysisThreadId===analysisThreadId).map(t=>t.response.runId);
+    if(ids.length)rememberAnalysisContext(analysisThreadId,ids);
+  }, [scope, turns,analysisThreadId]);
   useEffect(() => () => {
     abortRef.current?.abort();
     abortRef.current = null;
@@ -165,7 +267,7 @@ export function AskPage({ active, scope, onActivity, slots }: {
       .then((res) => setSuggestions(buildSuggestions(res.items)))
       .catch((err: unknown) => {
         if (isAbort(err)) return;
-        setSuggestions([]);
+        setSuggestions(generalQuestions);
       });
     return () => ac.abort();
   }, []);
@@ -243,7 +345,7 @@ export function AskPage({ active, scope, onActivity, slots }: {
             const original = asked ?? resumedQuestion;
             if (original === undefined) return previous;
             const searchContext = searchContextRef.current;
-            return [...previous, { question: original, response,
+            return [...previous, { question: original, response,analysisThreadId,
               ...(searchContext === undefined ? {} : { searchContext }) }].slice(-ASK_HISTORY_LIMIT);
           });
         }
@@ -251,6 +353,7 @@ export function AskPage({ active, scope, onActivity, slots }: {
         return;
       }
       case 'failed':
+        freezeTimer();
         // 服务端已经把原因推过来了，与走普通接口时是同一个错误体，
         // 因此这里可以直接造一个 ApiError 交给 ErrorNotice 渲染。
         runEndedRef.current = true;
@@ -259,17 +362,19 @@ export function AskPage({ active, scope, onActivity, slots }: {
         onActivity('failed');
         return;
     }
-  }, [onActivity]);
+  }, [onActivity,analysisThreadId]);
 
   const ask = useCallback(
     async (text: string, previousContext?: readonly AskHistoryTurn[]) => {
       if (!documentSelection.ready) return;
+      restoreGuard.current++;
       abortRef.current?.abort();
       const ac = new AbortController();
       abortRef.current = ac;
 
       setCurrentQuestion(text);
       setLoading(true);
+      setTerminalElapsed(undefined);
       onActivity('running');
       setError(null);
       setResult(null);
@@ -290,13 +395,15 @@ export function AskPage({ active, scope, onActivity, slots }: {
 
       if (topicId !== null) {
         try {
+          const thread=topicHistoryThread==='legacy'?crypto.randomUUID():topicHistoryThread;
           const submitted = await apiPost<{id:string;status:string}>(`/api/v1/research-topics/${topicId}/ask`, {
-            question:text,consentConfirmed:true,clientRequestId:crypto.randomUUID(),
+            question:text,knowledgeProtocolVersion:3,consentVersion:3,allowFullDocumentRead,consentConfirmed:true,clientRequestId:crypto.randomUUID(),
+            historyThread:thread,
             ...(documentSelection.documentScope ? {documentScope:documentSelection.documentScope} : {}),
           }, ac.signal);
-          setPendingResearch({id:submitted.id,status:submitted.status,revision:1});
+          setTopicCursor(topicId,thread);setPendingResearch({id:submitted.id,status:submitted.status,revision:1});
           setTopicRefresh(value=>value+1);
-        } catch (err) {if(!isAbort(err))setError(toApiError(err));}
+        } catch (err) {if(!isAbort(err)){freezeTimer();setError(toApiError(err));}}
         finally {setLoading(false);abortRef.current=null;questionRef.current=null;}
         return;
       }
@@ -305,7 +412,7 @@ export function AskPage({ active, scope, onActivity, slots }: {
         await apiPostSse(
           '/api/v1/ask/stream',
           {
-            question: text,
+            question: text,knowledgeProtocolVersion:3,consentVersion:3,allowFullDocumentRead,
             consentConfirmed: true,
             ...(documentSelection.documentScope === undefined ? {} : { documentScope: documentSelection.documentScope }),
             ...(context.length > 0 ? { history: context } : {}),
@@ -313,12 +420,13 @@ export function AskPage({ active, scope, onActivity, slots }: {
           (event) => {
             if (abortRef.current === ac) handleStreamEvent(event);
           },
-          ac.signal,
+          ac.signal,analysisThreadId,
         );
       } catch (err) {
         // 用户点「停止」不算错误：他要的就是停。报错会在界面上留下一句
         // 他无法理解的失败提示，而他刚刚做的恰恰是一件完全正常的事。
         if (isAbort(err) || abortRef.current !== ac) return;
+        freezeTimer();
         runEndedRef.current = true;
         setError(toApiError(err));
         onActivity('failed');
@@ -333,7 +441,7 @@ export function AskPage({ active, scope, onActivity, slots }: {
         questionRef.current = null;
       }
     },
-    [topicId, documentSelection.ready, documentSelection.documentScope, documentSelection.origin, handleStreamEvent, onActivity, relevantTurns],
+    [topicId,topicHistoryThread,setTopicCursor,documentSelection.ready, documentSelection.documentScope, documentSelection.origin, handleStreamEvent, onActivity, relevantTurns,analysisThreadId],
   );
 
   /**
@@ -377,6 +485,7 @@ export function AskPage({ active, scope, onActivity, slots }: {
       } catch (err) {
         if (isAbort(err) || abortRef.current !== ac) return;
         runEndedRef.current = true;
+        freezeTimer();
         setError(toApiError(err));
         onActivity('failed');
       } finally {
@@ -392,6 +501,7 @@ export function AskPage({ active, scope, onActivity, slots }: {
   );
 
   function stopRun() {
+    freezeTimer();
     abortRef.current?.abort();
     setStopped(true);
     setDraftText('');
@@ -415,7 +525,11 @@ export function AskPage({ active, scope, onActivity, slots }: {
     else localStorage.removeItem(CONSENT_KEY);
   }
 
-  const closeReader = useCallback(() => setDrawerOpen(false), []);
+  const closeReader = () => {
+    setPanelKind('history');
+    setDrawerOpen(false);
+    panelTriggerRef.current?.focus({preventScroll:true});
+  };
 
   function retryLastRequest() {
     const request = lastRequest.current;
@@ -426,7 +540,23 @@ export function AskPage({ active, scope, onActivity, slots }: {
   }
 
   function clearHistory() {
+    restoreGuard.current++;rememberAnalysisContext(analysisThreadId,[]);
     setTurns((previous) => previous.filter((turn) => turn.searchContext?.researchThread !== researchThread));
+  }
+
+  async function continueAnalysisHistory(thread:string){
+    if(loading||pendingResearch?.status==='running'||pendingResearch?.status==='admitted')return;
+    const generation=++restoreGuard.current;
+    const restored=await loadAnalysisContext(thread,ASK_HISTORY_LIMIT);
+    if(abortRef.current||isSwitchingWorkspace()||generation!==restoreGuard.current)return;
+    const scoped=restored.map(turn=>({...turn,...(documentSelection.origin?{searchContext:documentSelection.origin}:{})}));
+    selectTopic(null);
+    setAnalysisCursor(thread);
+    setTurns(scoped);setQuestion('');setError(null);setStopped(false);setProcess(undefined);setSteps([]);
+    const latest=scoped.at(-1);
+    setResult(latest?.response??null);setCurrentQuestion(latest?.question??'');
+    lastRequest.current=latest?{question:latest.question,context:historyForAsk(scoped.slice(0,-1))}:null;
+    onActivity(latest?'answered':'idle');
   }
 
   function showTurn(turn: AskTabTurn) {
@@ -437,8 +567,8 @@ export function AskPage({ active, scope, onActivity, slots }: {
     setError(null);
     setStopped(false);
     setDrawerOpen(false);
-    const match = relevantTurns.indexOf(turn);
-    searchContextRef.current = turn.searchContext;
+    const match = relevantTurns.findIndex(item=>item.response.runId===turn.response.runId);
+    searchContextRef.current = relevantTurns[match]?.searchContext??turn.searchContext;
     lastRequest.current = match < 0 ? null : { question: turn.question, context: historyForAsk(relevantTurns.slice(0, match)) };
     currentQuestionRef.current?.focus({ preventScroll: true });
     currentQuestionRef.current?.scrollIntoView({ block: 'center' });
@@ -467,98 +597,192 @@ export function AskPage({ active, scope, onActivity, slots }: {
     [active, result, memorySources, reviewSources],
   );
   const evidence = useEvidenceViewer(catalog, JSON.stringify([active, scope, result?.runId, topicId]));
-  const openEvidence: OpenEvidence = (request) => {
+  const hasDocument = !!(evidence.reader || sourceSelection || historyEvidence);
+  const visiblePanelKind = hasDocument ? 'sources' : panelKind;
+  const clearDocument = () => {
+    evidence.reader?.onClose();
+    setSourceSelection(null);
+    setHistoryEvidence(null);
+  };
+  const openEvidence: OpenEvidence = request => {
     if (!evidence.onOpenEvidence(request)) return false;
-    setDrawerOpen(false);
+    priorPanel.current = panelKind;
+    setSourceSelection(null);
+    setHistoryEvidence(null);
+    setDrawerOpen(true);
     return true;
   };
-  const readerOpen = active && drawerOpen && sources.length > 0;
-  function toggleSources() {
-    evidence.reader?.onClose();
-    setDrawerOpen((open) => !open);
+  function switchPanel(kind: typeof panelKind) {
+    clearDocument();
+    setPanelKind(kind);
+    setDrawerOpen(true);
   }
+  function closeDocument() {
+    clearDocument();
+    setPanelKind(priorPanel.current);
+    if(priorPanel.current==='history')requestAnimationFrame(()=>historyTrigger.current?.focus({preventScroll:true}));
+  }
+  function openHistorySource(selection: ReaderSelection) {
+    clearDocument();
+    priorPanel.current = 'history';
+    historyTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setSourceSelection({...selection, ...((!selection.reference || selection.reference.kind==='document') ? {view:'original' as const} : {})});
+    setDrawerOpen(true);
+  }
+  function openHistoryCitation(response: AskResponse, citation: Citation) {
+    clearDocument();
+    priorPanel.current = 'history';
+    historyTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const items = answerEvidenceSources(response.runId, response.answer.citations, sourceHref);
+    const index = items.findIndex(item=>item.request.citation?.citationId===citation.id);
+    if(index>=0)setHistoryEvidence({sources:items,index,key:performance.now()});
+    setDrawerOpen(true);
+  }
+  const historicalReader = historyEvidence && historyEvidence.sources[historyEvidence.index] ? {
+    key:historyEvidence.key, sources:historyEvidence.sources, source:historyEvidence.sources[historyEvidence.index]!,
+    trigger:historyTrigger, onClose:closeDocument,
+    onSelect:(index:number)=>setHistoryEvidence(old=>old && old.sources[index]?{...old,index,key:performance.now()}:old),
+  } : null;
+  function toggleSources() {
+    panelTriggerRef.current=sourceButtonRef.current;
+    switchPanel('sources');
+  }
+  function openPanel(kind:'outline'|'notes', trigger:HTMLButtonElement|null) {
+    panelTriggerRef.current=trigger;
+    switchPanel(kind);
+  }
+  function showSavedNote(note:ResearchNote) {
+    panelTriggerRef.current=notesButtonRef.current;
+    setRecordRequest({id:crypto.randomUUID(),contextKey:recordContextKey,kind:'saved',note});
+    switchPanel('notes');
+  }
+  function appendToRecord(draft:NoteDraft){
+    panelTriggerRef.current=notesButtonRef.current;
+    setRecordRequest({id:crypto.randomUUID(),contextKey:recordContextKey,kind:'append',draft,title:result?.question??'研究记录'});
+    switchPanel('notes');
+  }
+  const requestedHistory = routeParams.get('history');
+  const allHistory = routeParams.get('mode') === 'history';
+  useEffect(()=>{
+    if(active && (requestedHistory || allHistory))switchPanel('history');
+  },[active,requestedHistory,allHistory]);
+  useEffect(()=>{
+    setSourceSelection(null);
+    setHistoryEvidence(null);
+    setPanelKind('history');
+  }, [scope,topicId,analysisThreadId]);
+  function focusOutlineHeading(id:string) {
+    const heading=document.getElementById(id);
+    let ancestor=heading?.parentElement;
+    while(ancestor&&ancestor!==contentRef.current){
+      if(ancestor instanceof HTMLDetailsElement)ancestor.open=true;
+      ancestor=ancestor.parentElement;
+    }
+    heading?.focus({preventScroll:true});
+    heading?.scrollIntoView({block:'start',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+  }
+  useEffect(()=>{
+    if(!active){outlineTarget.current=null;return;}
+    if(!drawerOpen&&outlineTarget.current){
+      const target=outlineTarget.current;outlineTarget.current=null;
+      focusOutlineHeading(target);
+    }
+  },[active,drawerOpen]);
+  const researchTools=<div className="research-tools" aria-label="研究工具">
+    {outline.length>0&&<button type="button" className="link-btn" aria-expanded={visiblePanelKind==='outline'}
+      onClick={event=>openPanel('outline',event.currentTarget)}>研究目录</button>}
+    <button type="button" className="link-btn" ref={notesButtonRef} aria-expanded={visiblePanelKind==='notes'}
+      onClick={event=>openPanel('notes',event.currentTarget)}>研究记录</button>
+  </div>;
+  const consentControl=<ConsentBar compact checked={consent} onCheckedChange={onConsentChange}
+    pending="问题与相关上下文将发送至 DeepSeek（云端）" granted="DeepSeek · 云端已授权">
+    <p style={{margin:0}}>你的问题、检索命中的 FAQ、Wiki 和原始文档，以及补齐的所属父段、定义、条件与例外会发送至 <b>DeepSeek</b> 处理，即离开实验室内部网络。<br/>若问题涉及<b>投稿中的稿件</b>，请注意期刊的保密要求；已发表论文与公开制度无此风险。</p>
+    <label style={{display:'flex',gap:8,marginTop:12}}><input type="checkbox" checked={allowFullDocumentRead} disabled={loading} onChange={e=>setAllowFullDocumentRead(e.target.checked)}/>允许本轮研究按需连续阅读所定位文档的整篇解析文本，并将读到的内容发送至模型。默认仅处理相关段落及必要上下文。</label>
+  </ConsentBar>;
   // 只有服务端明确说"可续跑"时才给按钮：任务可能已过期、已被别的请求接管、
   // 或本次是正常结束 —— 这些都由 resumeAvailable 表达，前端不自行推断。
   const resumeTaskId =
     result?.delivery.resumeAvailable === true ? result.delivery.taskId : undefined;
 
   const processProps: AskProcessProps = result === null
-    ? { steps, process, runningSince: active && loading ? runStartedAtRef.current : undefined,
+    ? { steps, process, elapsedMs:stopped || error ? terminalElapsed : undefined, runningSince: active && loading && !error && !stopped ? runStartedAtRef.current : undefined,
         endState: stopped ? 'cancelled' : error === null ? undefined : 'failed' }
-    : { steps, process: result.process, elapsedMs: result.answer.durationMs, warnings: result.answer.warnings,
+    : { steps, process: result.process, elapsedMs: result.answer.durationMs, retrievalMs: result.answer.retrievalDurationMs, warnings: result.answer.warnings,
         showUnavailable: true };
 
+  const topicRunning = pendingResearch?.status==='admitted' || pendingResearch?.status==='running';
+  const busy = loading || topicRunning;
+  const started = Date.parse(pendingResearch?.started_at ?? '');
+  const topicClock = Number.isFinite(started) ? started - performance.timeOrigin : runStartedAtRef.current || undefined;
+  function openLegacyDocument(source:AskRecordSource,runId:string){
+    if(source.type!=='document'||!source.documentId)return false;
+    clearDocument();priorPanel.current='history';
+    historyTrigger.current=document.activeElement instanceof HTMLElement?document.activeElement:null;
+    setHistoryEvidence({sources:[{title:source.title,request:{version:1,locator:{kind:'document',documentId:source.documentId,chunkId:source.id,sourceVersion:source.sourceVersion??''},
+      ...(source.citationId?{citation:{runId,citationId:source.citationId}}:{})}}],index:0,key:performance.now()});
+    setDrawerOpen(true);return true;
+  }
+  const historyActions = {onOpenSource:openHistorySource, onOpenCitation:openHistoryCitation,onOpenLegacy:openLegacyDocument};
+  const sidebar = <>
+    <nav className="research-side-tabs" aria-label="侧栏内容">
+      <button type="button" aria-pressed={visiblePanelKind==='history'} onClick={()=>switchPanel('history')}>历史记录</button>
+      <button type="button" aria-pressed={visiblePanelKind==='sources'} onClick={()=>switchPanel('sources')}>源文档</button>
+      {(visiblePanelKind==='outline'||visiblePanelKind==='notes')&&<button type="button" className="side-return" onClick={closeReader}>返回历史</button>}
+    </nav>
+    <div className="research-side-body" hidden={visiblePanelKind!=='history'}>
+      {active && <ChatHistorySidebar current={topicId ? <div ref={setTopicHistoryHost}/> :
+        <CurrentAnalysisHistory threadId={analysisThreadId} turns={relevantTurns} selectedRunId={result?.runId}
+          refresh={String(loading)+':'+(result?.runId??'')} busy={busy} onSelect={showTurn} onClear={clearHistory} {...historyActions}/>}
+        initialRange={allHistory?'all':'current'} initialId={requestedHistory==='current'?null:requestedHistory}
+        onContinue={continueAnalysisHistory} busy={busy} {...historyActions}/>}
+    </div>
+    {visiblePanelKind==='sources' && <div className="research-side-body">
+      {hasDocument && <button type="button" className="source-reading-back" onClick={closeDocument}>← 返回{priorPanel.current==='history'?'历史记录':priorPanel.current==='notes'?'研究记录':priorPanel.current==='outline'?'研究目录':'资料列表'}</button>}
+      {historicalReader || evidence.reader ? <EvidenceViewer inline reader={historicalReader ?? evidence.reader}/> :
+        sourceSelection ? <SourceReader docked embedded selection={sourceSelection} onOpen={setSourceSelection} onClose={closeDocument}/> :
+        sources.length ? (slots?.renderEvidenceReader?.({citations:sources}) ??
+          <AnswerSources citations={sources} {...(result?{citationOpen:{runId:result.runId,onOpenEvidence:openEvidence}}:{})}/>) :
+        <SourceDocumentList onOpen={selection=>{priorPanel.current='sources';setSourceSelection(selection);}}/>}
+    </div>}
+    {visiblePanelKind==='notes' && user && <div className="research-side-body"><h2>研究记录</h2>
+      <ResearchNotesPanel key={recordContextKey} contextKey={recordContextKey} ownerId={user.id} request={recordRequest} onAvailable={setRecordAvailable}/></div>}
+    {visiblePanelKind==='outline' && <nav className="research-side-body" aria-label="回答目录"><h2>研究目录</h2>
+      <ol className="research-outline">{outline.map(item=><li key={item.id}><button className="link-btn" type="button" onClick={()=>{
+        outlineTarget.current=item.id;
+        setDrawerOpen(false);
+        focusOutlineHeading(item.id);
+      }}>{item.title}</button></li>)}</ol></nav>}
+  </>;
   return (
-    <EvidenceViewer reader={evidence.reader}><AskWorkspace reader={{
-      open: readerOpen,
-      title: `来源（${sources.length}）`,
-      onClose: closeReader,
-      triggerRef: sourceButtonRef,
-      children: readerOpen
-        ? (slots?.renderEvidenceReader === undefined
-          ? <AnswerSources citations={sources} {...(result === null ? {} : {
-              citationOpen: { runId: result.runId, onOpenEvidence: (request) => {
-                if (!evidence.openFrom(request, sourceButtonRef.current)) return false;
-                setDrawerOpen(false);
-                return true;
-              } },
-            })} />
-          : slots.renderEvidenceReader({ citations: sources }))
-        : null,
-    }}>
-      <div className="page-head">
+    <AskWorkspace sidebar={sidebar} mobileSide={drawerOpen} onMobileChange={setDrawerOpen}>
+      {!embedded&&<div className="page-head">
         <div className="page-head-main">
-          <div className="page-title"><span className="page-title-icon"><NavGlyph name="ask" size={32} /></span><h1>知识问答</h1></div>
+          <div className="page-title"><span className="page-title-icon"><NavGlyph name="ask" size={32} /></span>{embedded?<h2>深入分析</h2>:<h1>智能问答</h1>}</div>
           <p className="lead">问组内资料、成果或投稿进展。</p>
         </div>
-      </div>
+      </div>}
 
       {user && <ResearchTopics key={user.id} owner={user.id} active={active} selected={topicId} onSelect={selectTopic}
-        onMemorySources={setMemorySources} onOpenEvidence={evidence.onOpenEvidence} onResult={showResearchResult} onPending={receiveResearchPending} refresh={topicRefresh} consent={consent} />}
+        toolbarHost={active?(toolbarHost??null):null} historyHost={topicHistoryHost} historyThread={topicHistoryThread} historyActions={historyActions} onHistorySelected={()=>setDrawerOpen(false)}
+        onMemorySources={setMemorySources} onOpenEvidence={openEvidence} onResult={showResearchResult} onPending={receiveResearchPending} refresh={topicRefresh} consent={consent} />}
+      {active&&toolbarHost?createPortal(researchTools,toolbarHost):researchTools}
+      <div className="research-composer-area">
+       {documentSelection.kind !== 'all' && <details className="research-scope-options" open={!documentSelection.ready}><summary>资料范围 · 已选 {documentSelection.selectedIds.length} 份</summary><section className="card ask-scope" aria-label="问答资料范围">
+        <h2>仅检索所选资料</h2>
+        {documentSelection.pending&&<p role="status">正在核对资料范围…</p>}
+        {!documentSelection.pending&&!documentSelection.ready&&<p role="alert">选定资料不可用或版本已变化。请移除失效资料、重新选择，或主动改为全库检索。</p>}
+        {documentSelection.selectedIds.length>0&&<ul>{documentSelection.selectedIds.map((id,index)=>{const title=documentSelection.items.get(id)?.title??`资料 ${index+1}`;return <li key={id}><span>{title}</span>{' '}<button type="button" disabled={loading} onClick={()=>documentSelection.remove(id)} aria-label={`移除${title}`}>移除</button></li>;})}</ul>}
+        <Link {...searchContextLink(documentSelection.origin??{query:''},user?.id)}>返回检索选资料</Link>{' '}<button type="button" disabled={loading} onClick={documentSelection.clear}>改为全库检索</button>
+       </section></details>}
+       {!consent&&consentControl}
+       <AskComposer question={question} questionInputRef={questionInputRef} consent={consent} loading={loading}
+        scopeReady={documentSelection.ready&&(topicId===null||pendingResearch===null||['completed','cancelled'].includes(pendingResearch.status))}
+        isFollowUp={currentQuestion!==''||isFollowUp} showSuggestions={result===null&&relevantTurns.length===0&&!loading}
 
-      {/* 常驻告知：不论勾没勾过都显示 —— 只勾一次就永久记住的话，
-          换了台机器的人、或者看到同事屏幕的人，完全看不到"内容会出网"这件事。
-          但**勾过之后收成一行**（原先那块 6 行的黄框天天挡在这里，用一周就没人读了）。 */}
-      <ConsentBar
-        checked={consent}
-        onCheckedChange={onConsentChange}
-        pending="提问内容与命中的文档片段会发往云端模型"
-        granted="已授权：提问内容与命中片段会发往 DeepSeek 处理"
-      >
-        <p style={{ margin: 0 }}>
-          你的问题与系统检索命中的文档片段会发送至 <b>DeepSeek</b> 处理，即离开实验室内部网络。
-          <br />
-          若问题涉及<b>投稿中的稿件</b>，请注意期刊的保密要求；已发表论文与公开制度无此风险。
-        </p>
-      </ConsentBar>
-
-      {documentSelection.kind !== 'all' && (
-        <section className="card ask-scope" aria-label="问答资料范围">
-          <h2>仅检索所选资料</h2>
-          {documentSelection.pending && <p role="status">正在核对资料范围…</p>}
-          {!documentSelection.pending && !documentSelection.ready && (
-            <p role="alert">选定资料不可用或版本已变化。请移除失效资料、重新选择，或主动改为全库检索。</p>
-          )}
-          {documentSelection.selectedIds.length > 0 && <ul>
-            {documentSelection.selectedIds.map((id, index) => {
-              const title = documentSelection.items.get(id)?.title ?? `资料 ${index + 1}`;
-              return <li key={id}><span>{title}</span>{' '}
-                <button type="button" disabled={loading} onClick={() => documentSelection.remove(id)} aria-label={`移除${title}`}>移除</button>
-              </li>;
-            })}
-          </ul>}
-          <Link {...searchContextLink(documentSelection.origin ?? { query: '' }, user?.id)}>返回检索选资料</Link>{' '}
-          <button type="button" disabled={loading} onClick={documentSelection.clear}>改为全库检索</button>
-        </section>
-      )}
-
-      <AskComposer
-        question={question} questionInputRef={questionInputRef} consent={consent} loading={loading}
-        scopeReady={documentSelection.ready && (topicId === null || pendingResearch === null || ['completed','cancelled'].includes(pendingResearch.status))}
-        isFollowUp={isFollowUp} showSuggestions={result === null && turns.length === 0 && !loading}
-        suggestions={suggestions} onQuestionChange={setQuestion} onSubmit={onSubmit} onStop={stopRun}
-      />
-
+        status={consent?consentControl:null}
+        suggestions={suggestions} onQuestionChange={setQuestion} onSubmit={onSubmit} onStop={stopRun}/>
+      </div>
+      <div className="research-content" ref={contentRef} role="region" aria-label="研究回答" tabIndex={0}>
       {currentQuestion !== '' && (
         <div className="ask-current-head">
           <h2 ref={currentQuestionRef} tabIndex={-1}>{currentQuestion}</h2>
@@ -575,6 +799,7 @@ export function AskPage({ active, scope, onActivity, slots }: {
             <span role="status">{progress ?? '正在开始查询'}</span>
           </div>
           {process === undefined && evidenceTotal > 0 && <p className="ask-live-meta">已找到 {evidenceTotal} 条资料线索</p>}
+          <ResearchProgress process={process}/>
           {slots?.renderProcess === undefined ? <QueryDetails {...processProps} /> : slots.renderProcess(processProps)}
           {draftText.trim() !== '' && (
             <section className="ask-live-draft" aria-label="回答草稿">
@@ -582,9 +807,9 @@ export function AskPage({ active, scope, onActivity, slots }: {
               <AnswerBody text={stripAnswerEvidenceMarkers(draftText)} byId={NO_DRAFT_CITATIONS} />
             </section>
           )}
-          {active && <p className="ask-answer-time">已用时 <LiveElapsedTime startedAt={runStartedAtRef.current} /></p>}
         </div>
       )}
+      {topicRunning && !loading && !result && <QueryDetails steps={[]} runningSince={active?topicClock:undefined}/>}
       {stopped && <p className="ask-answer-note" role="status">已停止本次查询。</p>}
 
       {error !== null && <ErrorNotice error={error} onRetry={retryLastRequest} />}
@@ -593,19 +818,23 @@ export function AskPage({ active, scope, onActivity, slots }: {
 
       {result !== null && (
         <>
+          {slots?.renderProcess?.(processProps) ?? <QueryDetails {...processProps}/>}
           <AskAnswer
             result={result}
             onOpenEvidence={openEvidence} onReviewSources={setReviewSources}
+            onNoteSaved={showSavedNote}
+            onAppendToRecord={appendToRecord}
             byId={byId}
             consent={consent}
             reviewActive={active}
             sourceCount={sources.length}
-            readerOpen={readerOpen}
+            readerOpen={visiblePanelKind==='sources'}
             sourceButtonRef={sourceButtonRef}
             onToggleReader={toggleSources}
             onRetry={retryLastRequest}
             documentSearchLink={(id) => searchContextLink(answerSearch, user?.id, id)}
             blocks={slots?.renderAnswerBlocks?.({ response: result, onOpenEvidence: openEvidence })}
+
           />
 
           {resumeTaskId !== undefined && !canResumeInScope && (
@@ -613,56 +842,48 @@ export function AskPage({ active, scope, onActivity, slots }: {
           )}
           {resumeTaskId !== undefined && canResumeInScope && (
             <div className="ask-resume-line">
-              <span>还需要更多资料？</span>
-              <button type="button" onClick={() => void resume(resumeTaskId)}>继续查找依据</button>
+              <span>本次检索尚未完成</span>
+              <button type="button" onClick={() => void resume(resumeTaskId)}>继续检索</button>
             </div>
           )}
 
-          <AnswerNotes answer={result.answer} />
 
-          {slots?.renderProcess === undefined ? <QueryDetails {...processProps} /> : slots.renderProcess(processProps)}
 
         </>
       )}
 
-      {topicId === null && <AskHistory turns={relevantTurns} selectedRunId={result?.runId} loading={loading} onSelect={showTurn} onClear={clearHistory} />}
-    </AskWorkspace></EvidenceViewer>
+
+      </div>
+    </AskWorkspace>
   );
 }
 
-/**
- * 推荐问题的模板（O15）。
- *
- * 【为什么按材料类型分，而不是一句通用问法】问一篇论文「用了什么方法」、
- * 问一条制度「有哪些必须遵守的要求」，都直接指向那类文档里最值得核对的事实；
- * 通用问法（「这份文档讲了什么」）会把用户带回"读一遍原文"，
- * 比空着还费时间。
- *
- * 【为什么不用模型生成】推荐问题只是进入问答的引子，不该在用户还没提问前
- * 就产生一次云端调用与一份内容出网。模板由标题与类型拼出来，零成本、可预期；
- * 标题本身是用户自己的材料，不额外泄露。
- */
-const SUGGESTION_TEMPLATES: Record<Material, (title: string) => string> = {
-  paper: (t) => `《${t}》用了什么方法？`,
-  knowledge: (t) => `「${t}」具体指什么？`,
-  experience: (t) => `《${t}》总结了哪些经验？`,
-  sop: (t) => `《${t}》的关键步骤是什么？`,
-  rule: (t) => `《${t}》有哪些必须遵守的要求？`,
+const generalQuestions = [
+  '现有资料中，哪些研究方法适合相互比较？',
+  '实验室有哪些常用制度，分别适用于什么情况？',
+];
+
+const questionTemplates: Record<Material, (title: string) => string> = {
+  paper: title => title + '采用了哪些研究方法，实验结果如何？',
+  experience: title => title + '总结了哪些经验，适用于什么情况？',
+  knowledge: title => title + '涉及哪些核心概念，它们之间有什么联系？',
+  sop: title => title + '规定了哪些操作步骤和注意事项？',
+  rule: title => title + '有哪些要求，适用于哪些人？',
 };
 
-/** 最多 4 条；跳过没有可检索块的文档（解析没产出内容，问了也答不了）。 */
 function buildSuggestions(docs: readonly DocumentSummary[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const doc of docs) {
-    if (out.length >= 4) break;
-    if (doc.chunkCount === 0) continue;
-    // 24 字：药丸在一行内放得下；标题只用来"认出是哪一份"，不需要读全。
-    const short = doc.title.length > 24 ? `${doc.title.slice(0, 24)}…` : doc.title;
-    const q = SUGGESTION_TEMPLATES[doc.material](short);
-    if (seen.has(q)) continue;
-    seen.add(q);
-    out.push(q);
+  const specific = new Set<string>();
+  // Prefer named papers, protocols and policies over automatically titled pasted notes.
+  for (const doc of docs.toSorted((a,b)=>Number(a.material==='knowledge')-Number(b.material==='knowledge'))) {
+    if (!doc.chunkCount) continue;
+    const candidates = doc.material === 'knowledge' && doc.title !== doc.fileName
+      ? [] : [doc.title, doc.fileName ?? ''];
+    const title = candidates.map(value => value.trim().replace(/\.(pdf|docx?|pptx?|md|txt)$/iu,'').trim())
+      .find(value => value.length > 1 && value.length <= 160 && !/[\r\n…]|\.{3}|[。！？]|^「|」$|》期刊中/u.test(value));
+    if (!title) continue;
+    const name = title.startsWith('《') && title.endsWith('》') ? title : '《' + title + '》';
+    specific.add(questionTemplates[doc.material](name));
+    if (specific.size >= 2) break;
   }
-  return out;
+  return [...specific, ...generalQuestions];
 }

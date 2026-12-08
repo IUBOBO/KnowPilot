@@ -15,23 +15,23 @@ export interface BudgetRow {
   max_queries: number;
   queries: number;
 }
-export function requestReservation(
+export async function requestReservation(
   db: Db,
   runId: string,
   context: unknown,
   outputReserve: number,
   purpose: UsagePurpose,
   extraElapsed = 0,
-): string {
-  return withWriteTransaction(db, () => {
-    const b = db
+): Promise<string> {
+  return (await withWriteTransaction(db, async () => {
+    const b = (await db
       .prepare("SELECT * FROM research_budgets WHERE run_id=?")
-      .get(runId) as unknown as BudgetRow;
-    const used = db
+      .get(runId)) as unknown as BudgetRow;
+    const used = (await db
       .prepare(
-        "SELECT COUNT(*) AS calls,COALESCE(SUM(COALESCE(actual_tokens,reserved_tokens)),0) AS tokens FROM research_requests WHERE run_id=?",
+        "SELECT COUNT(*) AS calls,CAST(COALESCE(SUM(COALESCE(actual_tokens,reserved_tokens)),0) AS BIGINT) AS tokens FROM research_requests WHERE run_id=?",
       )
-      .get(runId) as { calls: number; tokens: number };
+      .get(runId)) as { calls: number; tokens: number };
     if (used.calls >= b.max_requests)
       throw new AppError("upstream_unavailable", "模型请求次数预算已用完。");
     const reserved = assertRequestFits(context, {
@@ -42,13 +42,13 @@ export function requestReservation(
       maxWallMs: b.max_wall_ms,
     });
     const id = randomUUID();
-    db.prepare(
+    (await db.prepare(
       "INSERT INTO research_requests(id,run_id,purpose,reserved_tokens,status,started_at) VALUES(?,?,?,?,'pending',?)",
-    ).run(id, runId, purpose, reserved, now());
+    ).run(id, runId, purpose, reserved, now()));
     return id;
-  });
+  }));
 }
-export function settleRequest(
+export async function settleRequest(
   db: Db,
   id: string,
   owner: string,
@@ -56,13 +56,13 @@ export function settleRequest(
   usage: Usage,
   knownPrice: boolean,
   revision = 1,
-): void {
-  withWriteTransaction(db, () => {
-    const r = db
+): Promise<void> {
+  (await withWriteTransaction(db, async () => {
+    const r = (await db
       .prepare(
         "SELECT run_id,purpose,status,started_at,usage_revision FROM research_requests WHERE id=?",
       )
-      .get(id) as
+      .get(id)) as
       | {
           run_id: string;
           purpose: UsagePurpose;
@@ -77,11 +77,11 @@ export function settleRequest(
       usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
     const cost =
       knownPrice && Number.isFinite(usage.cost.total) ? usage.cost.total : null;
-    db.prepare(
+    (await db.prepare(
       "UPDATE research_requests SET actual_tokens=?,cost_usd=?,status='settled',settled_at=?,usage_revision=? WHERE id=?",
-    ).run(tokens, cost, now(), revision, id);
+    ).run(tokens, cost, now(), revision, id));
     if (r.status !== "settled")
-      insertUsageEvent(db, {
+      (await insertUsageEvent(db, {
         eventId: id,
         runId: r.run_id,
         userId: owner,
@@ -94,9 +94,9 @@ export function settleRequest(
         costUsd: cost,
         durationMs: Date.now() - Date.parse(r.started_at),
         createdAt: now(),
-      });
+      }));
     else
-      db.prepare(
+      (await db.prepare(
         "UPDATE usage_events SET input_tokens=?,output_tokens=?,cache_read=?,cache_creation=?,cost_usd=? WHERE event_id=?",
       ).run(
         usage.input,
@@ -105,19 +105,19 @@ export function settleRequest(
         usage.cacheWrite,
         cost,
         id,
-      );
-    db.prepare("UPDATE usage_events SET request_id=? WHERE event_id=?").run(
+      ));
+    (await db.prepare("UPDATE usage_events SET request_id=? WHERE event_id=?").run(
       id,
       id,
-    );
-  });
+    ));
+  }));
 }
-export function takeTool(db: Db, run: string, isQuery = false): void {
-  const changed = db
+export async function takeTool(db: Db, run: string, isQuery = false): Promise<void> {
+  const changed = (await db
     .prepare(
       "UPDATE research_budgets SET tools=tools+1,queries=queries+? WHERE run_id=? AND tools<max_tools AND (?=0 OR queries<max_queries)",
     )
-    .run(Number(isQuery), run, Number(isQuery)).changes;
+    .run(Number(isQuery), run, Number(isQuery))).changes;
   if (!changed)
     throw new AppError("upstream_unavailable", "工具调用预算已用完。");
 }

@@ -29,14 +29,14 @@ export interface RecordRestoreResult {
   dropped: number;
 }
 
-export function resolveRecordEvidence(input: {
+export async function resolveRecordEvidence(input: {
   db: Db;
   codeRoots: readonly string[];
   scope: RowScope;
   user?: AuthUser | null;
   refs: readonly CheckpointRecordRef[];
   queryTime: string;
-}): RecordRestoreResult {
+}): Promise<RecordRestoreResult> {
   const records: RecordEvidenceInput[] = [];
   let dropped = 0;
 
@@ -45,7 +45,7 @@ export function resolveRecordEvidence(input: {
   const roots = input.codeRoots.length > 0 ? probeRoots(input.codeRoots) : [];
 
   for (const ref of input.refs) {
-    const restored = restoreOne(input, ref, roots);
+    const restored = (await restoreOne(input, ref, roots));
     if (restored === null) {
       dropped += 1;
       continue;
@@ -56,19 +56,19 @@ export function resolveRecordEvidence(input: {
   return { records, dropped };
 }
 
-function restoreOne(
+async function restoreOne(
   input: { db: Db; scope: RowScope; queryTime: string; user?: AuthUser | null },
   ref: CheckpointRecordRef,
   roots: ReturnType<typeof probeRoots>,
-): RecordEvidenceInput | null {
+): Promise<RecordEvidenceInput | null> {
   if (ref.recordType === 'M-PATENT' || ref.recordType === 'M-THESIS' || ref.recordType === 'M-PERSON') {
     if (!input.user) return null;
-    const record = restoreLedgerEvidence(input.db, input.user, ref.recordType, ref.recordId, input.queryTime);
+    const record = (await restoreLedgerEvidence(input.db, input.user, ref.recordType, ref.recordId, input.queryTime));
     return record?.recordUpdatedAt === ref.sourceVersion ? record : null;
   }
   if (ref.recordType === 'M-SUBMIT') {
     // 可见性在 SQL 里重验：成员只能恢复自己的台账记录。
-    const submission = getSubmissionFor(input.db, ref.recordId, input.scope);
+    const submission = (await getSubmissionFor(input.db, ref.recordId, input.scope));
     if (submission === null) return null;
     if (submission.updatedAt !== ref.sourceVersion) return null;
     return {
@@ -82,7 +82,7 @@ function restoreOne(
   }
 
   if (ref.recordType === 'M-CODE') {
-    const asset = getCodeAsset(input.db, ref.recordId);
+    const asset = (await getCodeAsset(input.db, ref.recordId));
     if (asset === null) return null;
     if (asset.updatedAt !== ref.sourceVersion) return null;
     return {
@@ -106,9 +106,9 @@ function restoreOne(
     const category = parts.slice(3).join(':');
     if (!Number.isFinite(year)) return null;
 
-    const journal = getJournalById(input.db, journalId);
+    const journal = (await getJournalById(input.db, journalId));
     if (journal === null) return null;
-    const ranking = listRankings(input.db, journalId, 200).find(
+    const ranking = (await listRankings(input.db, journalId, 200)).find(
       (r) => r.year === year && r.system === system && r.category === category,
     );
     if (ranking === undefined) return null;

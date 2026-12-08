@@ -186,9 +186,9 @@ const cases: readonly GcCase[] = GC_CASES.filter(
 // 只重算已有答案报告（不调模型、不重跑检索）：用于修正度量口径或复核旧结果。
 if (args.scoreAnswers !== null) {
   const labels = ['C RRF', 'D RRF+Rerank'];
-  const scored = args.scoreAnswers.map((path, i) =>
-    answerMetrics(labels[i] ?? `group-${i + 1}`, resolve(REPO_ROOT, path)),
-  );
+  const scored = (await Promise.all(args.scoreAnswers.map(async (path, i) =>
+    (await answerMetrics(labels[i] ?? `group-${i + 1}`, resolve(REPO_ROOT, path))),
+  )));
   const fmt = (x: number | null): string => (x === null ? 'N/A' : `${(x * 100).toFixed(1)}%`);
   console.log('答案级指标（重算，未调用模型）：');
   console.log('组                Supported Claim Rate  引用来源覆盖  遗漏率  Claims  矛盾  待核对  依据不足');
@@ -400,16 +400,16 @@ interface AnswerMetrics {
  *   第一版直接比 id，结果必然是 0% —— 一个"看起来像结论"的假数字。
  *   标题在同一语料版本下稳定，跨库可对齐。
  */
-function titlesOfChunks(dbPath: string): Map<string, string> | null {
+async function titlesOfChunks(dbPath: string): Promise<Map<string, string> | null> {
   if (!existsSync(dbPath)) return null;
   const { db: answerDb } = openDb(dbPath);
-  const rows = answerDb
+  const rows = (await answerDb
     .prepare(
       `SELECT c.id AS chunk_id, d.title AS title
          FROM doc_chunks c JOIN documents d ON d.id = c.doc_id`,
     )
-    .all() as unknown as { chunk_id: string; title: string }[];
-  answerDb.close();
+    .all()) as unknown as { chunk_id: string; title: string }[];
+  (await answerDb.close());
   return new Map(rows.map((r) => [r.chunk_id, r.title]));
 }
 
@@ -425,22 +425,22 @@ function findRunDb(runId: string): string | null {
 }
 
 /** 语料标签 → 文档标题（标题在同一 dataSnapshot 下稳定）。 */
-function labelTitles(): Map<string, string> {
+async function labelTitles(): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   for (const [label, ids] of Object.entries(corpus.gold)) {
     const first = ids[0];
     if (first === undefined) continue;
-    const row = db
+    const row = (await db
       .prepare(
         `SELECT d.title AS title FROM doc_chunks c JOIN documents d ON d.id = c.doc_id WHERE c.id = ?`,
       )
-      .get(first) as unknown as { title: string } | undefined;
+      .get(first)) as unknown as { title: string } | undefined;
     if (row !== undefined) out.set(label, row.title);
   }
   return out;
 }
 
-function answerMetrics(group: string, reportPath: string): AnswerMetrics {
+async function answerMetrics(group: string, reportPath: string): Promise<AnswerMetrics> {
   const report = JSON.parse(readFileSync(reportPath, 'utf8')) as EvalReport;
   const traces = report.traces;
   let supported = 0;
@@ -456,8 +456,8 @@ function answerMetrics(group: string, reportPath: string): AnswerMetrics {
     }
   }
   const byCase = new Map(traces.map((t) => [t.caseId, t]));
-  const titleByChunk = titlesOfChunks(findRunDb(report.runId) ?? '');
-  const titleByLabel = labelTitles();
+  const titleByChunk = (await titlesOfChunks(findRunDb(report.runId) ?? ''));
+  const titleByLabel = (await labelTitles());
   let labels = 0;
   let covered = 0;
   if (titleByChunk !== null) {
@@ -533,7 +533,7 @@ if (args.answers) {
       });
       continue;
     }
-    answers.push(answerMetrics(group, reportPath));
+    answers.push((await answerMetrics(group, reportPath)));
   }
   const fmt = (x: number | null): string => (x === null ? 'N/A' : `${(x * 100).toFixed(1)}%`);
   console.log('\n答案级指标（E0 金标题）：');

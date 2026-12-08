@@ -55,14 +55,12 @@ test('科研成长 Hono、SQLite 与 Pi Agent', async (t) => {
   let transform = () => {};
   const d = fixtureDeps(db, root, (items, sources) => transform(items, sources)),
     ids = await seedGrowth(d, 'Synthetic-Test-Only-2026');
-  const app = createApp({ ...d, schemaVersion: migration.toVersion, startedAt: Date.now() });
-  const tokens = Object.fromEntries(
-    Object.entries(ids).map(([key, userId]) => [
-      key,
-      createSession(db, { userId, now: new Date(), idleDays: 1, maxDays: 1, ip: null, userAgent: null })
-        .token,
-    ]),
-  );
+  const app = await createApp({ ...d, schemaVersion: migration.toVersion, startedAt: Date.now() });
+  const tokens = {};
+  for (const [key, userId] of Object.entries(ids)) {
+    const session = await createSession(db, { userId, now: new Date(), idleDays: 1, maxDays: 1, ip: null, userAgent: null });
+    tokens[key] = session.token;
+  }
   async function outcomes(user, person) {
     const response = await app.request('/api/v1/people/'+person+'/outcomes', {
       headers: {cookie: SESSION_COOKIE+'='+tokens[user]},

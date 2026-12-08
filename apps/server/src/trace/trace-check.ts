@@ -171,13 +171,13 @@ async function main(): Promise<void> {
 
   // createApp 内部会跑 verifyRouteCoverage —— 它成功返回本身就说明两条新路由
   // 都登记了权限规则（漏登记会在启动自检里抛错）。
-  const app = createApp({
+  const app = (await createApp({
     db,
     config: cfg,
     schemaVersion: migration.toVersion,
     startedAt: Date.now(),
     models,
-  });
+  }));
 
   const api = async (
     path: string,
@@ -249,15 +249,15 @@ async function main(): Promise<void> {
   const memberRun = await ask(memberCookie, `轻量目标检测用了什么方法？${QUESTION_SENTINEL}`);
   const adminRun = await ask(adminCookie, '请假流程是什么？');
   {
-    const row = db
+    const row = (await db
       .prepare('SELECT * FROM ask_run_traces WHERE run_id = ?')
-      .get(memberRun.runId) as Record<string, unknown> | undefined;
+      .get(memberRun.runId)) as Record<string, unknown> | undefined;
     check('一次问答恰好写一行 Trace', row !== undefined);
-    check('行数与运行数一致', countRows(db, 'ask_run_traces') === 2, String(countRows(db, 'ask_run_traces')));
+    check('行数与运行数一致', (await countRows(db, 'ask_run_traces')) === 2, String((await countRows(db, 'ask_run_traces'))));
     check('user_id 是提问人', row?.['user_id'] === memberId, String(row?.['user_id']));
     check('outcome 是 ok', row?.['outcome'] === 'ok', String(row?.['outcome']));
-    check('表里没有问题原文列', !hasColumn(db, 'ask_run_traces', 'question'));
-    check('表里没有回答正文列', !hasColumn(db, 'ask_run_traces', 'answer') && !hasColumn(db, 'ask_run_traces', 'answer_text'));
+    check('表里没有问题原文列', !(await hasColumn(db, 'ask_run_traces', 'question')));
+    check('表里没有回答正文列', !(await hasColumn(db, 'ask_run_traces', 'answer')) && !(await hasColumn(db, 'ask_run_traces', 'answer_text')));
     check('整行序列化后不含回答正文哨兵', !JSON.stringify(row).includes(ANSWER_SENTINEL));
     check('整行序列化后不含问题原文哨兵', !JSON.stringify(row).includes(QUESTION_SENTINEL));
 
@@ -289,7 +289,7 @@ async function main(): Promise<void> {
     check('按运行 ID 精确筛选', byRun.items.length === 1 && byRun.items[0]?.runId === memberRun.runId, String(byRun.items.length));
 
     // 把一个用户的归属抹成 NULL，照阶段 1–3 的公共历史造出"未归属"桶。
-    db.prepare('UPDATE ask_run_traces SET user_id = NULL WHERE run_id = ?').run(adminRun.runId);
+    (await db.prepare('UPDATE ask_run_traces SET user_id = NULL WHERE run_id = ?').run(adminRun.runId));
     const none = await bodyOf<ListAdminTracesResponse>(
       await api('/api/v1/admin/traces?userId=none', {}, adminCookie),
     );
@@ -328,7 +328,7 @@ async function main(): Promise<void> {
     check('详情 JSON 不含证据原文（本次没有文档证据）', Array.isArray(detail.retrievalHits));
 
     const syntheticSecrets = ['fixture-passphrase-G2', 'https://fixture.invalid/file?credentials=private-fixture', 'C:/fixture/research/private-file'] as const;
-    db.prepare(`UPDATE ask_run_traces SET tool_trace_json = ?, rewrite_events_json = ?, follow_up_rewrite_json = ?,
+    (await db.prepare(`UPDATE ask_run_traces SET tool_trace_json = ?, rewrite_events_json = ?, follow_up_rewrite_json = ?,
       warnings_json = ?, errors_json = ? WHERE run_id = ?`).run(
       JSON.stringify([{ name: 'retrieve', query: syntheticSecrets[0], hitCount: 2, ms: 15, atMs: 16, isError: false,
         retrieval: { mode: 'keyword', newEvidence: 1, ranking: 'fallback', rankedCandidates: 2 } }]),
@@ -338,10 +338,10 @@ async function main(): Promise<void> {
         coverageBefore: 'partial', coverageAfter: 'partial', stoppedReason: 'completed' }]),
       JSON.stringify({ original: syntheticSecrets[2], rewritten: syntheticSecrets[0], changed: true, ms: 20 }),
       JSON.stringify([syntheticSecrets[2]]), JSON.stringify([syntheticSecrets[1]]), memberRun.runId,
-    );
+    ));
     const privateQuestion = [QUESTION_SENTINEL, 'Cookie: session=fixture-session-token', '一段未标记的合成私有科研正文',
       '密码：fixture-chinese', 'DEEPSEEK_API_KEY=fixture-env-key', 'https://fixture.invalid/file?signature=private-fixture'].join(' ');
-    db.prepare('UPDATE ask_records SET question = ? WHERE run_id = ?').run(privateQuestion, memberRun.runId);
+    (await db.prepare('UPDATE ask_records SET question = ? WHERE run_id = ?').run(privateQuestion, memberRun.runId));
 
     const redacted = await bodyOf<AdminTraceDetail>(
       await api(`/api/v1/admin/traces/${encodeURIComponent(memberRun.runId)}`, {}, adminCookie),
@@ -363,7 +363,7 @@ async function main(): Promise<void> {
     const ownerHistory = await bodyOf<ListAskRecordsResponse>(await api('/api/v1/ask-records', {}, memberCookie));
     check('提问者自己的问答历史仍保留问题原文',
       ownerHistory.items.find((item) => item.runId === memberRun.runId)?.question === privateQuestion);
-    db.prepare('DELETE FROM ask_records WHERE run_id = ?').run(adminRun.runId);
+    (await db.prepare('DELETE FROM ask_records WHERE run_id = ?').run(adminRun.runId));
     const orphan = await bodyOf<AdminTraceDetail>(
       await api(`/api/v1/admin/traces/${encodeURIComponent(adminRun.runId)}`, {}, adminCookie),
     );
@@ -402,7 +402,7 @@ async function main(): Promise<void> {
   console.log('\n表结构：');
   {
     const columns = (
-      db.prepare('PRAGMA table_info(ask_run_traces)').all() as unknown as { name: string }[]
+      (await db.prepare('PRAGMA table_info(ask_run_traces)').all()) as unknown as { name: string }[]
     ).map((c) => c.name);
     check(
       'ask_run_traces 不复制 question / answer / answer_text',
@@ -411,13 +411,13 @@ async function main(): Promise<void> {
     );
     check('有 run_id 主键（与另外两张表同一个值）', columns.includes('run_id'));
     const indexes = (
-      db.prepare('PRAGMA index_list(ask_run_traces)').all() as unknown as { name: string }[]
+      (await db.prepare('PRAGMA index_list(ask_run_traces)').all()) as unknown as { name: string }[]
     ).map((i) => i.name);
     check('按时间/用户/结果的索引都在', ['idx_ask_run_traces_asked', 'idx_ask_run_traces_user', 'idx_ask_run_traces_outcome'].every((n) => indexes.includes(n)), indexes.join(','));
   }
 
   // ── 结果 ───────────────────────────────────────────────────
-  db.close();
+  (await db.close());
   const total = passed + failures.length;
   console.log(`\n${passed}/${total} 通过`);
   if (failures.length > 0) {
@@ -429,14 +429,14 @@ async function main(): Promise<void> {
   }
 }
 
-function countRows(db: Db, table: string): number {
+async function countRows(db: Db, table: string): Promise<number> {
   // 表名来自本文件内的字面量，不是请求输入。
-  return (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+  return ((await db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()) as { n: number }).n;
 }
 
-function hasColumn(db: Db, table: string, column: string): boolean {
+async function hasColumn(db: Db, table: string, column: string): Promise<boolean> {
   return (
-    db.prepare(`PRAGMA table_info(${table})`).all() as unknown as { name: string }[]
+    (await db.prepare(`PRAGMA table_info(${table})`).all()) as unknown as { name: string }[]
   ).some((c) => c.name === column);
 }
 

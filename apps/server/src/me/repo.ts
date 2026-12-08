@@ -19,31 +19,31 @@ export interface MePendingScope {
   canUpload: boolean;
 }
 
-function count(db: Db, sql: string, ...params: readonly (string | number)[]): number {
-  const row = db.prepare(sql).get(...params) as unknown as { n: number };
+async function count(db: Db, sql: string, ...params: readonly (string | number)[]): Promise<number> {
+  const row = (await db.prepare(sql).get(...params)) as unknown as { n: number };
   return row.n;
 }
 
-export function pendingForUser(db: Db, userId: string, scope: MePendingScope): MePendingSummary {
+export async function pendingForUser(db: Db, userId: string, scope: MePendingScope): Promise<MePendingSummary> {
   return {
-    overdueSubmissions: count(
+    overdueSubmissions: (await count(
       db,
       "SELECT COUNT(*) AS n FROM patrol_tasks WHERE owner_id = ? AND status = 'open'",
       userId,
-    ),
+    )),
     proposedKnowledge: scope.canSubmitKnowledge
-      ? count(
+      ? (await count(
           db,
           "SELECT COUNT(*) AS n FROM knowledge_entries WHERE created_by = ? AND status = 'proposed'",
           userId,
-        )
+        ))
       : null,
     unfinishedUploads: scope.canUpload
-      ? count(
+      ? (await count(
           db,
           "SELECT COUNT(*) AS n FROM upload_sessions WHERE created_by = ? AND status = 'pending'",
           userId,
-        )
+        ))
       : null,
   };
 }
@@ -53,14 +53,14 @@ export function pendingForUser(db: Db, userId: string, scope: MePendingScope): M
  * `embedded` 按当前向量模型去重统计 —— 换模型后旧向量还在表里，
  * 不去重会把它们也算成"已覆盖"。
  */
-export function knowledgeSummary(db: Db, model: string): MeKnowledgeSummary {
+export async function knowledgeSummary(db: Db, model: string): Promise<MeKnowledgeSummary> {
   return {
-    documents: count(db, 'SELECT COUNT(*) AS n FROM documents'),
-    chunks: count(db, 'SELECT COUNT(*) AS n FROM doc_chunks'),
-    embedded: count(
+    documents: (await count(db, 'SELECT COUNT(*) AS n FROM documents')),
+    chunks: (await count(db, 'SELECT COUNT(*) AS n FROM doc_chunks')),
+    embedded: (await count(
       db,
       'SELECT COUNT(DISTINCT chunk_id) AS n FROM chunk_embeddings WHERE model = ?',
       model,
-    ),
+    )),
   };
 }

@@ -37,9 +37,9 @@ export async function withMeetingBrowser(scenario, configureSyntheticTransport, 
     const insert = db.prepare("INSERT INTO users(id,username,display_name,role,password_hash,created_at,updated_at) VALUES(?,?,?,?,'fixture-disabled',?,?)");
     for (const [id, role] of participants) {
       insert.run(id, id, id, role, now.toISOString(), now.toISOString());
-      tokens.set(id, createSession(db, { userId: id, now, idleDays: sessionDays, maxDays: sessionDays, ip: null, userAgent: null }).token);
+      tokens.set(id, (await createSession(db, { userId: id, now, idleDays: sessionDays, maxDays: sessionDays, ip: null, userAgent: null })).token);
     }
-    const app = createApp({ db, config, models, schemaVersion: migration.toVersion, startedAt: Date.now() });
+    const app = await createApp({ db, config, models, schemaVersion: migration.toVersion, startedAt: Date.now() });
     api = serve({ hostname: '127.0.0.1', port: 0, fetch: app.fetch });
     if (!api.listening) await once(api, 'listening');
     const target = 'http://127.0.0.1:' + api.address().port;

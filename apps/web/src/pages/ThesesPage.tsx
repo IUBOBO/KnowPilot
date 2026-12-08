@@ -1,3 +1,4 @@
+import {ActionMenu,Button} from '../components/ui/controls.tsx';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useFocusTarget } from '../use-focus-target.ts';
@@ -203,12 +204,10 @@ export function ThesesPage() {
                       <span className={`thesis-grade ${!t.gradeVisible ? 'restricted' : t.grade === null ? 'missing' : 'available'}`}>
                         {t.gradeVisible ? (t.grade === null ? '成绩未录入' : `成绩 ${t.grade}`) : '成绩受限'}
                       </span>
-                      {(canEditDetails || t.isSelf) && <button type="button" className="thesis-edit" onClick={() => setEditing(t)}>
+                      {(canEditDetails || t.isSelf) && <Button size="small" onClick={() => setEditing(t)}>
                         {canEditDetails ? '编辑' : '编辑成绩'}
-                      </button>}
-                      {(recordedByMe || can('ledger.delete.all')) && <button type="button" className="sub-record-delete"
-                        aria-label={`删除「${t.authorName}」的大论文`}
-                        onClick={() => setDeleteTarget({ id: t.id, title: t.title ?? `${t.authorName}的大论文` })}>删除</button>}
+                      </Button>}
+                      {(recordedByMe || can('ledger.delete.all')) && <ActionMenu compact ariaLabel={'大论文更多操作：'+t.authorName} items={[{label:'删除大论文',danger:true,onSelect:()=>setDeleteTarget({id:t.id,title:t.title??(t.authorName+'的大论文')})}]}/>}
                     </div>
                   </div>
                   {t.notes !== null && t.notes !== '' && <p className="thesis-card-note"><span>备注</span>{t.notes}</p>}

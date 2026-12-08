@@ -1,4 +1,6 @@
 import { AppError } from "@knowpilot/shared";
+import type { Api, Model } from '@earendil-works/pi-ai';
+import { authorizedStream } from './async-stream.ts';
 
 /** Conservative UTF-8 byte estimate: a guard, never reported as provider usage. */
 export function estimateRequestTokens(context: unknown): number {
@@ -49,7 +51,7 @@ export function assertRequestFits(
 export function withRequestPreflight<T extends object>(
   models: T,
   allowance: () => RequestAllowance,
-  authorize: () => void = () => {},
+  authorize: () => void | Promise<void> = () => {},
   onBlocked: (error: unknown) => void = () => {},
 ): T {
   return new Proxy(models, {
@@ -63,17 +65,20 @@ export function withRequestPreflight<T extends object>(
       )
         return value.bind(target);
       return (
-        model: { maxTokens?: number },
+        model: Model<Api>,
         context: unknown,
         options?: {
           maxTokens?: number;
+          signal?: AbortSignal;
           onPayload?: (
             payload: unknown,
             model: unknown,
           ) => unknown | Promise<unknown>;
         },
       ) => {
-        authorize();
+        const controller = new AbortController();
+        const start = async () => {
+        await authorize();
         try {
           assertRequestFits(context, {
             ...allowance(),
@@ -88,13 +93,14 @@ export function withRequestPreflight<T extends object>(
         }
         return value.call(target, model, context, {
           ...options,
+          signal: options?.signal ? AbortSignal.any([options.signal,controller.signal]) : controller.signal,
           onPayload: async (payload: unknown, requestModel: unknown) => {
             const transformed = await options?.onPayload?.(
               payload,
               requestModel,
             );
-            authorize();
             try {
+              await authorize();
               assertRequestFits(context, {
                 ...allowance(),
                 outputReserve:
@@ -103,12 +109,15 @@ export function withRequestPreflight<T extends object>(
                   allowance().outputReserve,
               });
             } catch (error) {
+              controller.abort(error);
               onBlocked(error);
               throw error;
             }
             return transformed;
           },
         });
+        };
+        return String(key).startsWith('stream') ? authorizedStream(model, start) : start();
       };
     },
   });

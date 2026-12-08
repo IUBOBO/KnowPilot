@@ -13,19 +13,28 @@ import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { MIGRATIONS, type Migration } from './migrations.ts';
+import { PgDatabase } from './pg-database.ts';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
-export type Db = DatabaseSync;
+export type Db = DatabaseSync | PgDatabase;
+const sqliteWriter = new AsyncLocalStorage<DatabaseSync>();
+const sqliteQueues = new WeakMap<DatabaseSync,Promise<void>>();
 
-export function withWriteTransaction<T>(db: Db, operation: () => T): T {
-  db.exec('BEGIN IMMEDIATE');
+export async function withWriteTransaction<T>(db: Db, operation: () => T | Promise<T>): Promise<T> {
+  if (db instanceof PgDatabase) return db.transaction(async () => operation());
+  if(sqliteWriter.getStore()===db)return operation();
+  const previous=sqliteQueues.get(db)??Promise.resolve();
+  let release!:()=>void;
+  sqliteQueues.set(db,new Promise<void>(resolve=>{release=resolve;}));
+  await previous;
   try {
-    const result = operation();
-    db.exec('COMMIT');
-    return result;
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = await sqliteWriter.run(db,operation);
+      db.exec('COMMIT');
+      return result;
+    } catch (error) {db.exec('ROLLBACK');throw error;}
+  } finally {release();}
 }
 
 export interface MigrateResult {
@@ -44,7 +53,7 @@ function checksum(sql: string): string {
  *
  * 每次启动都调用，幂等：已应用的迁移会跳过。
  */
-export function openDb(dbPath: string): { db: Db; migration: MigrateResult } {
+export function openDb(dbPath: string): { db: DatabaseSync; migration: MigrateResult } {
   // 【为什么 ':memory:' 要先判、不能过 `resolve`】`resolve(':memory:')` 会把它
   //   拼成一个**绝对路径**（形如 `E:\…\:memory:`），于是下面那个
   //   `abs !== ':memory:'` 永远为真、`mkdirSync` 去建一个名字带冒号的目录 ——
@@ -73,7 +82,7 @@ export function openDb(dbPath: string): { db: Db; migration: MigrateResult } {
  * 执行迁移。事务保证：要么这条迁移整个生效，要么完全没发生。
  * 中途失败不会留下"改了一半的表"。
  */
-export function migrate(db: Db): MigrateResult {
+export function migrate(db: DatabaseSync): MigrateResult {
   db.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version    INTEGER PRIMARY KEY,
@@ -124,7 +133,7 @@ export function migrate(db: Db): MigrateResult {
   return { fromVersion, toVersion, applied };
 }
 
-function applyOne(db: Db, m: Migration): void {
+function applyOne(db: DatabaseSync, m: Migration): void {
   db.exec('BEGIN');
   try {
     db.exec(m.sql);

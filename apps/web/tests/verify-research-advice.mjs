@@ -7,7 +7,7 @@ import {createLabModels} from '../../server/src/agent/models.ts';
 import {createAssistantMessageEventStream} from '@earendil-works/pi-ai';
 let excerpt,id,calls=0;
 await withMeetingBrowser(async({principal,db,config})=>{
-  const f=seedHistory({db,config,models:createLabModels()});
+  const f=await seedHistory({db,config,models:createLabModels()});
   const out=resolve(process.env.KP_UI_ARTIFACTS??'tmp/research-advice');await mkdir(out,{recursive:true});
   const owner=await principal(f.owner),mentor=await principal(f.mentor);
   const url='/research-advice?group='+f.group+'&owner='+f.owner;

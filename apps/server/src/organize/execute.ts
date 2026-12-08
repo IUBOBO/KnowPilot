@@ -46,7 +46,7 @@ function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-export function executePlan(db: Db, input: ExecuteInput): ExecuteOutcome {
+export async function executePlan(db: Db, input: ExecuteInput): Promise<ExecuteOutcome> {
   const { datasetDir, plan } = input;
 
   const expanded = expandRules(datasetDir, plan);
@@ -63,7 +63,7 @@ export function executePlan(db: Db, input: ExecuteInput): ExecuteOutcome {
     .filter((p): p is string => p !== null);
 
   if (problems.length > 0) {
-    recordRejected(db, input, `计划里有不合法的规则，一条都没有执行：\n${problems.join('\n')}`);
+    (await recordRejected(db, input, `计划里有不合法的规则，一条都没有执行：\n${problems.join('\n')}`));
     throw new AppError(
       'invalid_argument',
       `这份计划里有不合法的规则，已拒绝执行（没有移动任何文件）：${problems.join('；')}`,
@@ -84,7 +84,7 @@ export function executePlan(db: Db, input: ExecuteInput): ExecuteOutcome {
 
   // ── 落库：先把"打算做什么"记下来，再动手 ─────────────────────
   const planId = randomUUID();
-  insertPlan(db, {
+  (await insertPlan(db, {
     id: planId,
     assetId: input.assetId,
     datasetDir,
@@ -95,7 +95,7 @@ export function executePlan(db: Db, input: ExecuteInput): ExecuteOutcome {
     note: null,
     createdAt: new Date().toISOString(),
     createdBy: input.createdBy,
-  });
+  }));
 
   const actions: OrganizeActionRecord[] = [];
   let ord = 0;
@@ -105,7 +105,7 @@ export function executePlan(db: Db, input: ExecuteInput): ExecuteOutcome {
   /** 已经处理过的目标目录，避免同一个目录记多条 mkdir。 */
   const seenDirs = new Set<string>();
 
-  function record(entry: {
+  async function record(entry: {
     action: 'mkdir' | 'move';
     fromPath: string | null;
     toPath: string;
@@ -114,10 +114,10 @@ export function executePlan(db: Db, input: ExecuteInput): ExecuteOutcome {
     /** 只有 done 的 move 有：撤销时拿它核对"目标还是当初那个文件"。 */
     size?: number | null;
     mtimeMs?: number | null;
-  }): void {
+  }): Promise<void> {
     const n = ord;
     ord += 1;
-    insertAction(db, {
+    (await insertAction(db, {
       id: randomUUID(),
       planId,
       ord: n,
@@ -131,7 +131,7 @@ export function executePlan(db: Db, input: ExecuteInput): ExecuteOutcome {
       mtimeMs: entry.mtimeMs ?? null,
       phase: 'execute',
       undoOf: null,
-    });
+    }));
     actions.push({
       action: entry.action,
       fromPath: entry.fromPath,
@@ -154,15 +154,15 @@ export function executePlan(db: Db, input: ExecuteInput): ExecuteOutcome {
           try {
             assertInsideDir(datasetDir, toDirAbs, `目标目录 ${toDirRel}`);
             mkdirSync(toDirAbs, { recursive: true });
-            record({ action: 'mkdir', fromPath: null, toPath: toDirRel, status: 'done', reason: null });
+            (await record({ action: 'mkdir', fromPath: null, toPath: toDirRel, status: 'done', reason: null }));
           } catch (err) {
-            record({
+            (await record({
               action: 'mkdir',
               fromPath: null,
               toPath: toDirRel,
               status: 'failed',
               reason: messageOf(err),
-            });
+            }));
           }
         }
       }
@@ -173,13 +173,13 @@ export function executePlan(db: Db, input: ExecuteInput): ExecuteOutcome {
       // 只是"这条没得做了"，而且必须如实说出来，不能让 moved 数字骗人。
       if (!existsSync(fromAbs)) {
         skipped += 1;
-        record({
+        (await record({
           action: 'move',
           fromPath: m.fromRel,
           toPath: m.toRel,
           status: 'skipped',
           reason: '源文件已不存在（可能在预览之后被移动或删除了）。',
-        });
+        }));
         continue;
       }
 
@@ -201,13 +201,13 @@ export function executePlan(db: Db, input: ExecuteInput): ExecuteOutcome {
           // 理论上到不了这里（目标子树里的文件在展开时已被排除），
           // 但"移动到自己身上"是能想到的最坏结果之一，留一道显式的判断。
           skipped += 1;
-          record({
+          (await record({
             action: 'move',
             fromPath: m.fromRel,
             toPath: toDirRel === '' ? finalName : `${toDirRel}/${finalName}`,
             status: 'skipped',
             reason: '文件已经在这个位置了。',
-          });
+          }));
           continue;
         }
 
@@ -225,7 +225,7 @@ export function executePlan(db: Db, input: ExecuteInput): ExecuteOutcome {
         } catch {
           // 留空即可，理由见上。
         }
-        record({
+        (await record({
           action: 'move',
           fromPath: m.fromRel,
           toPath: toDirRel === '' ? finalName : `${toDirRel}/${finalName}`,
@@ -233,16 +233,16 @@ export function executePlan(db: Db, input: ExecuteInput): ExecuteOutcome {
           reason: note,
           size,
           mtimeMs,
-        });
+        }));
       } catch (err) {
         failedCount += 1;
-        record({
+        (await record({
           action: 'move',
           fromPath: m.fromRel,
           toPath: m.toRel,
           status: 'failed',
           reason: messageOf(err),
-        });
+        }));
       }
     }
   } catch (err) {
@@ -250,13 +250,13 @@ export function executePlan(db: Db, input: ExecuteInput): ExecuteOutcome {
     // 明细里如实记着移到哪了，人可以去核对；"自动撤销"要靠第二次移动，
     // 在半途崩溃的状态下做这件事只会扩大损坏面。
     const note = `执行过程中断：${messageOf(err)}`;
-    setPlanResult(db, planId, {
+    (await setPlanResult(db, planId, {
       status: 'failed',
       moved,
       failedCount,
       note,
       executedAt: new Date().toISOString(),
-    });
+    }));
     throw new AppError('internal', `整理执行中断：${messageOf(err)}`);
   }
 
@@ -267,20 +267,20 @@ export function executePlan(db: Db, input: ExecuteInput): ExecuteOutcome {
         ? `有 ${skipped} 个文件在取的时候已经不在了，其余已移动。`
         : null;
 
-  setPlanResult(db, planId, {
+  (await setPlanResult(db, planId, {
     status: 'executed',
     moved,
     failedCount,
     note,
     executedAt: new Date().toISOString(),
-  });
+  }));
 
   return { planId, moved, skipped, failedCount, actions };
 }
 
 /** 记一行"这份计划被拒了"，然后由调用方抛出。 */
-function recordRejected(db: Db, input: ExecuteInput, note: string): void {
-  insertPlan(db, {
+async function recordRejected(db: Db, input: ExecuteInput, note: string): Promise<void> {
+  (await insertPlan(db, {
     id: randomUUID(),
     assetId: input.assetId,
     datasetDir: input.datasetDir,
@@ -291,5 +291,5 @@ function recordRejected(db: Db, input: ExecuteInput, note: string): void {
     note,
     createdAt: new Date().toISOString(),
     createdBy: input.createdBy,
-  });
+  }));
 }

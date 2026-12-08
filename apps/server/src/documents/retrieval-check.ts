@@ -71,21 +71,21 @@ const baseCfg = loadConfig();
 const cfg = { ...baseCfg, dbPath: ':memory:', uploadDir };
 const { db } = openDb(':memory:');
 
-function insertDoc(id: string, material: string, title: string): void {
-  db.prepare(
+async function insertDoc(id: string, material: string, title: string): Promise<void> {
+  (await db.prepare(
     `INSERT INTO documents (id, material, title, source_path, content_hash, created_at)
      VALUES (?, ?, ?, NULL, ?, ?)`,
-  ).run(id, material, title, `hash-${id}`, NOW);
+  ).run(id, material, title, `hash-${id}`, NOW));
 }
 
-function insertChunk(
+async function insertChunk(
   id: string,
   docId: string,
   ordinal: number,
   text: string,
   opts: { page?: number | null; sectionPath?: readonly string[] } = {},
-): void {
-  db.prepare(
+): Promise<void> {
+  (await db.prepare(
     `INSERT INTO doc_chunks (id, doc_id, ordinal, text, text_seg, page, token_count, section_path)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
@@ -97,41 +97,41 @@ function insertChunk(
     opts.page ?? null,
     text.length,
     JSON.stringify(opts.sectionPath ?? []),
-  );
+  ));
 }
 
-function insertVector(chunkId: string, vec: readonly number[]): void {
-  db.prepare(
+async function insertVector(chunkId: string, vec: readonly number[]): Promise<void> {
+  (await db.prepare(
     `INSERT INTO chunk_embeddings (chunk_id, model, dim, vec, created_at)
      VALUES (?, ?, ?, ?, ?)`,
-  ).run(chunkId, MODEL, DIM, vecToBlob(Float32Array.from(vec)), NOW);
+  ).run(chunkId, MODEL, DIM, vecToBlob(Float32Array.from(vec)), NOW));
 }
 
 // ── 语料：101 条 paper 干扰 + 1 条 rule 目标 + 1 条 rule 无关 ──────────
-insertDoc('doc-paper', 'paper', '干扰：精密仪器外借流程');
-insertDoc('doc-rule', 'rule', '目标：精密仪器借用管理办法');
-insertDoc('doc-rule-other', 'rule', '无关：会议室预约说明');
+(await insertDoc('doc-paper', 'paper', '干扰：精密仪器外借流程'));
+(await insertDoc('doc-rule', 'rule', '目标：精密仪器借用管理办法'));
+(await insertDoc('doc-rule-other', 'rule', '无关：会议室预约说明'));
 // 一份**没有向量**的材料：用来验证"材料内缺向量"的提示按材料说，而不是按全库说。
-insertDoc('doc-sop', 'sop', '无向量：操作规程');
-insertChunk('sop-1', 'doc-sop', 0, '操作规程正文：取样前须核对标签。');
+(await insertDoc('doc-sop', 'sop', '无向量：操作规程'));
+(await insertChunk('sop-1', 'doc-sop', 0, '操作规程正文：取样前须核对标签。'));
 
 const distractorIds: string[] = [];
 for (let i = 0; i < 101; i += 1) {
   const id = `paper-${String(i).padStart(3, '0')}`;
-  insertChunk(
+  (await insertChunk(
     id,
     'doc-paper',
     i,
     `借用精密仪器需要办哪些手续？第 ${i + 1} 节从理论角度讨论这个问题的流程设计。`,
-  );
+  ));
   // 与查询向量完全相同：每条都比"换了说法的目标段"更相近。
-  insertVector(id, [1, 0, 0, 0, 0, 0, 0, 0]);
+  (await insertVector(id, [1, 0, 0, 0, 0, 0, 0, 0]));
   distractorIds.push(id);
 }
-insertChunk('rule-target', 'doc-rule', 0, `实验室规定：借用精密仪器须提前申请。${TARGET_QUERY_TEXT}`);
-insertVector('rule-target', [0.8, 0.6, 0, 0, 0, 0, 0, 0]);
-insertChunk('rule-other', 'doc-rule-other', 0, '会议室预约请提前一天登记。');
-insertVector('rule-other', [0, 1, 0, 0, 0, 0, 0, 0]);
+(await insertChunk('rule-target', 'doc-rule', 0, `实验室规定：借用精密仪器须提前申请。${TARGET_QUERY_TEXT}`));
+(await insertVector('rule-target', [0.8, 0.6, 0, 0, 0, 0, 0, 0]));
+(await insertChunk('rule-other', 'doc-rule-other', 0, '会议室预约请提前一天登记。'));
+(await insertVector('rule-other', [0, 1, 0, 0, 0, 0, 0, 0]));
 
 const queryVec = Float32Array.from([1, 0, 0, 0, 0, 0, 0, 0]);
 const ruleScope = new Set(['rule-target', 'rule-other']);
@@ -140,7 +140,7 @@ const ruleScope = new Set(['rule-target', 'rule-other']);
 console.log('候选范围 · 合成向量（零模型）：101 条干扰下的目标召回');
 
 {
-  const globalTop = rankChunksWithVector(db, MODEL, queryVec, 8);
+  const globalTop = (await rankChunksWithVector(db, MODEL, queryVec, 8));
   check('全库 Top8 恰好 8 条', globalTop.length === 8, `实际 ${globalTop.length}`);
   check(
     '全库 Top8 全部是干扰块（复现条件成立）',
@@ -157,17 +157,17 @@ console.log('候选范围 · 合成向量（零模型）：101 条干扰下的�
   const naiveFiltered = globalTop.filter((r) => ruleScope.has(r.chunkId));
   check('旧算法（先 TopN 后过滤）在 rule 范围下 0 命中', naiveFiltered.length === 0, `实际 ${naiveFiltered.length}`);
 
-  const scopedTop = rankChunksWithVector(db, MODEL, queryVec, 8, ruleScope);
+  const scopedTop = (await rankChunksWithVector(db, MODEL, queryVec, 8, ruleScope));
   check('范围前置后目标被召回', scopedTop.some((r) => r.chunkId === 'rule-target'));
   check('范围前置后目标排第一', scopedTop[0]?.chunkId === 'rule-target', scopedTop[0]?.chunkId ?? '（空）');
   check('范围内只返回 2 条（不会把范围外的块混进来）', scopedTop.length === 2, `实际 ${scopedTop.length}`);
 
-  const emptyScope = rankChunksWithVector(db, MODEL, queryVec, 8, new Set<string>());
+  const emptyScope = (await rankChunksWithVector(db, MODEL, queryVec, 8, new Set<string>()));
   check('空范围返回空（不是退回全库）', emptyScope.length === 0, `实际 ${emptyScope.length}`);
 
   let threw = '';
   try {
-    rankChunksWithVector(db, MODEL, Float32Array.from([1, 0, 0]), 8);
+    (await rankChunksWithVector(db, MODEL, Float32Array.from([1, 0, 0]), 8));
   } catch (err) {
     threw = err instanceof Error ? err.message : String(err);
   }
@@ -183,41 +183,41 @@ console.log('向量缓存：两个内存 SQLite 库的索引互不混用');
   const model = 'cache-isolation';
   const chunkId = 'shared-vector-id';
   const scope = new Set([chunkId]);
-  const write = (target: typeof db, value: number, at = NOW) => {
-    saveEmbeddings(target, model, [{ chunkId, vec: Float32Array.of(value, 0) }], 2, at);
+  const write = async (target: typeof db, value: number, at = NOW) => {
+    (await saveEmbeddings(target, model, [{ chunkId, vec: Float32Array.of(value, 0) }], 2, at));
   };
-  const rank = (target: typeof db) => rankChunksWithVector(target, model, [1, 0], 1, scope);
+  const rank = async (target: typeof db) => (await rankChunksWithVector(target, model, [1, 0], 1, scope));
   try {
     for (const target of [a, b]) {
-      target.prepare(
+      (await target.prepare(
         `INSERT INTO documents (id, material, title, content_hash, created_at) VALUES (?, ?, ?, ?, ?)`,
-      ).run('shared-doc', 'rule', '合成资料', 'shared-hash', NOW);
-      target.prepare(
+      ).run('shared-doc', 'rule', '合成资料', 'shared-hash', NOW));
+      (await target.prepare(
         `INSERT INTO doc_chunks
            (id, doc_id, ordinal, text, text_seg, page, token_count, section_path)
          VALUES (?, ?, ?, ?, ?, NULL, ?, ?)`,
-      ).run(chunkId, 'shared-doc', 0, '合成内容', '合成 内容', 4, '[]');
+      ).run(chunkId, 'shared-doc', 0, '合成内容', '合成 内容', 4, '[]'));
     }
-    write(a, 1);
-    write(b, -1);
+    (await write(a, 1));
+    (await write(b, -1));
 
-    const results = [a, b, b, a].map(rank);
+    const results = (await Promise.all([a, b, b, a].map(rank)));
     const scores = results.map((items) => items[0]?.score);
     check('同指纹的 A → B → B → A 只返回各自的向量',
       results.every((items) => items.length === 1 && items[0]?.chunkId === chunkId) &&
       scores.join(',') === '1,-1,-1,1', scores.join(','));
 
     // Same time and same row count: explicitly invalidating must re-read the updated vector.
-    write(a, -1);
+    (await write(a, -1));
     invalidateVectorCache();
-    check('显式失效后，同时间戳覆盖能读到更新后的向量', rank(a)[0]?.score === -1);
+    check('显式失效后，同时间戳覆盖能读到更新后的向量', (await rank(a))[0]?.score === -1);
 
-    write(a, 1, '2026-01-01T00:00:01.000Z');
-    check('同一连接的指纹变化仍自动刷新', rank(a)[0]?.score === 1);
+    (await write(a, 1, '2026-01-01T00:00:01.000Z'));
+    check('同一连接的指纹变化仍自动刷新', (await rank(a))[0]?.score === 1);
   } finally {
     invalidateVectorCache();
-    a.close();
-    b.close();
+    (await a.close());
+    (await b.close());
   }
 }
 
@@ -225,10 +225,10 @@ console.log('向量缓存：两个内存 SQLite 库的索引互不混用');
 console.log('向量计数：材料内的覆盖率必须按材料数');
 
 {
-  check('全局已建向量 = 103', countEmbeddings(db, MODEL) === 103, String(countEmbeddings(db, MODEL)));
-  check('rule 范围内已建向量 = 2', countEmbeddings(db, MODEL, 'rule') === 2, String(countEmbeddings(db, MODEL, 'rule')));
-  check('paper 范围内已建向量 = 101', countEmbeddings(db, MODEL, 'paper') === 101, String(countEmbeddings(db, MODEL, 'paper')));
-  check('sop 范围内已建向量 = 0', countEmbeddings(db, MODEL, 'sop') === 0, String(countEmbeddings(db, MODEL, 'sop')));
+  check('全局已建向量 = 103', (await countEmbeddings(db, MODEL)) === 103, String((await countEmbeddings(db, MODEL))));
+  check('rule 范围内已建向量 = 2', (await countEmbeddings(db, MODEL, 'rule')) === 2, String((await countEmbeddings(db, MODEL, 'rule'))));
+  check('paper 范围内已建向量 = 101', (await countEmbeddings(db, MODEL, 'paper')) === 101, String((await countEmbeddings(db, MODEL, 'paper'))));
+  check('sop 范围内已建向量 = 0', (await countEmbeddings(db, MODEL, 'sop')) === 0, String((await countEmbeddings(db, MODEL, 'sop'))));
 }
 
 // ── 3. 关键词路径与降级提示（真实 searchDocuments，零模型）──────────
@@ -348,9 +348,9 @@ async function runLive(): Promise<{
       consentConfirmedBy: null,
     });
     await ingestDocument(liveDb, cfg, up.documentId);
-    const row = liveDb
+    const row = (await liveDb
       .prepare('SELECT COUNT(*) AS n FROM doc_chunks WHERE doc_id = ?')
-      .get(up.documentId) as unknown as { n: number };
+      .get(up.documentId)) as unknown as { n: number };
     return { docId: up.documentId, chunks: row.n };
   };
 
@@ -387,16 +387,16 @@ async function runLive(): Promise<{
 // ── O1 邻近上下文：只取同页/同章节的紧邻块 ────────────────────────
 console.log('\nO1 邻近上下文（同页 / 同章节）');
 
-insertDoc('doc-neighbor', 'rule', '邻近块测试：同章节');
-insertChunk('nb-0', 'doc-neighbor', 0, '第一节第一段：背景说明。', { sectionPath: ['1 背景'] });
-insertChunk('nb-1', 'doc-neighbor', 1, '第一节第二段：命中块。', { sectionPath: ['1 背景'] });
-insertChunk('nb-2', 'doc-neighbor', 2, '第二节第一段：换了章节。', { sectionPath: ['2 方法'] });
-insertChunk('nb-3', 'doc-neighbor', 3, '第二节第二段：同章节的下一块。', { sectionPath: ['2 方法'] });
+(await insertDoc('doc-neighbor', 'rule', '邻近块测试：同章节'));
+(await insertChunk('nb-0', 'doc-neighbor', 0, '第一节第一段：背景说明。', { sectionPath: ['1 背景'] }));
+(await insertChunk('nb-1', 'doc-neighbor', 1, '第一节第二段：命中块。', { sectionPath: ['1 背景'] }));
+(await insertChunk('nb-2', 'doc-neighbor', 2, '第二节第一段：换了章节。', { sectionPath: ['2 方法'] }));
+(await insertChunk('nb-3', 'doc-neighbor', 3, '第二节第二段：同章节的下一块。', { sectionPath: ['2 方法'] }));
 
-const sameSectionNeighbors = loadNeighborChunks(db, [
+const sameSectionNeighbors = (await loadNeighborChunks(db, [
   { chunkId: 'nb-1', documentId: 'doc-neighbor' },
   { chunkId: 'nb-2', documentId: 'doc-neighbor' },
-]);
+]));
 const nb1 = sameSectionNeighbors.get('nb-1') ?? [];
 const nb2 = sameSectionNeighbors.get('nb-2') ?? [];
 check('同章节前一块被取到', nb1.some((c) => c.chunkId === 'nb-0' && c.relation === 'previous'));
@@ -404,27 +404,27 @@ check('跨章节的紧邻块不被取到', !nb1.some((c) => c.chunkId === 'nb-2'
 check('上下文不重复收录命中块本身', !nb2.some((c) => c.chunkId === 'nb-1'));
 check('同章节后一块被取到', nb2.some((c) => c.chunkId === 'nb-3' && c.relation === 'next'));
 
-insertDoc('doc-page', 'rule', '邻近块测试：同页');
-insertChunk('pg-0', 'doc-page', 0, '第 7 页第一段。', { page: 7, sectionPath: ['A'] });
-insertChunk('pg-1', 'doc-page', 1, '第 7 页第二段。', { page: 7, sectionPath: ['B'] });
-insertChunk('pg-2', 'doc-page', 2, '第 8 页第一段。', { page: 8, sectionPath: ['C'] });
-const pageNeighbors = loadNeighborChunks(db, [{ chunkId: 'pg-1', documentId: 'doc-page' }]);
+(await insertDoc('doc-page', 'rule', '邻近块测试：同页'));
+(await insertChunk('pg-0', 'doc-page', 0, '第 7 页第一段。', { page: 7, sectionPath: ['A'] }));
+(await insertChunk('pg-1', 'doc-page', 1, '第 7 页第二段。', { page: 7, sectionPath: ['B'] }));
+(await insertChunk('pg-2', 'doc-page', 2, '第 8 页第一段。', { page: 8, sectionPath: ['C'] }));
+const pageNeighbors = (await loadNeighborChunks(db, [{ chunkId: 'pg-1', documentId: 'doc-page' }]));
 const pg1 = pageNeighbors.get('pg-1') ?? [];
 check('同页但不同章节不作为上下文', !pg1.some((c) => c.chunkId === 'pg-0'));
 check('跨页块不作为上下文', !pg1.some((c) => c.chunkId === 'pg-2'));
 
-insertDoc('doc-page-only', 'rule', '邻近块测试：无章节页');
-insertChunk('po-0', 'doc-page-only', 0, '同页无标题第一段。', { page: 7 });
-insertChunk('po-1', 'doc-page-only', 1, '同页无标题第二段。', { page: 7 });
-const pageOnly = loadNeighborChunks(db, [{ chunkId: 'po-1', documentId: 'doc-page-only' }]);
+(await insertDoc('doc-page-only', 'rule', '邻近块测试：无章节页'));
+(await insertChunk('po-0', 'doc-page-only', 0, '同页无标题第一段。', { page: 7 }));
+(await insertChunk('po-1', 'doc-page-only', 1, '同页无标题第二段。', { page: 7 }));
+const pageOnly = (await loadNeighborChunks(db, [{ chunkId: 'po-1', documentId: 'doc-page-only' }]));
 check('无章节信息时同页可补上下文', (pageOnly.get('po-1') ?? []).some((c) => c.chunkId === 'po-0'));
 
-insertDoc('doc-none', 'rule', '邻近块测试：不同页不同章节');
-insertChunk('nn-0', 'doc-none', 0, '第一页。', { page: 1, sectionPath: ['A'] });
-insertChunk('nn-1', 'doc-none', 1, '第二页。', { page: 2, sectionPath: ['B'] });
-const noneNeighbors = loadNeighborChunks(db, [{ chunkId: 'nn-1', documentId: 'doc-none' }]);
+(await insertDoc('doc-none', 'rule', '邻近块测试：不同页不同章节'));
+(await insertChunk('nn-0', 'doc-none', 0, '第一页。', { page: 1, sectionPath: ['A'] }));
+(await insertChunk('nn-1', 'doc-none', 1, '第二页。', { page: 2, sectionPath: ['B'] }));
+const noneNeighbors = (await loadNeighborChunks(db, [{ chunkId: 'nn-1', documentId: 'doc-none' }]));
 check('既不同页也不同章节 → 不附上下文', (noneNeighbors.get('nn-1') ?? []).length === 0);
-check('空命中不产生上下文', loadNeighborChunks(db, []).size === 0);
+check('空命中不产生上下文', (await loadNeighborChunks(db, [])).size === 0);
 
 // 走一遍真实的 retrieve 工具：上下文必须出现在 tool 结果里，但**不能**进证据池。
 const pool = new EvidencePool();

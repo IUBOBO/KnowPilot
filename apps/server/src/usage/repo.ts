@@ -46,8 +46,8 @@ export interface NewUsageEvent {
   createdAt: string;
 }
 
-export function insertUsageEvent(db: Db, event: NewUsageEvent): void {
-  db.prepare(
+export async function insertUsageEvent(db: Db, event: NewUsageEvent): Promise<void> {
+  (await db.prepare(
     `INSERT INTO usage_events (
        event_id, run_id, user_id, model, purpose,
        input_tokens, output_tokens, cache_read, cache_creation,
@@ -66,7 +66,7 @@ export function insertUsageEvent(db: Db, event: NewUsageEvent): void {
     event.costUsd,
     event.durationMs,
     event.createdAt,
-  );
+  ));
 }
 
 /**
@@ -98,10 +98,10 @@ interface TotalsRow {
 
 const TOTALS_SELECT = `
   SELECT COUNT(*)                        AS calls,
-         COALESCE(SUM(input_tokens), 0)  AS input_tokens,
-         COALESCE(SUM(output_tokens), 0) AS output_tokens,
-         COALESCE(SUM(cache_read), 0)    AS cache_read,
-         COALESCE(SUM(cache_creation), 0) AS cache_creation,
+         CAST(COALESCE(SUM(input_tokens), 0) AS BIGINT)  AS input_tokens,
+         CAST(COALESCE(SUM(output_tokens), 0) AS BIGINT) AS output_tokens,
+         CAST(COALESCE(SUM(cache_read), 0) AS BIGINT)    AS cache_read,
+         CAST(COALESCE(SUM(cache_creation), 0) AS BIGINT) AS cache_creation,
          COALESCE(SUM(cost_usd), 0)      AS cost_usd
   FROM usage_events`;
 
@@ -117,19 +117,19 @@ function toTotals(row: TotalsRow): UsageTotals {
 }
 
 /** 某一次运行（run）的用量合计。对账用：它应当与 ask_records 里那一行完全相等。 */
-export function sumUsageForRun(db: Db, runId: string): UsageTotals {
-  const row = db
+export async function sumUsageForRun(db: Db, runId: string): Promise<UsageTotals> {
+  const row = (await db
     .prepare(`${TOTALS_SELECT} WHERE run_id = ?`)
-    .get(runId) as unknown as TotalsRow;
+    .get(runId)) as unknown as TotalsRow;
   return toTotals(row);
 }
 
 /** 全库合计。`since`（ISO 时间串）可限定起始时间。 */
-export function sumUsageTotal(db: Db, since?: string): UsageTotals {
+export async function sumUsageTotal(db: Db, since?: string): Promise<UsageTotals> {
   const row =
     since === undefined
-      ? (db.prepare(TOTALS_SELECT).get() as unknown as TotalsRow)
-      : (db.prepare(`${TOTALS_SELECT} WHERE created_at >= ?`).get(since) as unknown as TotalsRow);
+      ? ((await db.prepare(TOTALS_SELECT).get()) as unknown as TotalsRow)
+      : ((await db.prepare(`${TOTALS_SELECT} WHERE created_at >= ?`).get(since)) as unknown as TotalsRow);
   return toTotals(row);
 }
 
@@ -140,13 +140,13 @@ export function sumUsageTotal(db: Db, since?: string): UsageTotals {
  *   （`usage_events.user_id` 为 NULL），所以"我的合计"会**小于**全库合计。
  *   这是对的：那些调用不是这个人做的，把它们算进来就是替他记账。
  */
-export function sumUsageForUser(db: Db, userId: string, since?: string): UsageTotals {
+export async function sumUsageForUser(db: Db, userId: string, since?: string): Promise<UsageTotals> {
   const row =
     since === undefined
-      ? (db.prepare(`${TOTALS_SELECT} WHERE user_id = ?`).get(userId) as unknown as TotalsRow)
-      : (db
+      ? ((await db.prepare(`${TOTALS_SELECT} WHERE user_id = ?`).get(userId)) as unknown as TotalsRow)
+      : ((await db
           .prepare(`${TOTALS_SELECT} WHERE user_id = ? AND created_at >= ?`)
-          .get(userId, since) as unknown as TotalsRow);
+          .get(userId, since)) as unknown as TotalsRow);
   return toTotals(row);
 }
 
@@ -170,24 +170,24 @@ interface RunTotalsRow extends TotalsRow {
  * 排序按 `last_at` 而不是 `first_at`：一次问答的调用跨几分钟，
  * 按开始时间排会让"刚开始的长问答"永远压在最上面。
  */
-export function listUsageByRun(db: Db, limit: number): UsageRunTotals[] {
-  const rows = db
+export async function listUsageByRun(db: Db, limit: number): Promise<UsageRunTotals[]> {
+  const rows = (await db
     .prepare(
       `SELECT run_id,
               MIN(created_at) AS first_at,
               MAX(created_at) AS last_at,
               COUNT(*)                        AS calls,
-              COALESCE(SUM(input_tokens), 0)  AS input_tokens,
-              COALESCE(SUM(output_tokens), 0) AS output_tokens,
-              COALESCE(SUM(cache_read), 0)    AS cache_read,
-              COALESCE(SUM(cache_creation), 0) AS cache_creation,
+              CAST(COALESCE(SUM(input_tokens), 0) AS BIGINT)  AS input_tokens,
+              CAST(COALESCE(SUM(output_tokens), 0) AS BIGINT) AS output_tokens,
+              CAST(COALESCE(SUM(cache_read), 0) AS BIGINT)    AS cache_read,
+              CAST(COALESCE(SUM(cache_creation), 0) AS BIGINT) AS cache_creation,
               COALESCE(SUM(cost_usd), 0)      AS cost_usd
        FROM usage_events
        GROUP BY run_id
        ORDER BY last_at DESC
        LIMIT ?`,
     )
-    .all(limit) as unknown as RunTotalsRow[];
+    .all(limit)) as unknown as RunTotalsRow[];
   return rows.map((row) => ({
     ...toTotals(row),
     runId: row.run_id,
@@ -220,27 +220,27 @@ export interface UsageByUser {
  *   写 `ORDER BY cost_usd` 依赖 SQLite"别名优先"的取值顺序 —— 换成表达式就
  *   没有歧义，读的人也不用去查这条规则。
  */
-export function sumUsageByUser(db: Db, since?: string): UsageByUser[] {
+export async function sumUsageByUser(db: Db, since?: string): Promise<UsageByUser[]> {
   const where = since === undefined ? '' : 'WHERE e.created_at >= ?';
-  const rows = db
+  const rows = (await db
     .prepare(
       `SELECT e.user_id                     AS user_id,
               u.display_name                AS display_name,
               COUNT(*)                      AS calls,
-              COALESCE(SUM(e.input_tokens), 0)  AS input_tokens,
-              COALESCE(SUM(e.output_tokens), 0) AS output_tokens,
-              COALESCE(SUM(e.cache_read), 0)    AS cache_read,
-              COALESCE(SUM(e.cache_creation), 0) AS cache_creation,
+              CAST(COALESCE(SUM(e.input_tokens), 0) AS BIGINT)  AS input_tokens,
+              CAST(COALESCE(SUM(e.output_tokens), 0) AS BIGINT) AS output_tokens,
+              CAST(COALESCE(SUM(e.cache_read), 0) AS BIGINT)    AS cache_read,
+              CAST(COALESCE(SUM(e.cache_creation), 0) AS BIGINT) AS cache_creation,
               COALESCE(SUM(e.cost_usd), 0)      AS cost_usd
          FROM usage_events e
          LEFT JOIN users u ON u.id = e.user_id
          ${where}
-        GROUP BY e.user_id
+        GROUP BY e.user_id, u.display_name
         ORDER BY COALESCE(SUM(e.cost_usd), 0) DESC,
                  COUNT(*) DESC,
                  e.user_id ASC`,
     )
-    .all(...(since === undefined ? [] : [since])) as unknown as (TotalsRow & {
+    .all(...(since === undefined ? [] : [since]))) as unknown as (TotalsRow & {
     user_id: string | null;
     display_name: string | null;
   })[];
@@ -282,14 +282,14 @@ export interface UsageByDay {
  *   单实验室的用量流水是几百到几千行，全取出来在 JS 里累加是瞬时的 ——
  *   换来的是"归日"这件事只有一个真相。
  */
-export function listUsageByLocalDay(db: Db, since?: string): UsageByDay[] {
+export async function listUsageByLocalDay(db: Db, since?: string): Promise<UsageByDay[]> {
   const where = since === undefined ? '' : 'WHERE created_at >= ?';
-  const rows = db
+  const rows = (await db
     .prepare(
       `SELECT created_at, input_tokens, output_tokens, cache_read, cache_creation, cost_usd
          FROM usage_events ${where}`,
     )
-    .all(...(since === undefined ? [] : [since])) as unknown as {
+    .all(...(since === undefined ? [] : [since]))) as unknown as {
     created_at: string;
     input_tokens: number | null;
     output_tokens: number | null;

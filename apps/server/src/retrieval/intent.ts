@@ -1,0 +1,9 @@
+import type {RagIntent} from '@knowpilot/shared';
+export function inferRagIntent(query:string):RagIntent{
+ if(/(?:多少|数量|统计|几位|几人|count|how many)/iu.test(query)&&/专利|人员|投稿|台账|数据集|patent|submission/iu.test(query))return 'records';
+ if(/(?:所有|全部|每一|逐条|all\s+(?:documents|policies|requirements)|exhaustive)/iu.test(query))return 'exhaustive';
+ if(/(?:比较|对比|差异|compare|comparison|versus|\bvs\b)/iu.test(query))return 'comparison';
+ if(/(?:总结|综述|摘要|通读|全文|summari[sz]e|summary|full\s+(?:paper|document))/iu.test(query))return 'document_summary';
+ return 'fact';
+}
+export const requestsFullCoverage=(query:string)=>/(?:所有|全部|每一|逐条|通读|全文|full\s+(?:paper|document)|exhaustive)/iu.test(query);

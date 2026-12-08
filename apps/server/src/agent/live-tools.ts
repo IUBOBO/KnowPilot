@@ -139,12 +139,12 @@ export function createPeopleTool(db: Db, pool: EvidencePool, user: AuthUser): Ag
     parameters: PeopleParams,
     execute: async (_id, params) => {
       const offset = params.record_id === undefined ? (params.offset ?? 0) : 0;
-      const page = queryLedger(db, {
+      const page = (await queryLedger(db, {
         type: 'M-PERSON', keyword: params.keyword, limit: params.limit ?? DEFAULT_LIMIT, offset,
         ...(params.record_id === undefined ? {} : { recordId: params.record_id }),
         ...linkedPerson(params),
         ...(params.status ? { status: params.status } : {}),
-      }, { user }, new Date().toISOString());
+      }, { user }, new Date().toISOString()));
       return recordPage(pool, page.records, page.matched, offset);
     },
   };
@@ -158,14 +158,14 @@ export function createPatentsTool(db: Db, pool: EvidencePool, user: AuthUser): A
     parameters: PatentParams,
     execute: async (_id, params) => {
       const offset = params.record_id === undefined ? (params.offset ?? 0) : 0;
-      const page = queryLedger(db, {
+      const page = (await queryLedger(db, {
         type: 'M-PATENT', keyword: params.keyword, limit: params.limit ?? DEFAULT_LIMIT, offset,
         ...(params.record_id === undefined ? {} : { recordId: params.record_id }),
         ...linkedPerson(params),
         filter: params.milestone ?? 'all',
         ...(params.registrant ? { registrant: params.registrant } : {}),
         ...(params.year === undefined ? {} : { year: params.year }),
-      }, { user }, new Date().toISOString());
+      }, { user }, new Date().toISOString()));
       return recordPage(pool, page.records, page.matched, offset);
     },
   };
@@ -179,11 +179,11 @@ export function createThesesTool(db: Db, pool: EvidencePool, user: AuthUser): Ag
     parameters: ThesisParams,
     execute: async (_id, params) => {
       const offset = params.record_id === undefined ? (params.offset ?? 0) : 0;
-      const page = queryLedger(db, {
+      const page = (await queryLedger(db, {
         type: 'M-THESIS', keyword: params.keyword, limit: params.limit ?? DEFAULT_LIMIT, offset,
         ...(params.record_id === undefined ? {} : { recordId: params.record_id }),
         ...linkedPerson(params),
-      }, { user }, new Date().toISOString());
+      }, { user }, new Date().toISOString()));
       return recordPage(pool, page.records, page.matched, offset);
     },
   };
@@ -282,12 +282,12 @@ export function createSubmissionsTool(
       const now = deps.now ?? ((): Date => new Date());
       const queryTime = now().toISOString();
       const offset = params.record_id === undefined ? (params.offset ?? 0) : 0;
-      const { records, matched } = queryLedger(deps.db, {
+      const { records, matched } = (await queryLedger(deps.db, {
         type: 'M-SUBMIT', keyword: params.keyword, status: params.status, limit: params.limit ?? DEFAULT_LIMIT, offset,
         ...(params.record_id === undefined ? {} : { recordId: params.record_id }),
         ...(params.year === undefined ? {} : { year: params.year }),
         ...linkedPerson(params),
-      }, { submission: deps.scope }, queryTime);
+      }, { submission: deps.scope }, queryTime));
 
       if (matched === 0) {
         return {
@@ -338,8 +338,8 @@ export function createDatasetTool(
       const limit = params.limit ?? DEFAULT_LIMIT;
 
       const offset = params.offset ?? 0;
-      const items = searchCodeAssets(deps.db, { keyword: params.keyword, limit, offset });
-      const matched = countMatchingCodeAssets(deps.db, params.keyword);
+      const items = (await searchCodeAssets(deps.db, { keyword: params.keyword, limit, offset }));
+      const matched = (await countMatchingCodeAssets(deps.db, params.keyword));
       if (matched === 0) {
         return {
           content: [
@@ -358,10 +358,10 @@ export function createDatasetTool(
       // "同一批里前后结论不一致"（见 code/check.ts 的说明）。
       const roots = probeRoots(deps.config.codeRoots);
 
-      return recordPage(deps.pool, items.map((asset) => {
+      return recordPage(deps.pool, (await Promise.all(items.map(async (asset) => {
         const probe = checkAsset(asset.location, asset.host, roots);
         const fields = assetFields(asset, probe);
-        const doc = asset.documentationId ? getDocumentFile(deps.db, asset.documentationId) : null;
+        const doc = asset.documentationId ? (await getDocumentFile(deps.db, asset.documentationId)) : null;
         if (doc) fields.push({ label: '关联说明文档', value: doc.title });
         return {
           recordType: 'M-CODE',
@@ -371,7 +371,7 @@ export function createDatasetTool(
           recordUpdatedAt: asset.updatedAt,
           fields,
         };
-      }), matched, offset);
+      }))), matched, offset);
     },
   };
 }

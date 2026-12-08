@@ -175,6 +175,7 @@ export interface IngestReport {
 export type DocumentIngestStatus = 'QUEUED' | 'PROCESSING' | 'INDEXING' | 'COMPLETED' | 'FAILED';
 
 export interface DocumentIngestJob {
+  parse?:{requestId:string;state:string;message?:string};
   jobId: string;
   documentId: string;
   fileName: string;
@@ -272,13 +273,16 @@ export interface ChunkContextResponse {
   };
   /** 被引用的那一块 */
   chunk: ChunkView;
+  /** Reading context is independent of retrieval chunks; absent in older responses. */
+  readingContext?:{scope:'page'|'section'|'nearby'|'archived';complete:boolean;totalChunks:number};
   /**
-   * 当前文档**同页**的块，按 ordinal 升序，含被引块自己。
+     * 当前文档同页或同节的块，按 ordinal 升序，含被引块自己。
    *
    * 为什么要带上邻居：只显示被引的那一块时，用户看到的是一个孤立片段，
    * 无法确认"它的上下文是不是这个意思"——而核对上下文恰恰是点进原文的全部目的。
    *
-   * 无页码或历史片段只返回被引块。历史索引版本无法确认同页邻块来自同一次修订。
+     * 无页码时扩展本节/相邻上下文，最多25块，是否完整见readingContext。
+     * 历史片段只返回被引块，避免混入其他修订的邻块。
    */
   siblings: readonly ChunkView[];
 }

@@ -9,6 +9,7 @@
  *      需要在这里合成为一个和业务错误同形状的对象，页面才不用写两套分支。
  */
 import type { ApiErrorBody, AskStreamEvent, ErrorCode } from '@knowpilot/shared';
+import {workspaceHeaders,workspaceSignal} from './workspace-selection.ts';
 
 /** 带结构化错误体的异常。页面捕获它就能直接渲染后端给的标题与建议。 */
 export class ApiError extends Error {
@@ -88,7 +89,7 @@ async function request<T>(path: string, init?: RequestInit, opts?: RequestOption
     // 是 'same-origin' —— 开发期前端在 5173、后端在 3000，走 Vite 代理时
     // 算同源所以碰巧能过；一旦部署成前后端不同源，默认值就会静默丢掉
     // Set-Cookie，症状是"登录成功但下一个请求仍然 401"。
-    res = await fetch(path, { credentials: 'include', ...init });
+    res = await fetch(path, { credentials: 'include', ...init,...(path.startsWith('/api/v2/')?{cache:'no-store' as const}:{}),headers:{...workspaceHeaders(path),...Object.fromEntries(new Headers(init?.headers))},signal:workspaceSignal(init?.signal) });
   } catch (err) {
     // AbortError 是我们自己主动取消的（组件卸载、发起了新请求），不是故障，
     // 原样抛出交给调用方忽略。把它显示成"无法连接后端"会误导用户。
@@ -160,6 +161,7 @@ export function apiUploadForm<T>(
     const xhr = new XMLHttpRequest();
     const abort = () => xhr.abort();
     xhr.open('POST', path);
+    for(const [key,value] of Object.entries(workspaceHeaders(path)))xhr.setRequestHeader(key,value);
     xhr.withCredentials = true;
     xhr.timeout = 10 * 60_000;
     xhr.upload.onprogress = (event) => {
@@ -188,6 +190,13 @@ export function apiPost<T>(path: string, body: unknown, signal?: AbortSignal): P
     body: JSON.stringify(body),
     ...(signal !== undefined ? { signal } : {}),
   });
+}
+
+/** Downloads retain the active workspace and protocol just like JSON requests. */
+export async function apiDownload(path:string,fileName:string):Promise<void>{
+ const response=await fetch(path,{credentials:'same-origin',cache:'no-store',headers:workspaceHeaders(path),signal:workspaceSignal()});
+ if(!response.ok){await decodeResponse(await response.text(),response.status,response.headers.get('x-request-id'));return;}
+ const url=URL.createObjectURL(await response.blob());const link=document.createElement('a');link.href=url;link.download=fileName;link.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 
 /**
@@ -261,18 +270,20 @@ export async function apiPostSse(
   body: unknown,
   onEvent: (event: AskStreamEvent) => void,
   signal?: AbortSignal,
+  analysisThreadId?: string,
 ): Promise<void> {
   let res: Response;
   try {
     res = await fetch(path, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      headers: { ...workspaceHeaders(path),'Content-Type': 'application/json', Accept: 'text/event-stream',
+        ...(analysisThreadId ? {'X-KnowPilot-Analysis-Thread':analysisThreadId} : {}) },
       body: JSON.stringify(body),
       // 这条是**独立**的 fetch，不是 request() 那条，所以 credentials 与
       // 下面那个 401 分支都得各写一遍 —— 漏掉任何一处，鉴权一开，
       // 问答链路会以"无法连接后端"这种毫不相干的报错形式挂掉。
       credentials: 'include',
-      ...(signal !== undefined ? { signal } : {}),
+      signal:workspaceSignal(signal),
     });
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err;

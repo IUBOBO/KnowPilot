@@ -14,11 +14,11 @@ export function offlineConfig(root: string): AppConfig {
   };
 }
 
-export function seedMaterials(db: Db): void {
+export async function seedMaterials(db: Db): Promise<void> {
   for (const doc of MATERIALS) {
-    db.prepare(`INSERT INTO documents(id,title,material,status,content_hash,created_at,index_version)
-      VALUES(?,?,'paper','ready',?,'2026-12-04T00:00:00Z',?)`).run(doc.id, doc.title, doc.id, Number(doc.version));
-    db.prepare(`INSERT INTO doc_chunks(id,doc_id,ordinal,text,text_seg,page,section_path,token_count)
-      VALUES(?,?,0,?,?,?,?,?)`).run(doc.id + ':0', doc.id, doc.text, segmentForIndex(doc.text), doc.page, JSON.stringify([doc.section]), doc.text.length);
+    (await db.prepare(`INSERT INTO documents(id,title,material,status,content_hash,created_at,index_version)
+      VALUES(?,?,'paper','ready',?,'2026-12-04T00:00:00Z',?)`).run(doc.id, doc.title, doc.id, Number(doc.version)));
+    (await db.prepare(`INSERT INTO doc_chunks(id,doc_id,ordinal,text,text_seg,page,section_path,token_count)
+      VALUES(?,?,0,?,?,?,?,?)`).run(doc.id + ':0', doc.id, doc.text, segmentForIndex(doc.text), doc.page, JSON.stringify([doc.section]), doc.text.length));
   }
 }

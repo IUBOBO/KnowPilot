@@ -12,7 +12,7 @@
  * 重叠对向量检索才有价值，那属于单元 7：届时在 embedding 层做滑窗，
  * 块本身仍然不重叠。
  */
-import { isCjk } from '@knowpilot/shared';
+import { isCjk,DEFAULT_CHUNK_CONFIG,type ChunkConfig } from '@knowpilot/shared';
 import { renderTableText, type ParsedBlock, type ParsedTable } from './extract.ts';
 
 export interface DocumentChunk {
@@ -36,15 +36,12 @@ export interface DocumentChunk {
  *   同一个数字套两种语言，必然一边切太碎、一边超长。
  *   实测中文样本平均每页 497 字，600 字的上限意味着「大半页一块」，与版面对齐。
  */
-const MAX_CHARS_CJK = 600;
-const MAX_CHARS_LATIN = 1200;
 
 /**
  * 小于这个长度的块会被并掉。
  * 为什么需要：块不跨页，页面末尾常剩下很短的一截（半句话或一个孤零零的小标题），
  * 单独成块只会稀释检索结果，不如并进相邻块。
  */
-const MIN_CHUNK_CHARS = 80;
 
 const SENTENCE_SEGMENTER = new Intl.Segmenter('zh', { granularity: 'sentence' });
 const SOFT_BREAK = /[，,：:、；;\s]/u;
@@ -60,10 +57,9 @@ const PARAGRAPH_SEP = '\n\n';
  * 这与本项目「引用要能看懂」的目标直接冲突。BGE-M3 能处理 8192 token，
  * 2000 字仍在安全范围内；超过 2000 字的表才按行拆，且每块重复表头。
  */
-const MAX_TABLE_CHARS = 2000;
 
-export function chunkDocument(blocks: readonly ParsedBlock[]): DocumentChunk[] {
-  const maxChars = isCjkDominant(blocks) ? MAX_CHARS_CJK : MAX_CHARS_LATIN;
+export function chunkDocument(blocks: readonly ParsedBlock[],config:ChunkConfig=DEFAULT_CHUNK_CONFIG): DocumentChunk[] {
+  const maxChars = isCjkDominant(blocks) ? config.cjkMaxChars : config.latinMaxChars;
   const drafts: Draft[] = [];
   let current: Draft | null = null;
 
@@ -78,7 +74,7 @@ export function chunkDocument(blocks: readonly ParsedBlock[]): DocumentChunk[] {
         drafts.push(current);
         current = null;
       }
-      for (const table of splitOversizedTable(normalized.table)) {
+      for (const table of splitOversizedTable(normalized.table,config.tableMaxChars)) {
         drafts.push({
           page: normalized.page,
           atomic: true,
@@ -118,7 +114,7 @@ export function chunkDocument(blocks: readonly ParsedBlock[]): DocumentChunk[] {
   }
   if (current !== null) drafts.push(current);
 
-  return absorbTinyChunks(drafts, maxChars).map((draft, ordinal) => {
+  return absorbTinyChunks(drafts, maxChars,config.minChars).map((draft, ordinal) => {
     const text = draft.blocks.map((b) => b.text).join(PARAGRAPH_SEP);
     const first = draft.blocks[0];
     return {
@@ -144,9 +140,9 @@ interface Draft {
  * 这是「整表不拆散」唯一的例外，且只在表格超过 MAX_TABLE_CHARS 时发生。
  * 拆的时候必须重复表头 —— 一块没有表头的数字行，对检索和阅读都是废的。
  */
-function splitOversizedTable(table: ParsedTable): ParsedTable[] {
+function splitOversizedTable(table: ParsedTable,tableMaxChars:number): ParsedTable[] {
   const whole = renderTableText(table);
-  if (whole.length <= MAX_TABLE_CHARS || table.rows.length <= 1) return [table];
+  if (whole.length <= tableMaxChars || table.rows.length <= 1) return [table];
 
   const width = Math.max(1, table.headers.length, ...table.rows.map((row) => row.length));
   const rowLine = (row: readonly string[]): string =>
@@ -169,7 +165,7 @@ function splitOversizedTable(table: ParsedTable): ParsedTable[] {
 
   for (const row of table.rows) {
     const line = rowLine(row);
-    if (rows.length > 0 && length + 1 + line.length > MAX_TABLE_CHARS) flush();
+    if (rows.length > 0 && length + 1 + line.length > tableMaxChars) flush();
     rows.push([...row]);
     length += 1 + line.length;
   }
@@ -202,7 +198,7 @@ function draftLength(draft: Draft): number {
  *   向前并才能让标题落在块首；只剩无处可去时才向后并。
  * 合并只在同页内进行，否则就破坏了"块不跨页"。
  */
-function absorbTinyChunks(drafts: readonly Draft[], maxChars: number): Draft[] {
+function absorbTinyChunks(drafts: readonly Draft[], maxChars: number,minChars:number): Draft[] {
   const forward: Draft[] = [];
   for (let i = 0; i < drafts.length; i += 1) {
     const draft = drafts[i];
@@ -210,7 +206,7 @@ function absorbTinyChunks(drafts: readonly Draft[], maxChars: number): Draft[] {
     const next = drafts[i + 1];
     if (
       draft.atomic !== true &&
-      draftLength(draft) < MIN_CHUNK_CHARS &&
+      draftLength(draft) < minChars &&
       next !== undefined &&
       next.atomic !== true &&
       next.page === draft.page &&
@@ -230,7 +226,7 @@ function absorbTinyChunks(drafts: readonly Draft[], maxChars: number): Draft[] {
       previous !== undefined &&
       draft.atomic !== true &&
       previous.atomic !== true &&
-      draftLength(draft) < MIN_CHUNK_CHARS &&
+      draftLength(draft) < minChars &&
       previous.page === draft.page &&
       sameDraftSection(previous, draft) &&
       draftLength(previous) + PARAGRAPH_SEP.length + draftLength(draft) <= maxChars

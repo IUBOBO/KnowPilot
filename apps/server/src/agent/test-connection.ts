@@ -98,7 +98,7 @@ export async function testModelConnection(
   deps: TestConnectionDeps,
   input: TestModelConnectionRequest,
 ): Promise<TestModelConnectionResponse> {
-  const effective = resolveModelSettings(deps.db, deps.config);
+  const effective = (await resolveModelSettings(deps.db, deps.config));
   const catalog = catalogEntries(deps.models);
   const inCatalog = (id: string): boolean => catalog.some((m) => m.id === id);
 

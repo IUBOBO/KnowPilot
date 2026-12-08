@@ -54,19 +54,19 @@ check('向量输入保留可逐字引用的正文', indexed.endsWith('温度保�
 
 const { db } = openDb(':memory:');
 const now = '2026-10-24T00:00:00.000Z';
-function add(id: string, material: string, text: string): void {
-  db.prepare('INSERT INTO documents (id, material, title, content_hash, created_at) VALUES (?, ?, ?, ?, ?)')
-    .run(`doc-${id}`, material, `演示 ${id}`, `hash-${id}`, now);
-  db.prepare('INSERT INTO doc_chunks (id, doc_id, ordinal, text, text_seg, token_count) VALUES (?, ?, 0, ?, ?, ?)')
-    .run(id, `doc-${id}`, text, segmentForIndex(text), text.length);
+async function add(id: string, material: string, text: string): Promise<void> {
+  (await db.prepare('INSERT INTO documents (id, material, title, content_hash, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(`doc-${id}`, material, `演示 ${id}`, `hash-${id}`, now));
+  (await db.prepare('INSERT INTO doc_chunks (id, doc_id, ordinal, text, text_seg, token_count) VALUES (?, ?, 0, ?, ?, ?)')
+    .run(id, `doc-${id}`, text, segmentForIndex(text), text.length));
 }
-add('target', 'rule', '借用精密仪器，须提前填写申请单并经负责人批准。');
-add('generic', 'rule', '本方法介绍常规统计步骤。');
-add('other-material', 'paper', '精密仪器的理论分析不涉及借用申请。');
+(await add('target', 'rule', '借用精密仪器，须提前填写申请单并经负责人批准。'));
+(await add('generic', 'rule', '本方法介绍常规统计步骤。'));
+(await add('other-material', 'paper', '精密仪器的理论分析不涉及借用申请。'));
 const cfg = { ...loadConfig(), embedModelDir: '__model_absent_for_quality_check__' };
 const query = '精密仪器借用申请方法是什么';
-const oldExactCount = db.prepare('SELECT COUNT(*) AS n FROM doc_chunks_fts WHERE doc_chunks_fts MATCH ?')
-  .get(buildMatchQuery(query)) as { n: number };
+const oldExactCount = (await db.prepare('SELECT COUNT(*) AS n FROM doc_chunks_fts WHERE doc_chunks_fts MATCH ?')
+  .get(buildMatchQuery(query))) as { n: number };
 check('旧整句短语在词序变化时零命中（复现）', oldExactCount.n === 0);
 const result = await searchDocuments(db, cfg, { query, mode: 'keyword', limit: 8, material: 'rule' });
 check('词序变化时能召回目标', result.hits[0]?.chunkId === 'target');
@@ -76,14 +76,14 @@ const exact = await searchDocuments(db, cfg, { query: '精密仪器', mode: 'key
 check('短语精确查询仍可用', exact.hits.some((hit) => hit.chunkId === 'target'));
 const escaped = await searchDocuments(db, cfg, { query: '精密仪器" OR *', mode: 'keyword', limit: 8 });
 check('特殊字符不会破坏 FTS 查询', Array.isArray(escaped.hits));
-add('named-paper', 'paper', '该方法采用了对照实验并分析结果。');
-db.prepare('UPDATE documents SET title = ? WHERE id = ?').run('南京大学学报', 'doc-named-paper');
-add('title-distractor', 'rule', '南京大学学报介绍了其它研究方法。');
+(await add('named-paper', 'paper', '该方法采用了对照实验并分析结果。'));
+(await db.prepare('UPDATE documents SET title = ? WHERE id = ?').run('南京大学学报', 'doc-named-paper'));
+(await add('title-distractor', 'rule', '南京大学学报介绍了其它研究方法。'));
 const named = await searchDocuments(db, cfg, {
   query: '南京大学学报用了什么方法', mode: 'keyword', limit: 8,
 });
 check('明确提到文档名时标题相关块排在正文提及块前', named.hits[0]?.chunkId === 'named-paper');
-add('marker-distractor', 'knowledge', '这是一条含有草案专用标记的对照资料。');
+(await add('marker-distractor', 'knowledge', '这是一条含有草案专用标记的对照资料。'));
 const marker = await searchDocuments(db, cfg, {
   query: '待确认草案专用标记丁戊己', mode: 'keyword', limit: 8,
 });
@@ -91,25 +91,25 @@ check('完整标记词不被宽松词匹配误报', marker.hits.length === 0);
 
 // Pipeline versions do not identify a document revision. Old chunks can share the same page and pipeline version
 // even if they were removed on different reindex operations.
-add('live-same-index', 'sop', '修订 C 当前正文。');
-db.prepare('UPDATE documents SET index_version = ? WHERE id = ?').run(INDEX_VERSION, 'doc-live-same-index');
-db.prepare('UPDATE doc_chunks SET page = 1 WHERE id = ?').run('live-same-index');
-db.prepare(`INSERT INTO doc_chunks (id, doc_id, ordinal, text, text_seg, page, token_count)
+(await add('live-same-index', 'sop', '修订 C 当前正文。'));
+(await db.prepare('UPDATE documents SET index_version = ? WHERE id = ?').run(INDEX_VERSION, 'doc-live-same-index'));
+(await db.prepare('UPDATE doc_chunks SET page = 1 WHERE id = ?').run('live-same-index'));
+(await db.prepare(`INSERT INTO doc_chunks (id, doc_id, ordinal, text, text_seg, page, token_count)
   VALUES (?, ?, 1, ?, ?, 1, ?)`).run(
   'live-same-index-neighbor', 'doc-live-same-index', '修订 C 当前邻块。', '', 12,
-);
+));
 const insertArchive = db.prepare(`INSERT INTO archived_doc_chunks
   (id, doc_id, ordinal, text, page, index_version, doc_title, material, archived_at)
   VALUES (?, 'doc-live-same-index', 0, ?, 1, ?, '演示多次修订', 'sop', ?)`);
-insertArchive.run('old-same-index-a', '修订 A 历史正文。', INDEX_VERSION, '2026-10-23T00:00:00.000Z');
-insertArchive.run('old-same-index-b', '修订 B 历史正文。', INDEX_VERSION, '2026-10-24T00:00:00.000Z');
-const firstRevision = getChunkContext(db, 'old-same-index-a');
-const secondRevision = getChunkContext(db, 'old-same-index-b');
+(await insertArchive.run('old-same-index-a', '修订 A 历史正文。', INDEX_VERSION, '2026-10-23T00:00:00.000Z'));
+(await insertArchive.run('old-same-index-b', '修订 B 历史正文。', INDEX_VERSION, '2026-10-24T00:00:00.000Z'));
+const firstRevision = (await getChunkContext(db, 'old-same-index-a'));
+const secondRevision = (await getChunkContext(db, 'old-same-index-b'));
 check('同页同索引版本的多次历史修订各自独立',
   firstRevision?.sourceVersion === String(INDEX_VERSION) && secondRevision?.sourceVersion === String(INDEX_VERSION) &&
   firstRevision.chunk.text === '修订 A 历史正文。' && firstRevision.siblings.map((item) => item.id).join(',') === 'old-same-index-a' &&
   secondRevision.chunk.text === '修订 B 历史正文。' && secondRevision.siblings.map((item) => item.id).join(',') === 'old-same-index-b');
-const liveRevision = getChunkContext(db, 'live-same-index');
+const liveRevision = (await getChunkContext(db, 'live-same-index'));
 check('当前修订保留可验证的同页上下文',
   liveRevision?.siblings.map((item) => item.id).join(',') === 'live-same-index,live-same-index-neighbor');
 
@@ -126,23 +126,23 @@ try {
   check('跳级标题后同级标题保持并列', siblingBody?.sectionPath.join('/') === '总则/并列标题');
   const first = '# 采集\n采样前核对标签。\n\n# 保存\n样品应在低温条件下保存。';
   writeFileSync(file, first, 'utf8');
-  db.prepare('INSERT INTO documents (id, material, title, source_path, content_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .run('doc-reindex', 'sop', '样品操作规程', file, 'hash-reindex', now);
+  (await db.prepare('INSERT INTO documents (id, material, title, source_path, content_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run('doc-reindex', 'sop', '样品操作规程', file, 'hash-reindex', now));
   await ingestDocument(db, cfg, 'doc-reindex');
-  const ids = (): { id: string; text: string }[] => db.prepare(
+  const ids = async (): Promise<{ id: string; text: string }[]> => (await db.prepare(
     'SELECT id, text FROM doc_chunks WHERE doc_id = ? ORDER BY ordinal',
-  ).all('doc-reindex') as { id: string; text: string }[];
-  const before = ids();
+  ).all('doc-reindex')) as { id: string; text: string }[];
+  const before = (await ids());
   await ingestDocument(db, cfg, 'doc-reindex');
-  const same = ids();
+  const same = (await ids());
   check('同一原件重建保持块 id', before.length === same.length && before.every((row, i) => row.id === same[i]?.id));
   writeFileSync(file, first.replace('低温条件下', '恒定低温环境中'), 'utf8');
   await ingestDocument(db, cfg, 'doc-reindex');
-  const changed = ids();
+  const changed = (await ids());
   check('修改一节后未变章节沿用 id', before[0]?.id === changed[0]?.id);
   check('修改一节后变动章节换 id', before[1]?.id !== changed[1]?.id);
-  const current = changed[1] === undefined ? null : getChunkContext(db, changed[1].id);
-  const archived = before[1] === undefined ? null : getChunkContext(db, before[1].id);
+  const current = changed[1] === undefined ? null : (await getChunkContext(db, changed[1].id));
+  const archived = before[1] === undefined ? null : (await getChunkContext(db, before[1].id));
   check('当前与历史原文均返回实际来源版本',
     current?.sourceVersion === String(INDEX_VERSION) && current.archivedIndexVersion === undefined &&
     archived?.sourceVersion === String(INDEX_VERSION));
@@ -150,22 +150,22 @@ try {
     archived?.archivedIndexVersion === INDEX_VERSION && archived.chunk.text.includes('低温条件下'));
   const oldSearch = await searchDocuments(db, cfg, { query: '低温条件下', mode: 'keyword', limit: 8 });
   check('历史原文不混入当前检索', !oldSearch.hits.some((hit) => hit.chunkId === before[1]?.id));
-  db.prepare('INSERT INTO chunk_embeddings (chunk_id, model, dim, vec, created_at) VALUES (?, ?, ?, ?, ?)')
-    .run(changed[0]!.id, embeddingModelKey(cfg), 1, Buffer.alloc(4), now);
+  (await db.prepare('INSERT INTO chunk_embeddings (chunk_id, model, dim, vec, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(changed[0]!.id, embeddingModelKey(cfg), 1, Buffer.alloc(4), now));
   let refused = false;
   try {
     await ingestDocument(db, cfg, 'doc-reindex');
   } catch {
     refused = true;
   }
-  check('模型不可用时不覆盖已有向量索引', refused && ids().every((row, i) => row.id === changed[i]?.id));
-  db.prepare('DELETE FROM documents WHERE id = ?').run('doc-reindex');
+  check('模型不可用时不覆盖已有向量索引', refused && (await ids()).every((row, i) => row.id === changed[i]?.id));
+  (await db.prepare('DELETE FROM documents WHERE id = ?').run('doc-reindex'));
   check('撤下文档时历史片段同步删除',
-    before[1] !== undefined && getChunkContext(db, before[1].id) === null);
+    before[1] !== undefined && (await getChunkContext(db, before[1].id)) === null);
 } finally {
   rmSync(tempRoot, { recursive: true, force: true });
 }
-db.close();
+(await db.close());
 
 console.log(`\n检索质量回归：${passed} 通过，${failed} 失败`);
 if (failed > 0) process.exitCode = 1;

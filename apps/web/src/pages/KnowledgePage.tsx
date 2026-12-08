@@ -58,7 +58,7 @@ function needsDraftReview(entry: KnowledgeEntry): boolean {
  * 【为什么导师也看不到别人的 `proposed`】草案是作者还没决定要不要的东西，
  *   摊给审核者等于替他做决定。审核者要看的是已提交的 `conflicted`（在知识审核页）。
  */
-export function KnowledgePage() {
+export function KnowledgePage({embedded=false}:{embedded?:boolean}={}) {
   const { user, can } = useAuth();
   const toast = useToast();
 
@@ -327,7 +327,7 @@ export function KnowledgePage() {
   return (
     <>
       <div className="page-head knowledge-page-head">
-        <PageTitle icon="capture">知识沉淀</PageTitle>
+        {embedded?<h2>经验与记录</h2>:<PageTitle icon="capture">经验与记录</PageTitle>}
         <div className="knowledge-page-actions">
           <Link to="/knowledge/notes">研究笔记</Link>
           <button type="button" className="btn-primary" onClick={() => setNewDraftOpen(true)}>记一条知识</button>
@@ -638,7 +638,7 @@ function EntryRow({
       <p className="kb-entry-body">{entry.content}</p>
       <DraftSource entry={entry} />
       <DraftEvidenceNotice entry={entry} />
-      {entry.status === 'conflicted' && <p className="kb-status-line">通过审核后入库。{can('knowledge.review') && <> <Link to="/admin/review">去知识审核</Link></>}</p>}
+      {entry.status === 'conflicted' && <p className="kb-status-line">通过审核后入库。{can('knowledge.review') && <> <Link to="/drafts?tab=conflicts">去知识审核</Link></>}</p>}
       {entry.status === 'active' && reason && <p className="kb-status-line">本次冲突检测未完成，详情见「来源与记录」。</p>}
       {entry.status === 'proposed' && confirmProblem && (!awaitingEvidence || !confirmProblem.message.includes('仍需补充原文依据')) &&
         <div className="notice warn kb-entry-confirm-problem">

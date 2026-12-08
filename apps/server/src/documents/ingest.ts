@@ -1,4 +1,8 @@
+import {PgDatabase} from '../db/pg-database.ts';
+import {workspaceRagProfile} from '../retrieval/profile.ts';
+import { withWriteTransaction } from '../db/index.ts';
 import { resolveDocumentSource } from './source-path.ts';
+import { stageDocumentSource } from './sync-source.ts';
 /**
  * 入库流水线：解析 → 切块 → 建索引 → 改状态。
  *
@@ -38,15 +42,15 @@ import { rankingText } from './ranking-text.ts';
 import { invalidateVectorCache, saveEmbeddings } from './vector.ts';
 
 interface Publication {
-  validate: () => void;
-  finish: () => void;
+  validate: () => void | Promise<void>;
+  finish: () => void | Promise<void>;
   staged?: { upload: PreparedDocumentUpload; original: StagedDocumentOriginal };
 }
 
 interface BackgroundIngest {
   lease: DocumentIngestLease;
-  indexing: () => void;
-  complete: (report: IngestReport) => void;
+  indexing: () => void | Promise<void>;
+  complete: (report: IngestReport) => void | Promise<void>;
 }
 
 export async function ingestDocument(
@@ -57,10 +61,10 @@ export async function ingestDocument(
   background?: BackgroundIngest,
 ): Promise<IngestReport> {
   if (publication?.staged !== undefined || background !== undefined) {
-    return runIngest(db, cfg, documentId, publication, background?.lease, background);
+    return (runIngest(db, cfg, documentId, publication, background?.lease, background));
   }
-  const lease = acquireDirectIngestLease(db, documentId);
-  return withDocumentIngestLease(lease, () => runIngest(db, cfg, documentId, publication, lease));
+  const lease = (await acquireDirectIngestLease(db, documentId));
+  return (await withDocumentIngestLease(lease, async () => (runIngest(db, cfg, documentId, publication, lease))));
 }
 
 async function runIngest(
@@ -71,10 +75,11 @@ async function runIngest(
   lease: DocumentIngestLease | undefined,
   background?: BackgroundIngest,
 ): Promise<IngestReport> {
+  if(db instanceof PgDatabase&&!publication?.staged&&((await workspaceRagProfile(db))==='rag-v2'||(await db.postgres.query('SELECT id FROM platform_sources WHERE id=$1 AND active_parse_id IS NOT NULL',[documentId])).length))throw new AppError('invalid_argument','请使用文档解析与分块先生成候选，确认后再替换正式索引。',{httpStatus:409});
   const model = embeddingModelKey(cfg);
   const staged = publication?.staged;
   const prepared = staged?.upload;
-  const row = staged === undefined ? findById(db, documentId, model) : {
+  const row = staged === undefined ? (await findById(db, documentId, model)) : {
     source_path: staged.original.path, title: staged.upload.title, file_name: staged.upload.fileName,
     material: staged.upload.material, index_version: INDEX_VERSION,
   };
@@ -90,7 +95,7 @@ async function runIngest(
 
   if (!existsSync(absPath)) {
     const note = `原件不在磁盘上：${row.source_path}。请重新上传这份文件。`;
-    if (prepared === undefined) markFailed(db, documentId, note, lease);
+    if (prepared === undefined) (await markFailed(db, documentId, note, lease));
     throw new AppError('invalid_argument', background === undefined ? note : '原件已丢失，请重新上传这份文件后重试。');
   }
 
@@ -105,10 +110,10 @@ async function runIngest(
     // 这样他过半小时回来看到的是"这份文件损坏"，而不是一个空白的 failed。
     if (background !== undefined && err instanceof AppError) {
       const note = err.message.replaceAll(basename(absPath), '上传的原件');
-      markFailed(db, documentId, note, lease);
+      (await markFailed(db, documentId, note, lease));
       throw new AppError(err.code, note, { cause: err });
     }
-    if (prepared === undefined) markFailed(db, documentId, err instanceof AppError ? err.message : '解析失败。', lease);
+    if (prepared === undefined) (await markFailed(db, documentId, err instanceof AppError ? err.message : '解析失败。', lease));
     throw err;
   }
 
@@ -120,7 +125,7 @@ async function runIngest(
     // 不抛错：文档确实传上来了，只是没有可检索的内容（典型是扫描件）。
     // 抛错会让用户以为"上传失败"，而他要做的是改用 OCR 或换一份文件。
     const note = warnings[0] ?? '这份文件没有提取到任何可检索的文字。';
-    if (prepared === undefined) markFailed(db, documentId, note, lease);
+    if (prepared === undefined) (await markFailed(db, documentId, note, lease));
     return {
       blockCount: parsed.blocks.length,
       headingCount,
@@ -139,16 +144,16 @@ async function runIngest(
 
   // 未变的原文沿用块 id，让这些 /chunk/:id 和旧答案引用继续可达。
   // 变了的块仍必须换 id，不能把旧 id 指向内容不同的证据。
-  const oldRows = db.prepare(
+  const oldRows = (await db.prepare(
     'SELECT id, ordinal, text, page, section_path FROM doc_chunks WHERE doc_id = ? ORDER BY ordinal',
-  ).all(documentId) as unknown as {
+  ).all(documentId)) as unknown as {
     id: string; ordinal: number; text: string; page: number | null; section_path: string | null;
   }[];
-  const oldVectorCount = (db.prepare(
+  const oldVectorCount = ((await db.prepare(
     `SELECT COUNT(*) AS n FROM chunk_embeddings e
        JOIN doc_chunks c ON c.id = e.chunk_id
       WHERE c.doc_id = ? AND e.model = ?`,
-  ).get(documentId, model) as { n: number }).n;
+  ).get(documentId, model)) as { n: number }).n;
   const oldIds = new Map<string, string[]>();
   for (const old of oldRows) {
     const key = JSON.stringify([old.text, old.page, old.section_path ?? '[]']);
@@ -165,8 +170,8 @@ async function runIngest(
   // 这是整条流水线最慢的一步（一次模型推理十几毫秒，几百个块就是十几秒），
   // 放进事务里会让整个数据库的写锁被占住十几秒，期间别处的写入全部排队。
   // 而且它算错了不会损坏数据 —— 失败就把向量整个跳过，块照常入库。
-  lease?.validate();
-  background?.indexing();
+  (await lease?.validate());
+  await background?.indexing();
   const vectors = await embedChunks(
     cfg,
     chunks.map((c) => rankingText(title, c.sectionPath, c.text)),
@@ -189,34 +194,30 @@ async function runIngest(
 
   // 块与状态必须一起生效：只写块不改状态，文档会永远停在 uploaded；
   // 只改状态不写块，就会"状态 ready 但搜不到"—— 两种半成品都极难排查。
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    lease?.validate();
-    publication?.validate();
+  try { await withWriteTransaction(db, async () => {
+    (await lease?.validate());
+    await publication?.validate();
     if (staged !== undefined) {
-      if (findByContentHash(db, staged.upload.contentHash, model) !== undefined) {
+      if ((await findByContentHash(db, staged.upload.contentHash, model)) !== undefined) {
         throw new AppError('invalid_argument', '相同内容已在另一个确认中处理。请重试。', { httpStatus: 409 });
       }
-      staged.upload.insert(db, staged.original.finalSourcePath);
+      await staged.upload.insert(db, staged.original.finalSourcePath);
     }
     const kept = new Set(chunkIds);
     const archive = db.prepare(
-      `INSERT OR IGNORE INTO archived_doc_chunks
-         (id, doc_id, ordinal, text, page, section_path, index_version,
-          doc_title, material, file_name, archived_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      "INSERT INTO archived_doc_chunks\n         (id, doc_id, ordinal, text, page, section_path, index_version,\n          doc_title, material, file_name, archived_at)\n       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
     );
     const archivedAt = new Date().toISOString();
     for (const old of oldRows) {
       if (kept.has(old.id)) continue;
-      archive.run(
+      (await archive.run(
         old.id, documentId, old.ordinal, old.text, old.page, old.section_path,
         row.index_version, row.title, row.material, row.file_name, archivedAt,
-      );
+      ));
     }
     // 重跑索引时先清旧块，保证幂等（块数不会翻倍）。
     // 向量由外键 ON DELETE CASCADE 跟着一起删，不会留下孤儿行。
-    db.prepare('DELETE FROM doc_chunks WHERE doc_id = ?').run(documentId);
+    (await db.prepare('DELETE FROM doc_chunks WHERE doc_id = ?').run(documentId));
 
     const insert = db.prepare(
       `INSERT INTO doc_chunks
@@ -227,7 +228,7 @@ async function runIngest(
       const chunk = chunks[i];
       const chunkId = chunkIds[i];
       if (chunk === undefined || chunkId === undefined) continue;
-      insert.run(
+      (await insert.run(
         chunkId,
         documentId,
         chunk.ordinal,
@@ -238,20 +239,20 @@ async function runIngest(
         chunk.page,
         chunk.tokenCount,
         JSON.stringify(chunk.sectionPath),
-      );
+      ));
     }
 
     if (vectors !== null) {
-      saveEmbeddings(
+      (await saveEmbeddings(
         db,
         model,
         chunkIds.map((chunkId, i) => ({ chunkId, vec: vectors[i] ?? new Float32Array(EMBED_DIM) })),
         EMBED_DIM,
         new Date().toISOString(),
-      );
+      ));
     }
 
-    db.prepare(
+    (await db.prepare(
       `UPDATE documents
           SET status = ?, ingest_note = ?, title = ?, index_version = ?
         WHERE id = ?`,
@@ -261,15 +262,16 @@ async function runIngest(
       title,
       INDEX_VERSION,
       documentId,
-    );
-    publication?.finish();
-    if (background !== undefined) background.complete(report);
-    else if (lease !== undefined) finishDirectIngestJob(db, documentId, report);
+    ));
+    await stageDocumentSource(db,cfg,documentId);
+    await publication?.finish();
+    if (background !== undefined) await background.complete(report);
+    else if (lease !== undefined) (await finishDirectIngestJob(db, documentId, report));
     staged?.original.promote();
-    db.exec('COMMIT');
-  } catch (err) {
+
+  }); } catch (err) {
     try {
-      db.exec('ROLLBACK');
+
     } finally {
       staged?.original.rollbackPromotion();
     }
@@ -308,14 +310,10 @@ async function embedChunks(
   }
 }
 
-function markFailed(db: Db, documentId: string, note: string, lease: DocumentIngestLease | undefined): void {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    lease?.validate();
-    db.prepare("UPDATE documents SET status = 'failed', ingest_note = ? WHERE id = ?").run(note, documentId);
-    db.exec('COMMIT');
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
+async function markFailed(db: Db, documentId: string, note: string, lease: DocumentIngestLease | undefined): Promise<void> {
+  await withWriteTransaction(db, async () => {
+    (await lease?.validate());
+    (await db.prepare("UPDATE documents SET status = 'failed', ingest_note = ? WHERE id = ?").run(note, documentId));
+
+  });
 }

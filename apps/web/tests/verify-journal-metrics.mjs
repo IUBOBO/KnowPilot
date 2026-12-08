@@ -39,8 +39,12 @@ restored.close();
 const {db,migration}=openDb(oldPath);
 assert.equal(migration.fromVersion,56);
 const deps=fixtureDeps(db,root), ids=await seedGrowth(deps,'Synthetic-Test-Only-2026');
-const app=createApp({...deps,schemaVersion:migration.toVersion,startedAt:Date.now()});
-const tokens=Object.fromEntries(['admin','lin'].map(key=>[key,createSession(db,{userId:ids[key],now:new Date(),idleDays:1,maxDays:1,ip:null,userAgent:null}).token]));
+const app=await createApp({...deps,schemaVersion:migration.toVersion,startedAt:Date.now()});
+const tokens = {};
+for (const key of ['admin','lin']) {
+  const session = await createSession(db,{userId:ids[key],now:new Date(),idleDays:1,maxDays:1,ip:null,userAgent:null});
+  tokens[key] = session.token;
+}
 async function api(path,method='GET',body,actor='admin'){
   return app.request('/api/v1/'+path,{method,headers:{cookie:SESSION_COOKIE+'='+tokens[actor],'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
 }
@@ -87,7 +91,7 @@ try {
     assert.equal(reprintedImpactCandidate([{...legacy,sourceUrl:'https://example.test'}],2025),null);
     assert.equal(reprintedImpactCandidate([legacy],2024),null);
   }
-  insertSubmission(db,{title:'Synthetic Forest Survey',journalId:'fixture',status:'under_review',submittedAt:null,notes:null,userId:ids.admin,submissionNumber:'S-001'},new Date().toISOString());
+  await insertSubmission(db,{title:'Synthetic Forest Survey',journalId:'fixture',status:'under_review',submittedAt:null,notes:null,userId:ids.admin,submissionNumber:'S-001'},new Date().toISOString());
   const {items}=await (await api('submissions')).json();
   assert.equal(items.find(i=>i.title==='Synthetic Forest Survey').journalDetail.rankings.length,7);
   console.log('PASS v56 restore copy, upgrade, access rules, annual JIF zero/missing, name/ISSN/abbreviation, categories and source preservation');

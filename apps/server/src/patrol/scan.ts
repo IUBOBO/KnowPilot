@@ -1,3 +1,4 @@
+import { withWriteTransaction } from '../db/index.ts';
 /**
  * 巡检引擎：判定"哪些投稿超期了"，并把结论对账成待办。
  *
@@ -109,14 +110,14 @@ export function evaluateOverdue(
  *   所以顺序不能反。整个对账是一个事务：中途失败就完全回滚，
  *   不会留下"旧的消了、新的没建"这种中间态（那会让一条真实超期静静消失）。
  */
-export function reconcile(db: Db, now: Date): PatrolRunSummary {
+export async function reconcile(db: Db, now: Date): Promise<PatrolRunSummary> {
   const nowIso = now.toISOString();
 
   const rules = new Map<string, PatrolRuleView>(
-    listRules(db).map((r) => [r.status, { thresholdDays: r.thresholdDays, enabled: r.enabled }]),
+    (await listRules(db)).map((r) => [r.status, { thresholdDays: r.thresholdDays, enabled: r.enabled }]),
   );
-  const hits = evaluateOverdue(listPatrolSubmissionInputs(db), rules, now);
-  const live = listLiveTasks(db);
+  const hits = evaluateOverdue((await listPatrolSubmissionInputs(db)), rules, now);
+  const live = (await listLiveTasks(db));
 
   const hitByTarget = new Map(hits.map((h) => [h.submissionId, h]));
   // 一条投稿至多一个活待办（数据库唯一索引保证），所以 target → task 是确定的。
@@ -125,13 +126,12 @@ export function reconcile(db: Db, now: Date): PatrolRunSummary {
   let created = 0;
   let resolved = 0;
 
-  db.exec('BEGIN');
-  try {
+  await withWriteTransaction(db, async () => {
     // 规则 1 + 2 的后半段：不再命中，或命中了但版本已变 → 消解。
     for (const t of live) {
       const hit = hitByTarget.get(t.targetId);
       if (hit === undefined || hit.observedUpdatedAt !== t.observedUpdatedAt) {
-        resolvePatrolTask(db, t.id, nowIso);
+        (await resolvePatrolTask(db, t.id, nowIso));
         resolved += 1;
       }
     }
@@ -140,7 +140,7 @@ export function reconcile(db: Db, now: Date): PatrolRunSummary {
     for (const h of hits) {
       const t = liveByTarget.get(h.submissionId);
       if (t !== undefined && t.observedUpdatedAt === h.observedUpdatedAt) continue;
-      insertPatrolTask(
+      (await insertPatrolTask(
         db,
         {
           targetId: h.submissionId,
@@ -150,15 +150,12 @@ export function reconcile(db: Db, now: Date): PatrolRunSummary {
           observedUpdatedAt: h.observedUpdatedAt,
         },
         nowIso,
-      );
+      ));
       created += 1;
     }
 
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
 
-  return { created, resolved, stillOpen: countOpenTasks(db), at: nowIso };
+  });
+
+  return { created, resolved, stillOpen: (await countOpenTasks(db)), at: nowIso };
 }

@@ -64,97 +64,97 @@ export function registerGrowthRoutes(
     c.header('Cache-Control', 'private, no-store');
     await next();
   });
-  app.get(people, (c) => c.json(peopleFor(db, user(c))));
-  app.post(root + '/preview', async (c) => c.json(previewImport(d, user(c), await body(c))));
+  app.get(people, async (c) => c.json((await peopleFor(db, user(c)))));
+  app.post(root + '/preview', async (c) => c.json((await previewImport(d, user(c), await body(c)))));
   app.post(root + '/import', async (c) => {
     const u = user(c);
-    return c.json(confirmImport(d, u, await body(c), (id, v) => authorize(d, u, id, v)));
+    return c.json((await confirmImport(d, u, await body(c), async (id, v) => (await authorize(d, u, id, v)))));
   });
-  app.get(p, (c) => {
+  app.get(p, async (c) => {
     const u = user(c),
-      subject = personFor(db, u, person(c)),
-      entries = readEntries(db, subject.id, { user: u, access: subject.access });
-    const owner = db.prepare('SELECT user_id FROM people WHERE id=?').get(subject.id)?.user_id;
+      subject = (await personFor(db, u, person(c))),
+      entries = (await readEntries(db, subject.id, { user: u, access: subject.access }));
+    const owner = (await db.prepare('SELECT user_id FROM people WHERE id=?').get(subject.id))?.user_id;
     // Admin access is confined to the archive projection. Older workspaces retain
     // their own access rules, so their action URLs aren't offered through this view.
     const adminArchive = subject.access === 'admin';
     const historyViewer = adminArchive && typeof owner === 'string' ? owner : u.id;
-    const legacy = owner ? listTaskSubjects(db, historyViewer).filter((s) => s.owner === owner) : [];
-    const past = legacy
-      .flatMap((s) => {
-        const h = researchHistory(db, s.groupId, s.owner, historyViewer);
+    const legacy = owner ? (await listTaskSubjects(db, historyViewer)).filter((s) => s.owner === owner) : [];
+    const past = (await Promise.all(legacy
+      .map(async (s) => {
+        const h = (await researchHistory(db, s.groupId, s.owner, historyViewer));
         const events = new Map(h.sources.map((e) => [e.id, e]));
         return h.timeline.flatMap((key) => {
           const e = events.get(key);
           if (!e || !['feedback', 'record', 'progress'].includes(e.kind)) return [];
           return [adminArchive ? { ...e, href: null } : e];
         });
-      })
+      }))).flat()
       .sort((a, b) => b.at.localeCompare(a.at));
     return c.json({
       person: subject,
-      version: currentVersion(db, subject.id),
+      version: (await currentVersion(db, subject.id)),
       entries,
-      conditions: conditions(db, u, subject, entries),
+      conditions: (await conditions(db, u, subject, entries)),
       legacy,
       past,
     } satisfies GrowthRecordView);
   });
-  app.get(p + '/recorders', (c) => c.json(recorderOptions(db, user(c), person(c))));
+  app.get(p + '/recorders', async (c) => c.json((await recorderOptions(db, user(c), person(c)))));
   app.post(p + '/recorders', async (c) => {
-    setRecorder(db, user(c), person(c), await body(c));
+    (await setRecorder(db, user(c), person(c), await body(c)));
     return c.json({ ok: true });
   });
   app.post(rec, async (c) =>
-    c.json(changeEntry(db, user(c), person(c), c.req.param('entry')!, await body(c))),
+    c.json((await changeEntry(db, user(c), person(c), c.req.param('entry')!, await body(c)))),
   );
   app.post(rec + '/responses', limit, async (c) => {
     const data = await c.req.formData();
     return c.json(
-      respond(
+      (await respond(
         db,
         user(c),
         person(c),
         c.req.param('entry')!,
         data.get('text'),
         await smallFile(data.get('file')),
-      ),
+      )),
     );
   });
-  app.post(rec + '/responses/:response/withdraw', (c) => {
-    withdrawResponse(db, user(c), person(c), c.req.param('entry')!, c.req.param('response')!);
+  app.post(rec + '/responses/:response/withdraw', async (c) => {
+    (await withdrawResponse(db, user(c), person(c), c.req.param('entry')!, c.req.param('response')!));
     return c.json({ ok: true });
   });
-  function accessibleFile(c: Context<Env>, withdraw: boolean) {
+  async function accessibleFile(c: Context<Env>, withdraw: boolean) {
     const u = user(c),
       id = person(c),
       key = c.req.param('file')!;
-    const f = resolveFile(db, u, id, key);
-    if (f.response_id === null && !worksFor(db, u, id).some((w) => w.proof?.id === key)) absent();
-    return withdraw ? resolveFile(db, u, id, key, true) : f;
+    const f = (await resolveFile(db, u, id, key));
+    if (f.response_id === null && !(await worksFor(db, u, id)).some((w) => w.proof?.id === key)) absent();
+    return withdraw ? (await resolveFile(db, u, id, key, true)) : f;
   }
-  app.get(file, (c) => {
-    const f = accessibleFile(c, false);
+  app.get(file, async (c) => {
+    const f = (await accessibleFile(c, false));
     c.header('Content-Type', 'application/octet-stream');
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent(String(f.name)));
     return c.body(new Uint8Array(f.body as Uint8Array));
   });
-  app.post(file + '/withdraw', (c) => {
-    withWriteTransaction(db, () => accessibleFile(c, true));
+  app.post(file + '/withdraw', async (c) => {
+    (await withWriteTransaction(db, async () => (await accessibleFile(c, true))));
     return c.json({ ok: true });
   });
-  app.get(p + '/works', (c) => {
+  app.get(p + '/works', async (c) => {
     const u = user(c),
       id = person(c);
-    personFor(db, u, id);
+    (await personFor(db, u, id));
     const term = c.req.query('q')?.trim();
     if (!term || term.length > 300) invalid('请填写成果标题关键词。');
-    return c.json(worksFor(db, u, id, term));
+    return c.json((await worksFor(db, u, id, term)));
   });
   app.post(p + '/proof', limit, async (c) => {
     const data = await c.req.formData();
-    setProof(
+    (await setProof(
       db,
       user(c),
       person(c),
@@ -163,27 +163,27 @@ export function registerGrowthRoutes(
       String(data.get('rank') ?? ''),
       await smallFile(data.get('file')),
       String(data.get('linkTitle') ?? ''),
-    );
+    ));
     return c.json({ ok: true });
   });
   app.post(p + '/program', async (c) => {
-    setProgram(db, user(c), person(c), await body(c));
+    (await setProgram(db, user(c), person(c), await body(c)));
     return c.json({ ok: true });
   });
   app.post(p + '/direction', async (c) => {
-    saveDirection(db, user(c), person(c), await body(c));
+    (await saveDirection(db, user(c), person(c), await body(c)));
     return c.json({ ok: true });
   });
-  app.get(p + '/advice', (c) => c.json(adviceView(d, user(c), person(c))));
+  app.get(p + '/advice', async (c) => c.json((await adviceView(d, user(c), person(c)))));
   app.post(p + '/advice/:version/generate', async (c) => {
     const b = await body(c);
     if (b.consent !== true || typeof b.digest !== 'string') invalid('请先核对并授权本次材料。');
     const key = b.digest;
-    withWriteTransaction(db, () => authorize(d, user(c), person(c), version(c), key));
+    (await withWriteTransaction(db, async () => (await authorize(d, user(c), person(c), version(c), key))));
     return c.json({ ok: true });
   });
   app.post(p + '/advice/:version/decision', async (c) => {
-    mark(d, user(c), person(c), version(c), await body(c));
+    (await mark(d, user(c), person(c), version(c), await body(c)));
     return c.json({ ok: true });
   });
 }

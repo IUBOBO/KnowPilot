@@ -85,45 +85,45 @@ try {
   const otherView = { userId: adminId, canManageAll: false };
   let hidden = false;
   try {
-    getBatch(db, created.batch.id, otherView);
+    (await getBatch(db, created.batch.id, otherView));
   } catch {
     hidden = true;
   }
   check('非上传者且非管理员看不到草稿', hidden);
   const adminView = { userId: adminId, canManageAll: true };
-  check('管理员能看全部草稿', getBatch(db, created.batch.id, adminView).rows.length === created.rows.length);
-  check('批次列表按归属过滤', listBatches(db, otherView, 20).length === 0);
+  check('管理员能看全部草稿', (await getBatch(db, created.batch.id, adminView)).rows.length === created.rows.length);
+  check('批次列表按归属过滤', (await listBatches(db, otherView, 20)).length === 0);
 
   console.log('逐行编辑与跳过');
   {
     const invalid = created.rows.find((r) => r.status === 'invalid');
     if (invalid === undefined) throw new Error('缺少无效行');
-    const edited = updateRow(
+    const edited = (await updateRow(
       db,
       created.batch.id,
       invalid.id,
       { normalized: { ...invalid.normalized, title: '补全后的论文标题', submittedOn: '2026-09-10', status: 'pending_initial' } },
       { userId: memberId, canManageAll: false },
       NOW,
-    );
+    ));
     check('补全必填字段后变为可导入', edited.row.status === 'ready', edited.row.status);
-    const skipped = updateRow(
+    const skipped = (await updateRow(
       db,
       created.batch.id,
       invalid.id,
       { skip: true },
       { userId: memberId, canManageAll: false },
       NOW,
-    );
+    ));
     check('可以跳过一行', skipped.row.status === 'skipped');
-    const restored = updateRow(
+    const restored = (await updateRow(
       db,
       created.batch.id,
       invalid.id,
       { skip: false },
       { userId: memberId, canManageAll: false },
       NOW,
-    );
+    ));
     check('恢复后重新校验', restored.row.status === 'ready');
   }
 
@@ -146,58 +146,58 @@ try {
     const first = await createBatch(db,storage,f,memberId,NOW);
     const again = await createBatch(db,storage,f,memberId,NOW);
     assert.equal(first.batch.id,again.batch.id);
-    assert.equal(db.prepare("SELECT 1 FROM people WHERE name='测试学生'").get(),undefined);
+    assert.equal((await db.prepare("SELECT 1 FROM people WHERE name='测试学生'").get()),undefined);
     check('非标准表头、定位源行、零填充学号、映射校验和幂等草稿',true);
   }
 
   console.log('批量导入');
   {
-    const result = importReady(db, created.batch.id, { userId: memberId, canManageAll: false }, NOW);
+    const result = (await importReady(db, created.batch.id, { userId: memberId, canManageAll: false }, NOW));
     check('批量导入有结果', result.results.length > 0, String(result.results.length));
     const imported = result.results.filter((r) => r.status === 'imported');
     check('至少导入一条', imported.length > 0, String(imported.length));
 
-    const peopleCount = (db.prepare('SELECT COUNT(*) AS n FROM people').get() as unknown as { n: number }).n;
+    const peopleCount = ((await db.prepare('SELECT COUNT(*) AS n FROM people').get()) as unknown as { n: number }).n;
     check('人员导入成功', peopleCount === 2, String(peopleCount));
-    const subCount = (db.prepare("SELECT COUNT(*) AS n FROM submissions WHERE title IN ('示例论文 A', '补全后的论文标题')").get() as unknown as { n: number }).n;
+    const subCount = ((await db.prepare("SELECT COUNT(*) AS n FROM submissions WHERE title IN ('示例论文 A', '补全后的论文标题')").get()) as unknown as { n: number }).n;
     check('两篇可导入论文都成功', subCount === 2, String(subCount));
-    const patentCount = (db.prepare("SELECT COUNT(*) AS n FROM patents WHERE name LIKE '示例专利%'").get() as unknown as { n: number }).n;
+    const patentCount = ((await db.prepare("SELECT COUNT(*) AS n FROM patents WHERE name LIKE '示例专利%'").get()) as unknown as { n: number }).n;
     check('专利导入成功', patentCount >= 1, String(patentCount));
-    const thesisCount = (db.prepare("SELECT COUNT(*) AS n FROM theses WHERE title LIKE '示例大论文题目%'").get() as unknown as { n: number }).n;
+    const thesisCount = ((await db.prepare("SELECT COUNT(*) AS n FROM theses WHERE title LIKE '示例大论文题目%'").get()) as unknown as { n: number }).n;
     check('普通成员无法通过 Excel 代录他人成绩', thesisCount === 0 && result.results.some((r) =>
       r.status === 'needs_review' && r.message.includes('清空成绩')));
 
     const unmatched = result.results.find((r) => r.status === 'needs_review');
     check('未匹配人员的大论文留在待核实', unmatched !== undefined);
 
-    const importedRows = db
+    const importedRows = (await db
       .prepare("SELECT COUNT(*) AS n FROM ledger_import_rows WHERE batch_id = ? AND status = 'imported'")
-      .get(created.batch.id) as unknown as { n: number };
+      .get(created.batch.id)) as unknown as { n: number };
     check('已导入行状态已落库', importedRows.n === imported.length, String(importedRows.n));
 
     const graded = created.rows.find((r) => r.target === 'thesis' && r.normalized['grade'] === '90');
     if (graded === undefined) throw new Error('缺少带成绩的大论文行');
-    updateRow(db, created.batch.id, graded.id, { normalized: graded.normalized }, adminView, NOW);
-    const confirmed = importRow(db, created.batch.id, graded.id, adminView, NOW);
-    const archived = db.prepare('SELECT grade, created_by FROM theses WHERE id = ?').get(confirmed.row.targetId);
+    (await updateRow(db, created.batch.id, graded.id, { normalized: graded.normalized }, adminView, NOW));
+    const confirmed = (await importRow(db, created.batch.id, graded.id, adminView, NOW));
+    const archived = (await db.prepare('SELECT grade, created_by FROM theses WHERE id = ?').get(confirmed.row.targetId));
     check('管理员确认成员上传的成绩，归属最终确认账号',
       confirmed.row.status === 'imported' && archived?.grade === '90' && archived.created_by === adminId);
   }
 
   console.log('单行重复导入');
   {
-    const ready = db
+    const ready = (await db
       .prepare("SELECT id FROM ledger_import_rows WHERE batch_id = ? AND status = 'imported' LIMIT 1")
-      .get(created.batch.id) as unknown as { id: string };
-    const before = (db.prepare('SELECT COUNT(*) AS n FROM submissions').get() as unknown as { n: number }).n;
-    const row = importRow(
+      .get(created.batch.id)) as unknown as { id: string };
+    const before = ((await db.prepare('SELECT COUNT(*) AS n FROM submissions').get()) as unknown as { n: number }).n;
+    const row = (await importRow(
       db,
       created.batch.id,
       ready.id,
       { userId: memberId, canManageAll: false },
       NOW,
-    );
-    const after = (db.prepare('SELECT COUNT(*) AS n FROM submissions').get() as unknown as { n: number }).n;
+    ));
+    const after = ((await db.prepare('SELECT COUNT(*) AS n FROM submissions').get()) as unknown as { n: number }).n;
     check('已导入行再次导入不会重复建记录', after === before && row.row.status === 'imported' && row.row.targetId !== null,
       `before=${before} after=${after} target=${row.row.targetId}`);
   }

@@ -25,11 +25,11 @@ export function registerProgressRoutes(app:Hono<Env>,deps:KnowledgeDeps,tasks:Ta
     return {owner,series,seq:Number(raw),actor:c.get('user')!.id};
   };
   const mine=(c:Context<Env>)=>{const p=ctx(c);if(p.actor!==p.owner)throw new AppError('permission_denied','仅本人可修改。');return p;};
-  app.get(base,c=>c.json(progressOptions(deps.db,c.get('user')!.id,clock())));
-  app.get(cycle,c=>{const {owner,series,seq,actor}=ctx(c);return c.json(readCycle(deps.db,series,seq,owner,actor,clock(),tasks));});
+  app.get(base,async c=>c.json((await progressOptions(deps.db,c.get('user')!.id,clock()))));
+  app.get(cycle,async c=>{const {owner,series,seq,actor}=ctx(c);return c.json((await readCycle(deps.db,series,seq,owner,actor,clock(),tasks)));});
   app.post(cycle,bodyLimit({maxSize:21*1024*1024,onError:()=>{throw new AppError('invalid_argument','上传总大小超限。');}}),async c=>{
     const {series,seq,actor}=mine(c);
-    assertCurrent(deps.db,series,seq,actor,clock());
+    (await assertCurrent(deps.db,series,seq,actor,clock()));
     const form=await c.req.formData();
     const raw=form.get('update');
     let body:Record<string,unknown>;
@@ -37,16 +37,16 @@ export function registerProgressRoutes(app:Hono<Env>,deps:KnowledgeDeps,tasks:Ta
     catch{throw new AppError('invalid_argument','进展表单格式错误。');}
     const uploads=form.getAll('file');
     if(uploads.length>4)throw new AppError('invalid_argument','每次最多添加四份材料。');
-    const files=await Promise.all(uploads.map(f=>{if(typeof f==='string')throw new AppError('invalid_argument','请选择文件。');return readProgressFile(f);}));
-    return c.json(saveProgress(deps.db,series,seq,actor,body,files,tasks,clock()));
+    const files=await Promise.all(uploads.map(async f=>{if(typeof f==='string')throw new AppError('invalid_argument','请选择文件。');return (readProgressFile(f));}));
+    return c.json((await saveProgress(deps.db,series,seq,actor,body,files,tasks,clock())));
   });
-  app.post(cycle+'/:update/withdraw',async c=>{const {series,seq,actor}=mine(c);const body=await readObject(c);withdrawProgress(deps.db,series,seq,actor,c.req.param('update')!,Number(body.revision),clock());return c.json({withdrawn:true});});
-  app.get(cycle+'/:update/materials/:file',c=>{
+  app.post(cycle+'/:update/withdraw',async c=>{const {series,seq,actor}=mine(c);const body=await readObject(c);(await withdrawProgress(deps.db,series,seq,actor,c.req.param('update')!,Number(body.revision),clock()));return c.json({withdrawn:true});});
+  app.get(cycle+'/:update/materials/:file',async c=>{
     const {series,seq,owner,actor}=ctx(c);
-    const file=getProgressOriginal(deps.db,series,seq,owner,actor,c.req.param('update')!,c.req.param('file')!);
+    const file=(await getProgressOriginal(deps.db,series,seq,owner,actor,c.req.param('update')!,c.req.param('file')!));
     return new Response(file.content,{headers:{'Content-Type':'application/octet-stream','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',
       'Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(file.name).replaceAll("'","%27")}});
   });
-  app.get(base+'/analysis/:id',c=>c.json(previewProgressAnalysis(deps,c.req.param('id')!,c.get('user')!.id)));
+  app.get(base+'/analysis/:id',async c=>c.json((await previewProgressAnalysis(deps,c.req.param('id')!,c.get('user')!.id))));
   app.post(base+'/analysis/:id',async c=>c.json(await analyzeProgress(deps,c.req.param('id')!,c.get('user')!.id,await readObject(c))));
 }

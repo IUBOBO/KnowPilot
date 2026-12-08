@@ -29,9 +29,9 @@ const owner: AuthUser = {
   groupId: null,
 };
 for (const id of ["owner", "other"])
-  db.prepare(
+  (await db.prepare(
     "INSERT INTO users(id,username,display_name,password_hash,role,created_at,updated_at) VALUES(?,?,?,'unused','member',datetime('now'),datetime('now'))",
-  ).run(id, id, id);
+  ).run(id, id, id));
 const models = createLabModels();
 let calls = 0;
 models.streamSimple = (model) => {
@@ -82,30 +82,30 @@ try {
       { spent: 999, maxTokens: 1000, outputReserve: 100 },
     ),
   );
-  const topic = createTopic(db, owner.id, "A 论文比较");
-  const m = remember(db, owner.id, topic.id, "object", {
+  const topic = (await createTopic(db, owner.id, "A 论文比较"));
+  const m = (await remember(db, owner.id, topic.id, "object", {
     text: "论文 A 使用 SYNTH202601",
     aliases: ["A"],
     conditions: ["同一温度"],
-  });
+  }));
   assert.equal(
-    recall(db, owner, topic.id, "A").some((x) => x.id === m.id),
+    (await recall(db, owner, topic.id, "A")).some((x) => x.id === m.id),
     true,
   );
-  assert.throws(() => recall(db, { ...owner, id: "other" }, topic.id, "A"));
-  const summary = compactResearch(db, owner, topic.id);
+  await assert.rejects(async () => (await recall(db, { ...owner, id: "other" }, topic.id, "A")));
+  const summary = (await compactResearch(db, owner, topic.id));
   assert.match(summary.body_json, /同一温度/);
-  editMemory(db, owner.id, topic.id, m.id, 1, {
+  (await editMemory(db, owner.id, topic.id, m.id, 1, {
     text: "论文 A 使用 SYNTH202602",
-  });
-  assert.throws(() =>
-    editMemory(db, owner.id, topic.id, m.id, 1, { disabled: true }),
+  }));
+  await assert.rejects(async () =>
+    (await editMemory(db, owner.id, topic.id, m.id, 1, { disabled: true })),
   );
   assert.equal(
-    recall(db, owner, topic.id, "SYNTH202601").some((x) => x.id === summary.id),
+    (await recall(db, owner, topic.id, "SYNTH202601")).some((x) => x.id === summary.id),
     false,
   );
-  remember(
+  (await remember(
     db,
     owner.id,
     topic.id,
@@ -116,8 +116,8 @@ try {
       unresolved: ["部署性能待测"],
     },
     [],
-  );
-  const packed = compactResearch(db, owner, topic.id);
+  ));
+  const packed = (await compactResearch(db, owner, topic.id));
   assert.ok(
     [
       "SYNTH202601",
@@ -128,33 +128,33 @@ try {
       "candidate",
     ].every((value) => packed.body_json.includes(value)),
   );
-  const { run } = admitRun(
+  const { run } = (await admitRun(
     db,
     owner,
     topic.id,
     "request-1",
     "A 的依据是什么？",
-  );
+  ));
   const [a, b] = await Promise.all([
     runtime.execute(owner.id, run.id),
     runtime.execute(owner.id, run.id),
   ]);
   assert.equal(a.runId, b.runId);
   assert.equal(calls, 1);
-  assert.equal(runFor(db, owner.id, run.id).status, "completed");
+  assert.equal((await runFor(db, owner.id, run.id)).status, "completed");
   assert.equal(
     (
-      db
+      (await db
         .prepare("SELECT COUNT(*) AS n FROM ask_records WHERE run_id=?")
-        .get(run.id) as { n: number }
+        .get(run.id)) as { n: number }
     ).n,
     1,
   );
   assert.equal(
-    admitRun(db, owner, topic.id, "request-1", "A 的依据是什么？").existing,
+    (await admitRun(db, owner, topic.id, "request-1", "A 的依据是什么？")).existing,
     true,
   );
-  assert.throws(() => admitRun(db, owner, topic.id, "request-1", "不同的问题"));
+  await assert.rejects(async () => (await admitRun(db, owner, topic.id, "request-1", "不同的问题")));
   const reopened = new ResearchRuntime({ db, config, models });
   await reopened.execute(owner.id, run.id);
   assert.equal(calls, 1);
@@ -163,6 +163,6 @@ try {
   );
 } finally {
   await runtime.shutdown();
-  db.close();
+  (await db.close());
   rmSync(root, { recursive: true, force: true });
 }

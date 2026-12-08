@@ -1,3 +1,4 @@
+import { withWriteTransaction } from '../db/index.ts';
 /**
  * knowledge_entries 表的读写。数据库列名 snake_case，对外契约 camelCase，
  * 转换只在这一个文件里发生（与 documents/repo.ts 同一条纪律）。
@@ -116,7 +117,7 @@ export interface NewEntry {
  *   少了第三条，却不知道少的那条是模型没产出还是写库失败。整组原子落库之后，
  *   "返回的是什么，库里就是什么"。
  */
-export function insertEntries(db: Db, rows: readonly NewEntry[], reuseGroup = false): void {
+export async function insertEntries(db: Db, rows: readonly NewEntry[], reuseGroup = false): Promise<void> {
   if (rows.length === 0) return;
   const stmt = db.prepare(
     `INSERT INTO knowledge_entries
@@ -124,15 +125,14 @@ export function insertEntries(db: Db, rows: readonly NewEntry[], reuseGroup = fa
         observed_at, group_id, created_by, note)
      VALUES (?, ?, 'proposed', ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    if (reuseGroup && db.prepare('SELECT 1 FROM knowledge_entries WHERE group_id=? AND created_by=?')
-      .get(rows[0]!.groupId, rows[0]!.createdBy) !== undefined) {
-      db.exec('COMMIT');
+  return await withWriteTransaction(db, async () => {
+    if (reuseGroup && (await db.prepare('SELECT 1 FROM knowledge_entries WHERE group_id=? AND created_by=?')
+      .get(rows[0]!.groupId, rows[0]!.createdBy)) !== undefined) {
+
       return;
     }
     for (const r of rows) {
-      stmt.run(
+      (await stmt.run(
         r.id,
         r.kind,
         r.content,
@@ -143,38 +143,33 @@ export function insertEntries(db: Db, rows: readonly NewEntry[], reuseGroup = fa
         r.groupId,
         r.createdBy,
         noteParam(r.note ?? null),
-      );
+      ));
     }
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+
+  });
 }
 
-export function updateDraftContent(db: Db, args: {
+export async function updateDraftContent(db: Db, args: {
   id: string; owner: string; revision: number; content: string; kind: KnowledgeKind; note: KnowledgeNote;
-}): boolean {
-  const { changes } = db.prepare(
-    `UPDATE knowledge_entries SET content=?, kind=?, note=?
-      WHERE id=? AND created_by=? AND status='proposed'
-        AND COALESCE(CASE WHEN json_valid(note) THEN json_extract(note, '$.revision') END, 1)=?`,
-  ).run(args.content,args.kind,noteParam(args.note),args.id,args.owner,args.revision);
+}): Promise<boolean> {
+  const { changes } = (await db.prepare(
+    "UPDATE knowledge_entries SET content=?, kind=?, note=?\n      WHERE id=? AND created_by=? AND status='proposed'\n        AND COALESCE(CASE WHEN json_valid(note)=1 THEN CAST(json_extract(note, '$.revision') AS INTEGER) END, 1)=?",
+  ).run(args.content,args.kind,noteParam(args.note),args.id,args.owner,args.revision));
   return changes === 1;
 }
 
-export function findById(db: Db, id: string): KnowledgeEntry | null {
-  const row = db
+export async function findById(db: Db, id: string): Promise<KnowledgeEntry | null> {
+  const row = (await db
     .prepare(`SELECT ${COLUMNS} ${FROM} WHERE e.id = ?`)
-    .get(id) as unknown as KnowledgeRow | undefined;
+    .get(id)) as unknown as KnowledgeRow | undefined;
   return row === undefined ? null : toEntry(row);
 }
 
 /** 按批次号取一组（确认整组时用）。按观察时间升序，保持草案原始顺序。 */
-export function listByGroup(db: Db, groupId: string): KnowledgeEntry[] {
-  const rows = db
+export async function listByGroup(db: Db, groupId: string): Promise<KnowledgeEntry[]> {
+  const rows = (await db
     .prepare(`SELECT ${COLUMNS} ${FROM} WHERE e.group_id = ? ORDER BY e.observed_at ASC, e.id ASC`)
-    .all(groupId) as unknown as KnowledgeRow[];
+    .all(groupId)) as unknown as KnowledgeRow[];
   return rows.map(toEntry);
 }
 
@@ -200,32 +195,32 @@ export function listByGroup(db: Db, groupId: string): KnowledgeEntry[] {
  *
  * 可选 `status` 过滤同样放进 SQL，理由同上。
  */
-export function listVisible(
+export async function listVisible(
   db: Db,
   limit: number,
   scope: RowScope,
   status: KnowledgeStatus | undefined,
   canReview: boolean,
-): KnowledgeEntry[] {
+): Promise<KnowledgeEntry[]> {
   // canReadAll 只描述"这个人的范围"，不该在这里直接放行 —— 见上面的说明。
   const own = scopePredicate('created_by', { ...scope, canReadAll: false });
   // 参数顺序 = SQL 里占位符出现的顺序：own 的几个 → canReview 的 → status 的 → limit。
   const clauses = [`(${own.sql} OR (? = 1 AND e.status <> 'proposed' AND (
-    CASE WHEN json_valid(e.note) THEN json_type(e.note, '$.draftSource') IS NULL
-      OR json_extract(e.note, '$.draftSubmitted') = 1 ELSE 1 END
+    CASE WHEN json_valid(e.note)=1 THEN json_type(e.note, '$.draftSource') IS NULL
+      OR CAST(json_extract(e.note, '$.draftSubmitted') AS INTEGER) = 1 ELSE 1=1 END
   )))`];
   const params: (string | number | null)[] = [...own.params, canReview ? 1 : 0];
   if (status !== undefined) {
     clauses.push('e.status = ?');
     params.push(status);
   }
-  const rows = db
+  const rows = (await db
     .prepare(
       `SELECT ${COLUMNS} ${FROM}
         WHERE ${clauses.join(' AND ')}
         ORDER BY e.observed_at DESC LIMIT ?`,
     )
-    .all(...params, limit) as unknown as KnowledgeRow[];
+    .all(...params, limit)) as unknown as KnowledgeRow[];
   return rows.map(toEntry);
 }
 
@@ -240,14 +235,14 @@ export function listVisible(
  *   是作者按过「确认整组」、撞上已有知识才产生的，属于已提交，必须由审核者消化。
  *   于是排序也简单了：只剩一种状态，按观察时间先来先到。
  */
-export function listReviewQueue(db: Db, limit: number): KnowledgeEntry[] {
-  const rows = db
+export async function listReviewQueue(db: Db, limit: number): Promise<KnowledgeEntry[]> {
+  const rows = (await db
     .prepare(
       `SELECT ${COLUMNS} ${FROM}
         WHERE e.status = 'conflicted'
         ORDER BY e.observed_at ASC LIMIT ?`,
     )
-    .all(limit) as unknown as KnowledgeRow[];
+    .all(limit)) as unknown as KnowledgeRow[];
   return rows.map(toEntry);
 }
 
@@ -257,7 +252,7 @@ function noteParam(note: KnowledgeNote | null): string | null {
 }
 
 /** 确认通过：落 active、记确认人与时刻、指向索引里那份文档。 */
-export function markActive(
+export async function markActive(
   db: Db,
   args: {
     id: string;
@@ -266,13 +261,13 @@ export function markActive(
     documentId: string;
     note: KnowledgeNote | null;
   },
-): void {
-  assertDocumentAvailable(db, args.documentId);
-  db.prepare(
+): Promise<void> {
+  (await assertDocumentAvailable(db, args.documentId));
+  (await db.prepare(
     `UPDATE knowledge_entries
         SET status = 'active', confirmed_by = ?, confirmed_at = ?, document_id = ?, note = ?
       WHERE id = ?`,
-  ).run(args.confirmedBy, args.confirmedAt, args.documentId, noteParam(submittedNote(args.note)), args.id);
+  ).run(args.confirmedBy, args.confirmedAt, args.documentId, noteParam(submittedNote(args.note)), args.id));
 }
 
 function submittedNote(note: KnowledgeNote | null): KnowledgeNote | null {
@@ -280,26 +275,25 @@ function submittedNote(note: KnowledgeNote | null): KnowledgeNote | null {
 }
 
 /** 确认时判定冲突：落 conflicted，note 里带上撞上的对象与分数。 */
-export function markConflicted(db: Db, id: string, note: KnowledgeNote): void {
-  db.prepare(`UPDATE knowledge_entries SET status = 'conflicted', note = ? WHERE id = ?`).run(
+export async function markConflicted(db: Db, id: string, note: KnowledgeNote): Promise<void> {
+  (await db.prepare(`UPDATE knowledge_entries SET status = 'conflicted', note = ? WHERE id = ?`).run(
     noteParam(submittedNote(note)),
     id,
-  );
+  ));
 }
 
 /** 驳回：落 deleted（终态），note 里记原因。 */
-export function markRejected(db: Db, id: string, note: KnowledgeNote | null, expected?: KnowledgeStatus): boolean {
-  const result = db.prepare(`UPDATE knowledge_entries SET status = 'deleted', note = ?
-    WHERE id = ? AND (? IS NULL OR status = ?)`).run(noteParam(note), id, expected ?? null, expected ?? null);
+export async function markRejected(db: Db, id: string, note: KnowledgeNote | null, expected?: KnowledgeStatus): Promise<boolean> {
+  const result = (await db.prepare("UPDATE knowledge_entries SET status = 'deleted', note = ?\n    WHERE id = ? AND (CAST(? AS TEXT) IS NULL OR status = ?)").run(noteParam(note), id, expected ?? null, expected ?? null));
   return result.changes !== 0;
 }
 
 /** 被取代：落 superseded（终态）。旧文档的撤下由上层另行处理。 */
-export function markSuperseded(db: Db, id: string, note: KnowledgeNote | null): void {
-  db.prepare(`UPDATE knowledge_entries SET status = 'superseded', note = ? WHERE id = ?`).run(
+export async function markSuperseded(db: Db, id: string, note: KnowledgeNote | null): Promise<void> {
+  (await db.prepare(`UPDATE knowledge_entries SET status = 'superseded', note = ? WHERE id = ?`).run(
     noteParam(note),
     id,
-  );
+  ));
 }
 
 /**
@@ -308,11 +302,11 @@ export function markSuperseded(db: Db, id: string, note: KnowledgeNote | null): 
  * 与 `markSuperseded` 的区别只在状态名 —— 索引里那份文档的撤下由上层用
  * `withdrawDocumentIfUnreferenced` 处理（先撤索引、再改状态，见 app.ts 的撤回 handler）。
  */
-export function markWithdrawn(db: Db, id: string, note: KnowledgeNote | null): void {
-  db.prepare(`UPDATE knowledge_entries SET status = 'withdrawn', note = ? WHERE id = ?`).run(
+export async function markWithdrawn(db: Db, id: string, note: KnowledgeNote | null): Promise<void> {
+  (await db.prepare(`UPDATE knowledge_entries SET status = 'withdrawn', note = ? WHERE id = ?`).run(
     noteParam(note),
     id,
-  );
+  ));
 }
 
 /**
@@ -325,7 +319,7 @@ export function markWithdrawn(db: Db, id: string, note: KnowledgeNote | null): v
  *   注释里写明的），重新提交是一次新的提交动作，理应落在新批次里；顺带避免
  *   "老批次里混着已驳回和待确认"这种语义混乱。调用方负责生成新 id 与新批次号。
  */
-export function insertResubmission(
+export async function insertResubmission(
   db: Db,
   args: {
     id: string;
@@ -338,8 +332,8 @@ export function insertResubmission(
     sourceEntryId: string;
     source?: KnowledgeEntry;
   },
-): void {
-  db.prepare(
+): Promise<void> {
+  (await db.prepare(
     `INSERT INTO knowledge_entries
        (id, kind, status, content, source_type, source_id, session_id,
         observed_at, group_id, created_by, note)
@@ -360,7 +354,7 @@ export function insertResubmission(
       ...(args.source?.note?.draftSource === undefined ? {} : { lifecycleVersion: 1 }),
       revision: 1, resubmittedFrom: args.sourceEntryId,
     }),
-  );
+  ));
 }
 
 /** 一行已生效知识的向量，供冲突检测比对。 */
@@ -384,8 +378,8 @@ export interface ActiveVectorRow {
  *      **用户自己上传**的知识点文档 —— 那是别人的材料，一次裁决顺手删掉，
  *      绝对不能做。所以这里用 JOIN 收口到"有对应条目的文档"。
  */
-export function activeKnowledgeVectors(db: Db, model: string): ActiveVectorRow[] {
-  const rows = db
+export async function activeKnowledgeVectors(db: Db, model: string): Promise<ActiveVectorRow[]> {
+  const rows = (await db
     .prepare(
       `SELECT e.vec, e.dim, c.text, c.doc_id, ke.id AS entry_id
          FROM chunk_embeddings e
@@ -393,7 +387,7 @@ export function activeKnowledgeVectors(db: Db, model: string): ActiveVectorRow[]
          JOIN knowledge_entries ke ON ke.document_id = c.doc_id
         WHERE e.model = ? AND ke.status = 'active'`,
     )
-    .all(model) as unknown as { vec: Uint8Array; dim: number; text: string; doc_id: string; entry_id: string }[];
+    .all(model)) as unknown as { vec: Uint8Array; dim: number; text: string; doc_id: string; entry_id: string }[];
   return rows.map((r) => ({
     vec: r.vec,
     dim: r.dim,

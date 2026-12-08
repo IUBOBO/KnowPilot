@@ -1,3 +1,6 @@
+import {forPendingActors} from '../../db/worker-context.ts';
+import {actorPredicate} from '../../db/dialect.ts';
+import { cursorColumn } from '../../db/dialect.ts';
 import { fork } from 'node:child_process';
 import { createHash,randomUUID } from 'node:crypto';
 import { chmodSync,existsSync,lstatSync,mkdirSync,readdirSync,unlinkSync,writeFileSync } from 'node:fs';
@@ -9,35 +12,35 @@ import { withWriteTransaction,type Db } from '../../db/index.ts';
 
 const TIMEOUT=45000;
 type Job={id:string;ext:string;content:Uint8Array;token:string};
-function claim(db:Db):Job|undefined {
-  return withWriteTransaction(db,()=>{
+async function claim(db:Db):Promise<Job|undefined> {
+  return (await withWriteTransaction(db,async ()=>{
     const now=Date.now();
-    db.prepare("UPDATE meeting_materials SET status='queued',lease=NULL,expires_at=NULL WHERE status='processing' AND expires_at<=?").run(now);
-    if(db.prepare("SELECT 1 FROM meeting_materials WHERE status='processing'").get())return;
-    const row=db.prepare("SELECT m.id,m.ext,f.content FROM meeting_materials m LEFT JOIN meeting_material_originals f ON f.material_id=m.id WHERE m.status='queued' ORDER BY m.rowid LIMIT 1").get();
+    (await db.prepare("UPDATE meeting_materials SET status='queued',lease=NULL,expires_at=NULL WHERE status='processing' AND expires_at<=?").run(now));
+    if((await db.prepare("SELECT 1 FROM meeting_materials WHERE status='processing'").get()))return;
+    const row=(await db.prepare(`SELECT m.id,m.ext,f.content FROM meeting_materials m LEFT JOIN meeting_material_originals f ON f.material_id=m.id WHERE m.status='queued' AND ${actorPredicate(db,'m.owner_id')} ORDER BY ${cursorColumn(db, "m")} LIMIT 1`).get());
     if(!row)return;
     if(!(row.content instanceof Uint8Array)){
-      db.prepare("UPDATE meeting_materials SET status='failed',error='原件已丢失，请替换材料。' WHERE id=?").run(String(row.id));return;
+      (await db.prepare("UPDATE meeting_materials SET status='failed',error='原件已丢失，请替换材料。' WHERE id=?").run(String(row.id)));return;
     }
     const token=randomUUID();
-    db.prepare("UPDATE meeting_materials SET status='processing',lease=?,expires_at=? WHERE id=?").run(token,now+TIMEOUT+15000,String(row.id));
+    (await db.prepare("UPDATE meeting_materials SET status='processing',lease=?,expires_at=? WHERE id=?").run(token,now+TIMEOUT+15000,String(row.id)));
     return {id:String(row.id),ext:String(row.ext),content:row.content,token};
-  });
+  }));
 }
-function scratch(db:Db,cfg:AppConfig) {
+async function scratch(db:Db,cfg:AppConfig) {
   const root=join(tmpdir(),'knowpilot-material-'+createHash('sha256').update(cfg.dbPath).digest('hex').slice(0,24));
   mkdirSync(root,{recursive:true,mode:0o700});
   if(lstatSync(root).isSymbolicLink()||!lstatSync(root).isDirectory())throw new Error('私有解析目录不可用。');
   if(process.platform!=='win32') chmodSync(root,0o700);
   // Claim and cleanup use the same SQLite write fence. A worker never writes under another lease.
-  withWriteTransaction(db,()=>{
+  (await withWriteTransaction(db,async ()=>{
     for(const name of readdirSync(root)){
       if(!/^[\da-f-]{36}\.(pdf|docx|md|txt)$/.test(name))continue;
-      if(!db.prepare("SELECT 1 FROM meeting_materials WHERE lease=? AND status='processing' AND expires_at>?").get(name.slice(0,36),Date.now())){
+      if(!(await db.prepare("SELECT 1 FROM meeting_materials WHERE lease=? AND status='processing' AND expires_at>?").get(name.slice(0,36),Date.now()))){
         try {unlinkSync(join(root,name));} catch {/* An expiring Windows handle can be retried. */}
       }
     }
-  });
+  }));
   return root;
 }
 export async function parsePrivateMaterial(file:string,cfg:AppConfig,timeoutMs:number):Promise<string>{
@@ -61,18 +64,18 @@ export async function parsePrivateMaterial(file:string,cfg:AppConfig,timeoutMs:n
   });
 }
 export async function runPrivateMaterialJob(db:Db,cfg:AppConfig,timeoutMs=TIMEOUT):Promise<boolean> {
-  const job=claim(db);
+  const job=(await claim(db));
   if(!job)return false;
   let file:string|undefined;
   try{
     if(!['.pdf','.docx','.md','.txt'].includes(job.ext))throw new Error('不支持的材料格式。');
-    file=join(scratch(db,cfg),job.token+job.ext);
+    file=join((await scratch(db,cfg)),job.token+job.ext);
     writeFileSync(file,job.content,{flag:'wx',mode:0o600});
     const data=await parsePrivateMaterial(file,cfg,Math.min(TIMEOUT,Math.max(1,timeoutMs)));
-    db.prepare("UPDATE meeting_materials SET blocks_json=?,status='ready',lease=NULL,expires_at=NULL WHERE id=? AND lease=? AND status='processing'").run(data,job.id,job.token);
+    (await db.prepare("UPDATE meeting_materials SET blocks_json=?,status='ready',lease=NULL,expires_at=NULL WHERE id=? AND lease=? AND status='processing'").run(data,job.id,job.token));
   }catch(err){
     const reason=err instanceof Error && ['解析超时，请缩小文件后重试。','未能提取正文。','文件超过解析预算。','文件已加密，请提供解密副本。','解析失败，文件可能已损坏。'].includes(err.message)?err.message:'解析未完成，请重试或替换文件。';
-    db.prepare("UPDATE meeting_materials SET error=?,status='failed',lease=NULL,expires_at=NULL WHERE id=? AND lease=?").run(reason,job.id,job.token);
+    (await db.prepare("UPDATE meeting_materials SET error=?,status='failed',lease=NULL,expires_at=NULL WHERE id=? AND lease=?").run(reason,job.id,job.token));
   }finally{if(file&&existsSync(file))try{unlinkSync(file);}catch{/* Reclaimed on the next sweep. */}}
   return true;
 }
@@ -82,10 +85,10 @@ export function startPrivateMaterialWorker(db:Db,cfg:AppConfig){
   let lastSweep=0;
   let timer:ReturnType<typeof setTimeout>;
   const poll=()=>{
-    running=(async()=>{
-      if(Date.now()-lastSweep>60000){scratch(db,cfg);lastSweep=Date.now();}
+    running=forPendingActors(db,'private-material',async()=>{
+      if(Date.now()-lastSweep>60000){(await scratch(db,cfg));lastSweep=Date.now();}
       await runPrivateMaterialJob(db,cfg);
-    })().catch(()=>console.error('私有材料解析队列暂时不可用。')).finally(()=>{if(!stopped)timer=setTimeout(poll,1000).unref();});
+    }).catch(()=>console.error('私有材料解析队列暂时不可用。')).finally(()=>{if(!stopped)timer=setTimeout(poll,1000).unref();});
   };
   timer=setTimeout(poll,0).unref();
   return async()=>{stopped=true;clearTimeout(timer);await running;};

@@ -1,11 +1,22 @@
+import {admitRagState} from '../retrieval/admission.ts';
+import {RagRunState,RagRebaseRequired} from '../retrieval/run-state.ts';
+import {assertRagSourcesCurrent} from '../agent/rag-knowledge.ts';
+import {createRagKnowledgeTools} from '../agent/rag-tools.ts';
+import {legacyResponse} from '../chat/service.ts';
+import { filterAsync } from '../db/async-collections.ts';
+import { everyAsync, someAsync } from '../db/async-collections.ts';
 import { resolveResearchReference } from "./reference.ts";
+import { authorizedStream } from '../agent/async-stream.ts';
+import { acquireWriter } from './writer-lock.ts';
+import { legacyPartitionPath, registeredPartitionPath } from './partitions.ts';
 import { existsSync } from "node:fs";
 import { Type, StringEnum } from "../agent/tool-schema.ts";
 import type { MemoryBody, MemoryKind } from "./memory.ts";
 import type { SourceDependency } from "./sources.ts";
 import { mkdir, chmod } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import lockfile from "proper-lockfile";
+import { PgDatabase } from '../db/pg-database.ts';
+import {hostname} from 'node:os';
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import {
   AssistantEntry,
@@ -75,6 +86,7 @@ import {
   validEvidence,
   sourceValid,
   dependencyOf,
+  sourceInDocumentScope,
 } from "./sources.ts";
 import { requireAskScopeDocuments } from "../agent/document-scope.ts";
 import {
@@ -87,6 +99,7 @@ import { recall, remember } from "./memory.ts";
 import { hash, now, runFor, topicFor, type ResearchRun } from "./repo.ts";
 
 type RunDocument = {
+  rag?:string;
   runId: string;
   evidence: string;
   submitted: string;
@@ -136,8 +149,8 @@ interface Active {
   cancel: () => Promise<void>;
 }
 const managers = new WeakMap<Db, ResearchRuntime>();
-export function researchRuntime(deps: ResearchDeps): ResearchRuntime {
-  let r = managers.get(deps.db);
+export async function researchRuntime(deps: ResearchDeps): Promise<ResearchRuntime> {
+  let r = (await managers.get(deps.db));
   if (!r) {
     r = new ResearchRuntime(deps);
     managers.set(deps.db, r);
@@ -149,11 +162,7 @@ export function partitionPath(
   owner: string,
   topic: string,
 ): string {
-  return join(
-    config.dbPath + ".research-runtime",
-    hash(owner),
-    hash(topic) + ".sqlite",
-  );
+  return legacyPartitionPath(config,owner,topic);
 }
 /** No Harness is opened by history or startup. Resumption always requires a deliberate request. */
 export class ResearchRuntime {
@@ -168,15 +177,18 @@ export class ResearchRuntime {
     explicitResume = false,
   ): Promise<AskResponse> {
     const { db } = this.deps;
-    let run = runFor(db, owner, id);
-    const topic = topicFor(db, owner, run.topic_id);
+    let run = (await runFor(db, owner, id));
+    const topic = (await topicFor(db, owner, run.topic_id));
     if (topic.engine_version !== "pi-durable-1")
       throw new AppError(
         "invalid_argument",
         "任务引擎版本不受当前服务支持，未迁移或启动任务。",
       );
-    if (run.response_json && run.status === "completed")
-      return JSON.parse(run.response_json) as AskResponse;
+    if (run.response_json && run.status === "completed"){
+      const stored=JSON.parse(run.response_json) as AskResponse;
+      if(db instanceof PgDatabase){const readable=await legacyResponse(db,this.deps.config,await currentUser(db,owner),stored);if(!readable)throw new AppError('permission_denied','这条历史回答的依据已不可访问；原记录保留，未重放任务。');return readable;}
+      return stored;
+    }
     if (process.env["PI_RESEARCH_ENABLED"] === "0")
       throw new AppError(
         "invalid_argument",
@@ -197,7 +209,10 @@ export class ResearchRuntime {
       throw new AppError("invalid_argument", "任务已暂停，请显式继续。", {
         httpStatus: 409,
       });
-    currentUser(db, owner);
+    (await currentUser(db, owner));
+    // Authorization now awaits PG; a concurrent submit may have reserved ownership while we waited.
+    const joined=this.active.get(id);
+    if(joined)return joined.promise;
     const controller = new AbortController();
     const state: Active = {
       controller,
@@ -206,7 +221,7 @@ export class ResearchRuntime {
         controller.abort();
       },
     };
-    // Reserve in-process ownership synchronously before the first await.
+    // No await between the second ownership check and reservation.
     this.active.set(id, state);
     state.promise = this.drive(
       run,
@@ -221,28 +236,15 @@ export class ResearchRuntime {
     return state.promise;
   }
   async cancel(owner: string, id: string): Promise<void> {
-    const run = runFor(this.deps.db, owner, id);
+    const run = (await runFor(this.deps.db, owner, id));
     const active = this.active.get(id);
     if (active) {
       await active.cancel();
       await active.promise.catch(() => {});
     } else if (run.status !== "completed" && run.status !== "cancelled") {
-      const path = partitionPath(this.deps.config, owner, run.topic_id);
+      const path = await registeredPartitionPath(this.deps.db,this.deps.config,owner,run.topic_id);
       if (existsSync(path)) {
-        const release = await lockfile
-          .lock(path, {
-            realpath: false,
-            stale: 15000,
-            update: 5000,
-            retries: 0,
-          })
-          .catch(() => {
-            throw new AppError(
-              "invalid_argument",
-              "任务仍由其他进程执行，未取消；请连接该进程后重试。",
-              { httpStatus: 409 },
-            );
-          });
+        const release = await acquireWriter(path);
         let harness: Harness | undefined;
         try {
           const deniedModels = new Proxy(this.deps.models, {
@@ -286,11 +288,11 @@ export class ResearchRuntime {
       }
     }
     if (run.status !== "completed")
-      this.deps.db
+      (await this.deps.db
         .prepare(
           "UPDATE research_runs SET status='cancelled',revision=revision+1,updated_at=? WHERE id=? AND owner_id=? AND status<>'completed'",
         )
-        .run(now(), id, owner);
+        .run(now(), id, owner));
   }
   async shutdown(): Promise<void> {
     await Promise.all(
@@ -308,43 +310,31 @@ export class ResearchRuntime {
   ): Promise<AskResponse> {
     const { db, config, models } = this.deps;
     const started = Date.now();
-    const path = partitionPath(config, run.owner_id, run.topic_id);
+    const path = await registeredPartitionPath(db,config,run.owner_id,run.topic_id);
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
     let harness: Harness | undefined, conversation: Conversation | undefined;
     let lostLock = false;
-    const release = await lockfile
-      .lock(path, {
-        realpath: false,
-        stale: 15000,
-        update: 5000,
-        retries: 0,
-        onCompromised: () => {
-          lostLock = true;
-          controller.abort();
-        },
-      })
-      .catch(() => {
-        throw new AppError(
-          "invalid_argument",
-          "该科研主题正在另一服务进程中运行，请稍后查看。",
-          { httpStatus: 409 },
-        );
-      });
-    const b = db
+    const release = await acquireWriter(path);
+    const executionNode=hostname()+':'+process.pid;
+    let wallHeartbeat: ReturnType<typeof setInterval> | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+    if(db instanceof PgDatabase)await db.postgres.query('UPDATE runtime_partition_registry SET execution_node=$1,fencing_token=fencing_token+1,lease_until=NULL WHERE legacy_path=$2',[executionNode,path]);
+    const b = (await db
       .prepare("SELECT * FROM research_budgets WHERE run_id=?")
-      .get(run.id) as unknown as BudgetRow;
+      .get(run.id)) as unknown as BudgetRow;
     const remaining = b.max_wall_ms - b.elapsed_ms;
     let lastWallCommit = Date.now();
-    const chargeWall = () => {
+    const chargeWall = async () => {
       const current = Date.now();
-      db.prepare(
+      (await db.prepare(
         "UPDATE research_budgets SET elapsed_ms=elapsed_ms+? WHERE run_id=?",
-      ).run(current - lastWallCommit, run.id);
+      ).run(current - lastWallCommit, run.id));
       lastWallCommit = current;
     };
-    const wallHeartbeat = setInterval(chargeWall, 2000);
+    wallHeartbeat = setInterval(() => {void chargeWall().catch(error=>controller.abort(error));}, 2000);
     wallHeartbeat.unref();
-    const timer = setTimeout(() => controller.abort(), Math.max(1, remaining));
+    timer = setTimeout(() => controller.abort(), Math.max(1, remaining));
     const scope = run.scope_json
       ? (JSON.parse(run.scope_json) as AskDocumentScopeV1)
       : undefined;
@@ -358,63 +348,63 @@ export class ResearchRuntime {
       lastAssistant: AssistantMessage | undefined;
     let sentDependencies: ReturnType<typeof dependencyOf>[] = [],
       sentMemories: { id: string; revision: number }[] = [];
-    const user = () => currentUser(db, run.owner_id);
-    const identity = hash(user());
-    const check = () => {
+    let ragState=await admitRagState(db,run.question,{},run.rag_profile_json?JSON.parse(run.rag_profile_json):undefined);
+    const user = async () => (await currentUser(db, run.owner_id));
+    const identity = hash((await user()));
+    const check = async () => {
       if (lostLock || controller.signal.aborted)
         throw new AppError("upstream_unavailable", "任务已停止，未继续发送。");
-      if (hash(user()) !== identity)
+      if (hash((await user())) !== identity)
         throw new AppError(
           "permission_denied",
           "身份或权限已变化，请重新继续任务。",
         );
-      if (scope) requireAskScopeDocuments(db, user(), scope);
+      if (scope) (await requireAskScopeDocuments(db, (await user()), scope));
     };
-    const topicState = () =>
-      recall(db, user(), run.topic_id, run.question, config.codeRoots).filter(
+    const topicState = async () =>
+      (await recall(db, (await user()), run.topic_id, run.question, config.codeRoots)).filter(
         (memory) =>
           !scope ||
           (JSON.parse(memory.dependencies_json) as SourceDependency[]).every(
-            (dep) =>
-              dep.kind === "document" &&
-              scope.documents.some((doc) => doc.id === dep.documentId),
+            (dep) => sourceInDocumentScope(dep, new Set(scope.documents.map(doc => doc.id))),
           ),
       );
     const save = async () => {
       await conversation!.commit(async (tx) => {
         const d = await tx.doc(RunDoc, conversation!.id);
         d.evidence = JSON.stringify(pool.all());
+        d.rag=JSON.stringify(ragState.snapshot());
         d.submitted = submitted ? JSON.stringify(submitted) : "";
         d.tools = JSON.stringify(tools);
         d.memory = JSON.stringify(pendingMemories);
       }, ctx);
     };
     try {
-      check();
-      const settings = requireModelSettings(db, config);
+      (await check());
+      const settings = (await requireModelSettings(db, config));
       const resolved = resolveRuntimeModel(
         models,
         DEEPSEEK,
         run.model_id ?? settings.chatModel,
         DEFAULT_CHAT_MODEL,
       );
-      db.prepare(
+      (await db.prepare(
         "UPDATE research_runs SET model_id=COALESCE(model_id,?) WHERE id=? AND owner_id=?",
-      ).run(resolved.model.id, run.id, run.owner_id);
+      ).run(resolved.model.id, run.id, run.owner_id));
       const model = resolved.model;
+      if(ragState.profile==='rag-v2'&&!resolved.inCatalog)throw new AppError('invalid_argument','该生成模型尚未通过新版 RAG 适配验证，已保留任务，请先使用已登记模型。');
       const contextBudget = new EvidenceContextBudget();
       const documentDeps = {
         db,
         config,
         pool,
-        contextBudget,
+        contextBudget,ragState,signal:controller.signal,
         ...(scope
-          ? { validateScope: () => requireAskScopeDocuments(db, user(), scope) }
+          ? { validateScope: async () => (await requireAskScopeDocuments(db, (await user()), scope)) }
           : {}),
       };
       const legacy: AgentTool<any, any>[] = [
-        createRetrieveTool(documentDeps),
-        createReadPaperTool(documentDeps),
+        ...(ragState.profile==='rag-v2'?createRagKnowledgeTools(documentDeps):[createRetrieveTool(documentDeps),createReadPaperTool(documentDeps)]),
         createSubmitAnswerTool((value) => {
           submitted = value;
         }),
@@ -425,13 +415,13 @@ export class ResearchRuntime {
             db,
             config,
             pool,
-            scope: submissionScope(user()),
+            scope: submissionScope((await user())),
           }),
           createDatasetTool({ db, config, pool }),
           createJournalTool({ db, pool }),
-          createPatentsTool(db, pool, user()),
-          createThesesTool(db, pool, user()),
-          createPeopleTool(db, pool, user()),
+          createPatentsTool(db, pool, (await user())),
+          createThesesTool(db, pool, (await user())),
+          createPeopleTool(db, pool, (await user())),
         );
       const registry = createRegistry();
       const durableTools = legacy.map((tool) =>
@@ -442,8 +432,8 @@ export class ResearchRuntime {
           replay: "safe",
           executionMode: "sequential",
           execute: async (args, api, context) => {
-            check();
-            takeTool(db, run.id, tool.name !== "submit_answer");
+            (await check());
+            (await takeTool(db, run.id, tool.name !== "submit_answer"));
             const at = Date.now();
             try {
               const result = await tool.execute(
@@ -451,14 +441,14 @@ export class ResearchRuntime {
                 args,
                 controller.signal,
               );
-              check();
+              (await check());
               const query = (args as Record<string, unknown>)?.query;
               if (tool.name !== "submit_answer" && typeof query === "string") {
-                const versions = db
+                const versions = (await db
                   .prepare(
                     "SELECT id,index_version FROM documents WHERE status='ready' ORDER BY id",
                   )
-                  .all();
+                  .all());
                 pendingMemories.push({
                   key: api.callId + ":query",
                   kind: "query",
@@ -487,6 +477,7 @@ export class ResearchRuntime {
               await api.commit(async (tx) => {
                 const d = await tx.doc(RunDoc, api.conversationId);
                 d.evidence = JSON.stringify(pool.all());
+        d.rag=JSON.stringify(ragState.snapshot());
                 d.submitted = submitted ? JSON.stringify(submitted) : "";
                 d.tools = JSON.stringify(tools);
                 d.memory = JSON.stringify(pendingMemories);
@@ -537,10 +528,10 @@ export class ResearchRuntime {
         replay: "safe",
         executionMode: "sequential",
         execute: async (args, api, context) => {
-          check();
-          takeTool(db, run.id);
+          (await check());
+          (await takeTool(db, run.id));
           const available = new Map(
-            validEvidence(db, user(), pool.all(), scope, config.codeRoots).map(
+            (await validEvidence(db, (await user()), pool.all(), scope, config.codeRoots)).map(
               (e) => [e.id, e],
             ),
           );
@@ -597,32 +588,31 @@ export class ResearchRuntime {
       });
       durableTools.push(memoryTool);
       const systemPrompt = buildSystemPrompt({
+        rag:ragState.profile==='rag-v2',
         today: now().slice(0, 10),
         question: run.question,
         ledgerTools: !scope,
       });
-      const rebuild = (messages: readonly Message[]): Message[] => {
-        check();
-        const current = user();
-        const evidence = validEvidence(
+      const rebuild = async (messages: readonly Message[]): Promise<Message[]> => {
+        (await check());
+        const current = (await user());
+        const evidence = (await validEvidence(
           db,
           current,
           pool.all(),
           scope,
           config.codeRoots,
-        );
+        ));
+        if(ragState.profile==='rag-v2'&&evidence.length!==pool.all().length)throw new RagRebaseRequired();
         pool.retain(new Set(evidence.map((e) => e.id)));
         sentDependencies = evidence.map(dependencyOf);
-        const memories = topicState();
-        const visiblePending = pendingMemories.filter((m) =>
-          m.dependencies.every(
-            (d) =>
-              sourceValid(db, current, d, config.codeRoots) &&
-              (!scope ||
-                (d.kind === "document" &&
-                  scope.documents.some((doc) => doc.id === d.documentId))),
-          ),
-        );
+        const memories = (await topicState());
+        const visiblePending = (await filterAsync(pendingMemories, async (m) =>
+          (await everyAsync(m.dependencies, async (d) =>
+              (await sourceValid(db, current, d, config.codeRoots)) &&
+              sourceInDocumentScope(d, scope ? new Set(scope.documents.map(doc => doc.id)) : undefined),
+          )),
+        ));
         sentDependencies.push(
           ...memories.flatMap(
             (memory) =>
@@ -635,7 +625,7 @@ export class ResearchRuntime {
           revision: m.revision,
         }));
         const rendered = evidence
-          .map((e) => renderEvidenceForModel(e))
+          .map((e) => e.kind==='knowledge'&&e.bundle?renderEvidenceForModel(e,{start:0,end:e.text.length,text:e.text,originalChars:e.text.length,isTruncated:e.bundle.truncated}):renderEvidenceForModel(e))
           .join("\n");
         contextChars = rendered.length;
         if (contextChars > 60000)
@@ -650,6 +640,7 @@ export class ResearchRuntime {
             timestamp: Date.now(),
             content: JSON.stringify({
               question: run.question,
+              ragCoverage:ragState.coverage,ragInstructions:ragState.profile==='rag-v2'?'使用retrieve_evidence查找、read_section/read_document按cursor补读；partial不可自称全文或完整比较':undefined,
               resolvedObjectId: resolveResearchReference(run.question, memories)
                 .objectId,
               budgetRef: run.id,
@@ -679,20 +670,19 @@ export class ResearchRuntime {
           },
         ];
       };
-      const enforceOutbound = () => {
-        check();
+      const enforceOutbound = async () => {
+        (await check());
+        if(db instanceof PgDatabase&&ragState.profile==='rag-v2')await assertRagSourcesCurrent(db,ragState);
         if (
-          sentDependencies.some(
-            (d) => !sourceValid(db, user(), d, config.codeRoots),
-          ) ||
-          sentMemories.some(
-            (m) =>
-              !db
+          (await someAsync(sentDependencies, async (d) => !(await sourceValid(db, (await user()), d, config.codeRoots)),
+          )) ||
+          (await someAsync(sentMemories, async (m) =>
+              !(await db
                 .prepare(
                   "SELECT 1 FROM research_memories WHERE id=? AND owner_id=? AND topic_id=? AND revision=? AND disabled=0",
                 )
-                .get(m.id, run.owner_id, run.topic_id, m.revision),
-          )
+                .get(m.id, run.owner_id, run.topic_id, m.revision)),
+          ))
         )
           throw new AppError(
             "permission_denied",
@@ -712,16 +702,17 @@ export class ResearchRuntime {
               _model: unknown,
               context: Parameters<MutableModels["streamSimple"]>[1],
               options?: Parameters<MutableModels["streamSimple"]>[2],
-            ) => {
-              const safe = { ...context, messages: rebuild(context.messages) };
-              modelCallId = requestReservation(
+            ) => authorizedStream(model,async () => {
+              const safe = { ...context, messages: (await rebuild(context.messages)) };
+              modelCallId = (await requestReservation(
                 db,
                 run.id,
                 safe,
                 4096,
                 "generate",
                 Date.now() - lastWallCommit,
-              );
+              ));
+              await enforceOutbound();
               return target.streamSimple(
                 { ...model, baseUrl: settings.baseUrl },
                 safe,
@@ -733,7 +724,8 @@ export class ResearchRuntime {
                       payload,
                       requestModel,
                     );
-                    enforceOutbound();
+                    try { await enforceOutbound(); }
+                    catch(error) { controller.abort(error); throw error; }
                     return transformed;
                   },
                   maxTokens: 4096,
@@ -744,7 +736,7 @@ export class ResearchRuntime {
                     : controller.signal,
                 },
               );
-            };
+            });
           const value = Reflect.get(target, key);
           return typeof value === "function" ? value.bind(target) : value;
         },
@@ -755,7 +747,7 @@ export class ResearchRuntime {
           tools: durableTools,
           hooks: [
             hook(GenerationTask, {
-              afterResponse: (message) => {
+              afterResponse: async (message) => {
                 assistantTurns++;
                 lastAssistant = message;
                 if (
@@ -763,14 +755,14 @@ export class ResearchRuntime {
                   message.stopReason !== "aborted" &&
                   message.stopReason !== "error"
                 )
-                  settleRequest(
+                  (await settleRequest(
                     db,
                     modelCallId,
                     run.owner_id,
                     DEEPSEEK + "/" + model.id,
                     message.usage,
                     resolved.inCatalog && settings.baseUrl === model.baseUrl,
-                  );
+                  ));
               },
             }),
           ],
@@ -795,7 +787,7 @@ export class ResearchRuntime {
       conversation = await harness.root(ctx);
       const previous = await harness.snapshot(RunDoc, conversation.id, ctx);
       if (previous?.runId && previous.runId !== run.id) {
-        const previousRun = runFor(db, run.owner_id, previous.runId);
+        const previousRun = (await runFor(db, run.owner_id, previous.runId));
         if (previousRun.status === "cancelled")
           await conversation.abort(ctx, { background: true });
         else if (previousRun.status !== "completed")
@@ -819,6 +811,7 @@ export class ResearchRuntime {
         if (d.runId !== run.id) {
           d.runId = run.id;
           d.evidence = "[]";
+          d.rag=JSON.stringify(ragState.snapshot());
           d.submitted = "";
           d.artifact = "";
           d.tools = "[]";
@@ -827,11 +820,14 @@ export class ResearchRuntime {
         }
         return { ...d };
       }, ctx);
+      if(stored.rag){ragState=new RagRunState({profile:ragState.profile,intent:ragState.intent,snapshot:JSON.parse(stored.rag)});documentDeps.ragState=ragState;}
       const oldEvidence = JSON.parse(stored.evidence) as Evidence[];
+      if(db instanceof PgDatabase&&ragState.profile==='rag-v2')await assertRagSourcesCurrent(db,ragState);
       pool.reserveIds(oldEvidence.map((e) => e.id));
       pool.restore(
-        validEvidence(db, user(), oldEvidence, scope, config.codeRoots),
+        (await validEvidence(db, (await user()), oldEvidence, scope, config.codeRoots)),
       );
+      if(ragState.profile==='rag-v2'&&pool.all().length!==oldEvidence.length)throw new RagRebaseRequired();
       submitted = stored.submitted
         ? (JSON.parse(stored.submitted) as SubmittedAnswer)
         : undefined;
@@ -841,27 +837,24 @@ export class ResearchRuntime {
         controller.abort();
         await conversation!.abort(ctx);
       });
-      db.prepare(
+      (await db.prepare(
         "UPDATE research_runs SET status='running',revision=revision+1,updated_at=? WHERE id=? AND owner_id=?",
-      ).run(now(), run.id, run.owner_id);
+      ).run(now(), run.id, run.owner_id));
       if (stored.artifact) {
         const artifact = JSON.parse(stored.artifact) as Artifact;
         const stale =
-          (artifact.sourceDependencies ?? []).some(
-            (d) => !sourceValid(db, user(), d, config.codeRoots),
-          ) ||
-          artifact.evidence.some(
-            (e) => !sourceValid(db, user(), dependencyOf(e), config.codeRoots),
-          ) ||
-          (artifact.memoryRevisions ?? []).some(
-            (m) =>
-              !db
+          (await someAsync((artifact.sourceDependencies ?? []), async (d) => !(await sourceValid(db, (await user()), d, config.codeRoots)),
+          )) ||
+          (await someAsync(artifact.evidence, async (e) => !(await sourceValid(db, (await user()), dependencyOf(e), config.codeRoots)),
+          )) ||
+          (await someAsync((artifact.memoryRevisions ?? []), async (m) =>
+              !(await db
                 .prepare(
                   "SELECT 1 FROM research_memories WHERE id=? AND owner_id=? AND revision=? AND disabled=0",
                 )
-                .get(m.id, run.owner_id, m.revision),
-          );
-        if (!stale) return this.project(run, artifact);
+                .get(m.id, run.owner_id, m.revision)),
+          ));
+        if (!stale) return (await this.project(run, artifact));
         stored.artifact = "";
         stored.refresh = true;
         submitted = undefined;
@@ -872,7 +865,7 @@ export class ResearchRuntime {
           d.refresh = true;
         }, ctx);
       }
-      const reference = resolveResearchReference(run.question, topicState());
+      const reference = resolveResearchReference(run.question, (await topicState()));
       if (reference.clarification && !run.submission_id) {
         const receipt = await conversation.submit(
           {
@@ -889,7 +882,7 @@ export class ResearchRuntime {
           ctx,
         );
         await receipt.wait(ctx);
-        const artifact = this.assemble(
+        const artifact = (await this.assemble(
           run,
           {
             answer: reference.clarification,
@@ -907,12 +900,12 @@ export class ResearchRuntime {
           0,
           model.id,
           systemPrompt,
-        );
+        ));
         await conversation.commit(async (tx) => {
           const d = await tx.doc(RunDoc, conversation!.id);
           d.artifact = JSON.stringify(artifact);
         }, ctx);
-        return this.project(run, artifact);
+        return (await this.project(run, artifact));
       }
       let submission = run.submission_id
         ? await harness.submission(
@@ -954,9 +947,9 @@ export class ResearchRuntime {
           "internal",
           "持久任务提交不存在，未创建替代付费请求。",
         );
-      db.prepare(
+      (await db.prepare(
         "UPDATE research_runs SET submission_id=?,updated_at=? WHERE id=? AND owner_id=?",
-      ).run(String(submission.id), now(), run.id, run.owner_id);
+      ).run(String(submission.id), now(), run.id, run.owner_id));
       const beforeWait = await submission.status(ctx);
       let settled = await submission.wait(ctx);
       // A crashed in-flight attempt may settle unanswered during SDK recovery. One explicit continue may advance it.
@@ -973,13 +966,13 @@ export class ResearchRuntime {
           },
           ctx,
         );
-        db.prepare(
+        (await db.prepare(
           "UPDATE research_runs SET submission_id=? WHERE id=? AND owner_id=?",
-        ).run(String(submission.id), run.id, run.owner_id);
+        ).run(String(submission.id), run.id, run.owner_id));
         settled = await submission.wait(ctx);
       }
       await conversation.waitForIdle(ctx);
-      check();
+      (await check());
       if (settled.status !== "done")
         throw new AppError(
           "upstream_unavailable",
@@ -994,17 +987,15 @@ export class ResearchRuntime {
           AssistantMessage | undefined;
       }
       const changed =
-        sentDependencies.some(
-          (d) => !sourceValid(db, user(), d, config.codeRoots),
-        ) ||
-        sentMemories.some(
-          (m) =>
-            !db
+        (await someAsync(sentDependencies, async (d) => !(await sourceValid(db, (await user()), d, config.codeRoots)),
+        )) ||
+        (await someAsync(sentMemories, async (m) =>
+            !(await db
               .prepare(
                 "SELECT 1 FROM research_memories WHERE id=? AND owner_id=? AND topic_id=? AND revision=? AND disabled=0",
               )
-              .get(m.id, run.owner_id, run.topic_id, m.revision),
-        );
+              .get(m.id, run.owner_id, run.topic_id, m.revision)),
+        ));
       if (changed) {
         submitted = undefined;
         await conversation.commit(async (tx) => {
@@ -1018,14 +1009,14 @@ export class ResearchRuntime {
         );
       }
       await save();
-      const valid = validEvidence(
+      const valid = (await validEvidence(
         db,
-        user(),
+        (await user()),
         pool.all(),
         scope,
         config.codeRoots,
-      );
-      const artifact = this.assemble(
+      ));
+      const artifact = (await this.assemble(
         run,
         submitted,
         lastAssistant,
@@ -1036,18 +1027,23 @@ export class ResearchRuntime {
         assistantTurns,
         model.id,
         systemPrompt,
-      );
+      ));
       artifact.memories = pendingMemories;
       artifact.memoryRevisions = sentMemories;
       artifact.sourceDependencies = sentDependencies;
+      if(ragState.profile==='rag-v2'&&ragState.coverage?.state==='partial'){
+        artifact.response.answer.evidenceGaps=[...artifact.response.answer.evidenceGaps,...ragState.coverage.missing];
+        artifact.response.answer.limits=[...artifact.response.answer.limits,'宿主仍记录未读范围，当前仅提供局部结论。'];
+        artifact.response.delivery.status='partial';
+      }
       await conversation.commit(async (tx) => {
         const d = await tx.doc(RunDoc, conversation!.id);
         d.artifact = JSON.stringify(artifact);
       }, ctx);
       this.options.afterDurableResult?.(run.id);
-      return this.project(run, artifact);
+      return (await this.project(run, artifact));
     } catch (error) {
-      db.prepare(
+      (await db.prepare(
         "UPDATE research_runs SET status=CASE WHEN status='cancelled' THEN status ELSE 'paused' END,error=?,revision=revision+1,updated_at=? WHERE id=? AND owner_id=? AND status<>'completed'",
       ).run(
         error instanceof AppError
@@ -1056,21 +1052,17 @@ export class ResearchRuntime {
         now(),
         run.id,
         run.owner_id,
-      );
+      ));
       throw error;
     } finally {
       clearTimeout(timer);
       clearInterval(wallHeartbeat);
-      chargeWall();
-      // close() seals the line and cancels active invocations without turning pending tasks into a new run.
-      try {
-        await harness?.close(ctx);
-      } finally {
-        await release().catch(() => {});
-      }
+      try {await chargeWall();} finally {await harness?.close(ctx);}
     }
+
+      } finally {clearTimeout(timer);clearInterval(wallHeartbeat);try{if(db instanceof PgDatabase)await db.postgres.query('UPDATE runtime_partition_registry SET execution_node=NULL WHERE legacy_path=$1 AND execution_node=$2',[path,executionNode]);}finally{await release();}}
   }
-  private assemble(
+  private async assemble(
     run: ResearchRun,
     submitted: SubmittedAnswer | undefined,
     last: AssistantMessage | undefined,
@@ -1081,7 +1073,7 @@ export class ResearchRuntime {
     turn: number,
     model: string,
     system: string,
-  ): Artifact {
+  ): Promise<Artifact> {
     const body =
       submitted?.answer ??
       last?.content
@@ -1094,11 +1086,11 @@ export class ResearchRuntime {
       new Map(evidence.map((e) => [e.id, e])),
       { quotes: submitted?.quotes ?? [], requireQuotes: true },
     );
-    const usageRows = this.deps.db
+    const usageRows = (await this.deps.db
       .prepare(
         "SELECT input_tokens,output_tokens,cache_read,cache_creation,cost_usd FROM usage_events WHERE run_id=?",
       )
-      .all(run.id) as unknown as {
+      .all(run.id)) as unknown as {
       input_tokens: number;
       output_tokens: number;
       cache_read: number;
@@ -1147,6 +1139,7 @@ export class ResearchRuntime {
         quoteChecks: verified.quoteChecks,
         usage,
         rounds: tools.filter((t) => t.name !== "submit_answer").length,
+        retrievalDurationMs: tools.filter(t => t.name !== 'submit_answer').reduce((sum, t) => sum + t.ms, 0),
         durationMs: Date.now() - started,
       },
       delivery: {
@@ -1201,6 +1194,9 @@ export class ResearchRuntime {
       ),
       citationMap: verified.citations.map((c) => {
         const e = evidence.find((e) => e.id === c.id)!;
+        if (e.kind === 'knowledge') return {
+          id: c.id, source: e.source, chunkId: null, recordId: null, sourceVersion: e.sourceVersion,
+        };
         return e.kind === "document"
           ? {
               id: c.id,
@@ -1236,14 +1232,14 @@ export class ResearchRuntime {
     };
     return { response, finalization, evidence };
   }
-  private project(run: ResearchRun, artifact: Artifact): AskResponse {
+  private async project(run: ResearchRun, artifact: Artifact): Promise<AskResponse> {
     const { db } = this.deps;
-    return withWriteTransaction(db, () => {
-      const current = runFor(db, run.owner_id, run.id);
+    return (await withWriteTransaction(db, async () => {
+      const current = (await runFor(db, run.owner_id, run.id));
       if (current.projected)
         return JSON.parse(current.response_json!) as AskResponse;
       const r = artifact.response;
-      insertAskRecord(db, {
+      (await insertAskRecord(db, {
         runId: run.id,
         question: run.question,
         askedAt: run.started_at,
@@ -1258,14 +1254,14 @@ export class ResearchRuntime {
         warnings: r.answer.warnings,
         answerPreview: r.answer.answer.slice(0, 500),
         userId: run.owner_id,
-      });
-      insertRunTrace(db, {
+      }));
+      (await insertRunTrace(db, {
         finalization: artifact.finalization,
         userId: run.owner_id,
         askedAt: run.started_at,
         recordedAt: now(),
-      });
-      db.prepare(
+      }));
+      (await db.prepare(
         "UPDATE research_runs SET status='completed',response_json=?,evidence_json=?,projection_json=?,projected=1,error=NULL,revision=revision+1,updated_at=? WHERE id=? AND owner_id=?",
       ).run(
         JSON.stringify(r),
@@ -1274,12 +1270,12 @@ export class ResearchRuntime {
         now(),
         run.id,
         run.owner_id,
-      );
+      ));
       // Projection is atomic with history. Only source-linked candidates enter memory.
       for (const memory of artifact.memories ?? []) {
         const memoryId = hash([run.id, memory.key]);
-        db.prepare(
-          "INSERT OR IGNORE INTO research_memories(id,topic_id,owner_id,kind,body_json,dependencies_json,level,created_at,updated_at) VALUES(?,?,?,?,?,?,'candidate',?,?)",
+        (await db.prepare(
+          "INSERT INTO research_memories(id,topic_id,owner_id,kind,body_json,dependencies_json,level,created_at,updated_at) VALUES(?,?,?,?,?,?,'candidate',?,?) ON CONFLICT DO NOTHING",
         ).run(
           memoryId,
           run.topic_id,
@@ -1289,8 +1285,8 @@ export class ResearchRuntime {
           JSON.stringify(memory.dependencies),
           now(),
           now(),
-        );
-        db.prepare(
+        ));
+        if(!(db instanceof PgDatabase)){(await db.prepare(
           "INSERT INTO research_memory_fts(id,topic_id,owner_id,text) VALUES(?,?,?,?)",
         ).run(
           memoryId,
@@ -1301,11 +1297,11 @@ export class ResearchRuntime {
             ...(memory.body.aliases ?? []),
             ...(memory.body.conditions ?? []),
           ].join(" "),
-        );
+        ));}
       }
       const id = hash(["answer-memory", run.id]);
-      db.prepare(
-        "INSERT OR IGNORE INTO research_memories(id,topic_id,owner_id,kind,body_json,dependencies_json,level,created_at,updated_at) VALUES(?,?,?,'claim',?,?,'candidate',?,?)",
+      (await db.prepare(
+        "INSERT INTO research_memories(id,topic_id,owner_id,kind,body_json,dependencies_json,level,created_at,updated_at) VALUES(?,?,?,'claim',?,?,'candidate',?,?) ON CONFLICT DO NOTHING",
       ).run(
         id,
         run.topic_id,
@@ -1320,12 +1316,12 @@ export class ResearchRuntime {
         JSON.stringify(artifact.evidence.map(dependencyOf)),
         now(),
         now(),
-      );
-      db.prepare(
+      ));
+      if(!(db instanceof PgDatabase)){(await db.prepare(
         "INSERT INTO research_memory_fts(id,topic_id,owner_id,text) VALUES(?,?,?,?)",
-      ).run(id, run.topic_id, run.owner_id, r.answer.answer);
+      ).run(id, run.topic_id, run.owner_id, r.answer.answer));}
       return r;
-    });
+    }));
   }
 }
 interface Artifact {

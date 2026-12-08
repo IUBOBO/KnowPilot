@@ -11,11 +11,16 @@
   },
   "dependencies": {
     "@knowpilot/shared": "*",
+    "@radix-ui/react-dropdown-menu": "2.2.3",
+    "@radix-ui/react-tooltip": "1.4.3",
     "katex": "0.19.1",
     "pdfjs-dist": "5.4.296",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "react-router-dom": "^7.18.4"
+    "react-router-dom": "^7.18.4",
+    "remark-gfm": "4.0.1",
+    "remark-parse": "11.0.0",
+    "unified": "11.0.5"
   },
   "devDependencies": {
     "@types/react": "^19.2.0",

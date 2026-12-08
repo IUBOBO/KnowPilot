@@ -40,19 +40,19 @@ export async function retrieveDocumentsV1(
   const notice = flags.has('rerank_fallback') ? fallbackNotice : search.notice;
   const { documentId, material } = request.scope;
   if (documentId !== undefined || material !== undefined) {
-    const condition = documentId === undefined ? 'd.material = ?' : 'd.id = ? AND (? IS NULL OR d.material = ?)';
+    const condition = documentId === undefined ? 'd.material = ?' : "d.id = ? AND (CAST(? AS TEXT) IS NULL OR d.material = ?)";
     const parameters = documentId === undefined ? [material ?? null] : [documentId, material ?? null, material ?? null];
-    const states = db.prepare(`SELECT DISTINCT CASE
+    const states = (await db.prepare(`SELECT DISTINCT CASE
       WHEN d.status <> 'ready' OR NOT EXISTS (SELECT 1 FROM doc_chunks c WHERE c.doc_id = d.id)
         THEN 'index_unavailable'
       WHEN d.index_version < ? THEN 'index_stale'
     END AS diagnostic FROM documents d WHERE ${condition} ORDER BY diagnostic`)
-      .all(INDEX_VERSION, ...parameters) as { diagnostic: 'index_stale' | 'index_unavailable' | null }[];
+      .all(INDEX_VERSION, ...parameters)) as { diagnostic: 'index_stale' | 'index_unavailable' | null }[];
     for (const { diagnostic } of states) {
       if (diagnostic !== null) flags.add(diagnostic);
     }
   }
-  const versions = loadChunkEvidenceRows(db, search.hits.map((hit) => hit.chunkId));
+  const versions = (await loadChunkEvidenceRows(db, search.hits.map((hit) => hit.chunkId)));
   const hits: DocumentRetrievalHit[] = [];
   for (const hit of search.hits) {
     const source = versions.get(hit.chunkId);
@@ -75,7 +75,7 @@ export async function retrieveDocumentsV1(
   };
 }
 
-export function retrieveRecordsV1(db: Db, request: RecordRetrievalRequest, user: AuthUser): RetrievalResponseV1 {
+export async function retrieveRecordsV1(db: Db, request: RecordRetrievalRequest, user: AuthUser): Promise<RetrievalResponseV1> {
   const scope = request.scope;
   if (scope.recordId !== undefined && (request.offset !== 0 ||
       Object.entries(scope).some(([key, value]) => !['kind', 'recordType', 'recordId'].includes(key) && value !== undefined))) {
@@ -92,7 +92,7 @@ export function retrieveRecordsV1(db: Db, request: RecordRetrievalRequest, user:
     : scope.recordType === 'M-PATENT' ? { ...page, ...person, ...year, type: scope.recordType, filter: scope.milestone ?? 'all' }
     : scope.recordType === 'M-PERSON' ? { ...page, type: scope.recordType, ...(scope.status === undefined ? {} : { status: scope.status }) }
     : { ...page, ...person, type: scope.recordType };
-  const { records, matched } = queryLedger(db, query, { user }, new Date().toISOString());
+  const { records, matched } = (await queryLedger(db, query, { user }, new Date().toISOString()));
   const hits = records.map((record) => ({
     ...record,
     kind: 'record' as const,

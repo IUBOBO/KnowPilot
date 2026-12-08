@@ -7,7 +7,7 @@ import { seedMentorWorkspace } from '../../server/src/meetings/mentor-workspace/
 import { withMeetingBrowser } from './meeting-browser.mjs';
 
 await withMeetingBrowser(async ({ principal, db, config }) => {
-  const f = seedMentorWorkspace({ db, config, models: createLabModels() });
+  const f = await seedMentorWorkspace({ db, config, models: createLabModels() });
   const shots = resolve(process.env.KP_UI_ARTIFACTS ?? 'tmp/mentor-workspace');
   await mkdir(shots, { recursive: true });
   const path = '/mentor-workspace/' + f.group + '/' + f.owner;
@@ -83,7 +83,7 @@ await withMeetingBrowser(async ({ principal, db, config }) => {
   await mentorA.getByRole('heading', { name: '已确认的个人记录' }).waitFor();
   assert.equal(new URL(mentorA.url()).hash, '#record-' + f.versions[0]);
 
-  changeMeetingAccess(db, 'admin', f.group, { kind: 'membership', userId: 'mentor-b', enabled: true });
+  await changeMeetingAccess(db, 'admin', f.group, { kind: 'membership', userId: 'mentor-b', enabled: true });
   f.appoint(f.group, 'mentor-b', f.owner, true);
   f.appoint(f.group, 'mentor-a', f.owner, false);
   await Promise.all([
@@ -100,7 +100,7 @@ await withMeetingBrowser(async ({ principal, db, config }) => {
       await mentorB.getByText('暂无本人待确认的反馈。', { exact: true }).waitFor();
     })(),
   ]);
-  changeMeetingAccess(db, 'admin', f.group, { kind: 'membership', userId: f.owner, enabled: false });
+  await changeMeetingAccess(db, 'admin', f.group, { kind: 'membership', userId: f.owner, enabled: false });
   await mentorB.reload();
   await mentorB.getByRole('alert').getByText('找不到可指导的成员。').waitFor();
   console.log('PASS Edge mentor workspace: desktop and 360px, feedback publication, task approval, exact source links, and cross-group/reassigned access.');

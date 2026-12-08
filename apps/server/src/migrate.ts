@@ -1,3 +1,4 @@
+import { openApplicationDb } from './db/application.ts';
 /**
  * 独立迁移命令：npm run migrate
  *
@@ -10,7 +11,8 @@ import { loadConfig } from './config.ts';
 import { openDb } from './db/index.ts';
 
 const cfg = loadConfig();
-const { db, migration } = openDb(cfg.dbPath);
+if(cfg.databaseConfigFile){await import('../../../scripts/dev/migrate-platform.ts');process.exit(0);}
+const { db, migration } = await openApplicationDb(cfg);
 
 console.log(`数据库：${cfg.dbPath}`);
 console.log(`结构版本：v${migration.fromVersion} -> v${migration.toVersion}`);
@@ -19,4 +21,4 @@ if (migration.applied.length === 0) {
 } else {
   for (const m of migration.applied) console.log(`  + ${m}`);
 }
-db.close();
+(await db.close());

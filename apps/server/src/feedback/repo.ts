@@ -49,10 +49,10 @@ export interface NewFeedback {
  * 不存在的运行在响应上必须**不可区分**（都 404），否则 runId 就能被拿来探测
  * "某次问答是否存在"。
  */
-export function findAskRecordOwner(db: Db, runId: string): string | null {
-  const row = db
+export async function findAskRecordOwner(db: Db, runId: string): Promise<string | null> {
+  const row = (await db
     .prepare('SELECT user_id FROM ask_records WHERE run_id = ?')
-    .get(runId) as { user_id: string | null } | undefined;
+    .get(runId)) as { user_id: string | null } | undefined;
   return row?.user_id ?? null;
 }
 
@@ -62,8 +62,8 @@ export function findAskRecordOwner(db: Db, runId: string): string | null {
  * `created_at` 只在第一次写入时设置，改投只动 `updated_at`：
  * 管理端要能分辨"他一开始就打了踩"与"他先赞后改踩"。
  */
-export function upsertFeedback(db: Db, input: NewFeedback, now: string): AnswerFeedback {
-  db.prepare(
+export async function upsertFeedback(db: Db, input: NewFeedback, now: string): Promise<AnswerFeedback> {
+  (await db.prepare(
     `INSERT INTO answer_feedback (run_id, user_id, rating, reasons, note, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(run_id) DO UPDATE SET
@@ -79,9 +79,9 @@ export function upsertFeedback(db: Db, input: NewFeedback, now: string): AnswerF
     input.note,
     now,
     now,
-  );
+  ));
 
-  const saved = getFeedback(db, input.runId);
+  const saved = (await getFeedback(db, input.runId));
   if (saved === null) {
     // 刚写进去却读不到：与投稿建档后的同一条判断，属于真正的内部错误。
     throw new Error(`反馈写入后读不到 run ${input.runId}`);
@@ -92,10 +92,10 @@ export function upsertFeedback(db: Db, input: NewFeedback, now: string): AnswerF
 const FEEDBACK_SELECT = `SELECT run_id, user_id, rating, reasons, note, created_at, updated_at
        FROM answer_feedback`;
 
-export function getFeedback(db: Db, runId: string): AnswerFeedback | null {
-  const row = db
+export async function getFeedback(db: Db, runId: string): Promise<AnswerFeedback | null> {
+  const row = (await db
     .prepare(`${FEEDBACK_SELECT} WHERE run_id = ?`)
-    .get(runId) as unknown as FeedbackRow | undefined;
+    .get(runId)) as unknown as FeedbackRow | undefined;
   return row === undefined ? null : toFeedback(row);
 }
 
@@ -117,28 +117,28 @@ const ADMIN_FEEDBACK_SELECT = `SELECT f.run_id, f.user_id, f.rating, f.reasons, 
  */
 // A changed rating/comment becomes actionable again.
 const pendingFeedback = "f.rating='down' AND NOT EXISTS (SELECT 1 FROM feedback_reviews v WHERE v.run_id=f.run_id AND v.feedback_updated_at=f.updated_at)";
-export function countPendingFeedback(db: Db): number {
-  return Number(db.prepare('SELECT COUNT(*) AS n FROM answer_feedback f WHERE ' + pendingFeedback).get()?.n);
+export async function countPendingFeedback(db: Db): Promise<number> {
+  return Number((await db.prepare('SELECT COUNT(*) AS n FROM answer_feedback f WHERE ' + pendingFeedback).get())?.n);
 }
 
-export function listAdminFeedback(
+export async function listAdminFeedback(
   db: Db,
   rating: FeedbackRating | null,
   limit: number,
   pending = false,
   offset = 0,
-): AdminFeedbackItem[] {
+): Promise<AdminFeedbackItem[]> {
   const where = pending ? 'WHERE ' + pendingFeedback : rating === null ? '' : 'WHERE f.rating = ?';
-  const rows = db
+  const rows = (await db
     .prepare(`${ADMIN_FEEDBACK_SELECT} ${where} ORDER BY f.updated_at DESC,f.run_id LIMIT ? OFFSET ?`)
-    .all(...(pending || rating === null ? [limit, offset] : [rating, limit, offset])) as unknown as AdminFeedbackRow[];
+    .all(...(pending || rating === null ? [limit, offset] : [rating, limit, offset]))) as unknown as AdminFeedbackRow[];
   return rows.map(toAdminItem);
 }
 
-export function getAdminFeedback(db: Db, runId: string): AdminFeedbackItem | null {
-  const row = db
+export async function getAdminFeedback(db: Db, runId: string): Promise<AdminFeedbackItem | null> {
+  const row = (await db
     .prepare(`${ADMIN_FEEDBACK_SELECT} WHERE f.run_id = ?`)
-    .get(runId) as unknown as AdminFeedbackRow | undefined;
+    .get(runId)) as unknown as AdminFeedbackRow | undefined;
   return row === undefined ? null : toAdminItem(row);
 }
 
@@ -147,27 +147,27 @@ export function getAdminFeedback(db: Db, runId: string): AdminFeedbackItem | nul
  *
  * 筛选按钮上要写"踩 12"，如果这里跟着筛选走，切到"赞"时踩的数字会变成 0。
  */
-export function feedbackCounts(db: Db): { all: number; up: number; down: number } {
-  const row = db
+export async function feedbackCounts(db: Db): Promise<{ all: number; up: number; down: number }> {
+  const row = (await db
     .prepare(
       `SELECT COUNT(*) AS total,
               COALESCE(SUM(CASE WHEN rating = 'up'   THEN 1 ELSE 0 END), 0) AS up_count,
               COALESCE(SUM(CASE WHEN rating = 'down' THEN 1 ELSE 0 END), 0) AS down_count
        FROM answer_feedback`,
     )
-    .get() as { total: number; up_count: number; down_count: number };
+    .get()) as { total: number; up_count: number; down_count: number };
   return { all: row.total, up: row.up_count, down: row.down_count };
 }
 
 /** 导出审计。每一次成功导出写一行；失败不写（没有东西被交出去）。 */
-export function insertFeedbackExport(
+export async function insertFeedbackExport(
   db: Db,
   input: { id: string; runId: string; rating: FeedbackRating; exportedBy: string; exportedAt: string },
-): void {
-  db.prepare(
+): Promise<void> {
+  (await db.prepare(
     `INSERT INTO feedback_exports (id, run_id, rating, exported_by, exported_at)
      VALUES (?, ?, ?, ?, ?)`,
-  ).run(input.id, input.runId, input.rating, input.exportedBy, input.exportedAt);
+  ).run(input.id, input.runId, input.rating, input.exportedBy, input.exportedAt));
 }
 
 function toFeedback(row: FeedbackRow): AnswerFeedback {

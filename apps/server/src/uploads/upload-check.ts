@@ -139,23 +139,23 @@ async function main(): Promise<void> {
   const cfg = buildConfig();
   const { db, migration } = openDb(cfg.dbPath);
   const models = createLabModels();
-  const app = createApp({
+  const app = (await createApp({
     db,
     config: cfg,
     schemaVersion: migration.toVersion,
     startedAt: Date.now(),
     models,
-  });
+  }));
   // 第二个实例：只把单文件上限调到"实际上没有上限"，用来验证磁盘空间那道闸。
   // 需要单独一个实例，是因为正常那套里有"超过 64 MB 直接拒"的前置检查，
   // 而我们要测的恰好是它后面那一步（507 而不是 400）。
-  const appNoCap = createApp({
+  const appNoCap = (await createApp({
     db,
     config: buildConfig({ uploadMaxBytes: Number.MAX_SAFE_INTEGER }),
     schemaVersion: migration.toVersion,
     startedAt: Date.now(),
     models,
-  });
+  }));
 
   // ── 会话 ───────────────────────────────────────────────────
   //
@@ -173,14 +173,14 @@ async function main(): Promise<void> {
     new Date(),
   );
   {
-    const { token } = createSession(db, {
+    const { token } = (await createSession(db, {
       userId: verifierId,
       now: new Date(),
       idleDays: cfg.sessionIdleDays,
       maxDays: cfg.sessionMaxDays,
       ip: null,
       userAgent: null,
-    });
+    }));
     sessionCookie = `${SESSION_COOKIE}=${token}`;
   }
 
@@ -686,7 +686,7 @@ async function main(): Promise<void> {
   //
   // 三个身份：verifier（本脚本一直用的 member）、other（另一个 member）、
   // admin。成员的资料**不**互相可见，"是不是管理员"则是另一档。
-  const { token: otherToken } = createSession(db, {
+  const { token: otherToken } = (await createSession(db, {
     userId: await insertUser(
       db,
       'verify-other',
@@ -698,8 +698,8 @@ async function main(): Promise<void> {
     maxDays: cfg.sessionMaxDays,
     ip: null,
     userAgent: null,
-  });
-  const { token: adminToken } = createSession(db, {
+  }));
+  const { token: adminToken } = (await createSession(db, {
     userId: await insertUser(
       db,
       'verify-admin',
@@ -711,7 +711,7 @@ async function main(): Promise<void> {
     maxDays: cfg.sessionMaxDays,
     ip: null,
     userAgent: null,
-  });
+  }));
   const otherCookie = `${SESSION_COOKIE}=${otherToken}`;
   const adminCookie = `${SESSION_COOKIE}=${adminToken}`;
 
@@ -807,7 +807,7 @@ async function main(): Promise<void> {
   // id 必须长成会话 id 的样子（64 位十六进制，见 uploads/layout.ts 的 assertSessionId）——
   // 任意字符串会在读片目录那一步被判形状不对，测不到"归属放行"这件事本身。
   const LEGACY_ID = '5e55' + '10a'.repeat(20); // 「有 'legacy' 味道」的固定值，不可能是真实文件的哈希
-  insertSession(db, {
+  (await insertSession(db, {
     id: LEGACY_ID,
     targetDir: 'medical/legacy',
     fileName: 'legacy.bin',
@@ -817,7 +817,7 @@ async function main(): Promise<void> {
     createdBy: null,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
-  });
+  }));
 
   await check('★ NULL 归属的历史会话：所有登录用户都能接着传（公共历史数据）', async () => {
     const res = await api(`/api/v1/uploads/${LEGACY_ID}`);
@@ -831,7 +831,7 @@ async function main(): Promise<void> {
   });
 
   // ── 结果 ────────────────────────────────────────────────────
-  db.close();
+  (await db.close());
   const total = passed + failures.length;
   console.log(`\n${passed}/${total} 通过`);
   if (failures.length > 0) {

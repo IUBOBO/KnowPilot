@@ -74,27 +74,27 @@ const cfgOn: AppConfig = { ...cfgOff, rerankEnabled: true };
 
 const { db } = openDb(':memory:');
 
-function insertDoc(id: string, material: string, title: string): void {
-  db.prepare(
+async function insertDoc(id: string, material: string, title: string): Promise<void> {
+  (await db.prepare(
     `INSERT INTO documents (id, material, title, source_path, content_hash, created_at)
      VALUES (?, ?, ?, NULL, ?, ?)`,
-  ).run(id, material, title, `hash-${id}`, NOW);
+  ).run(id, material, title, `hash-${id}`, NOW));
 }
 
-function insertChunk(id: string, docId: string, ordinal: number, text: string): void {
-  db.prepare(
+async function insertChunk(id: string, docId: string, ordinal: number, text: string): Promise<void> {
+  (await db.prepare(
     `INSERT INTO doc_chunks (id, doc_id, ordinal, text, text_seg, page, token_count)
      VALUES (?, ?, ?, ?, ?, NULL, ?)`,
-  ).run(id, docId, ordinal, text, segmentForIndex(text), text.length);
+  ).run(id, docId, ordinal, text, segmentForIndex(text), text.length));
 }
 
-insertDoc('doc-rule', 'rule', '制度');
-insertDoc('doc-paper', 'paper', '论文');
-insertChunk('rule-1', 'doc-rule', 0, `重排目标 第一段内容 [S1]`);
-insertChunk('rule-2', 'doc-rule', 1, `重排目标 第二段内容 [S2]`);
-insertChunk('rule-3', 'doc-rule', 2, `重排目标 第三段内容 [S3]`);
-insertChunk('rule-4', 'doc-rule', 3, `重排目标 第四段内容 [S4]`);
-insertChunk('paper-1', 'doc-paper', 0, `重排目标 材料外干扰 [S9]`);
+(await insertDoc('doc-rule', 'rule', '制度'));
+(await insertDoc('doc-paper', 'paper', '论文'));
+(await insertChunk('rule-1', 'doc-rule', 0, `重排目标 第一段内容 [S1]`));
+(await insertChunk('rule-2', 'doc-rule', 1, `重排目标 第二段内容 [S2]`));
+(await insertChunk('rule-3', 'doc-rule', 2, `重排目标 第三段内容 [S3]`));
+(await insertChunk('rule-4', 'doc-rule', 3, `重排目标 第四段内容 [S4]`));
+(await insertChunk('paper-1', 'doc-paper', 0, `重排目标 材料外干扰 [S9]`));
 
 /** 记录每次调用收到的候选原文；分数由调用方决定。 */
 function recordingScorer(scores: (texts: string[]) => number[] | Promise<number[]>) {
@@ -111,10 +111,10 @@ function recordingScorer(scores: (texts: string[]) => number[] | Promise<number[
 const baseline = await searchDocuments(db, cfgOff, { query: QUERY, mode: 'hybrid', limit: 2 });
 const baselineIds = baseline.hits.map((h) => h.chunkId);
 
-function textOf(chunkId: string): string {
-  const row = db.prepare(
+async function textOf(chunkId: string): Promise<string> {
+  const row = (await db.prepare(
     'SELECT c.text, c.section_path, d.title FROM doc_chunks c JOIN documents d ON d.id = c.doc_id WHERE c.id = ?',
-  ).get(chunkId) as
+  ).get(chunkId)) as
     | { text: string; section_path: string | null; title: string }
     | undefined;
   return row === undefined ? '' : rankingText(row.title, parseSectionPath(row.section_path), row.text);
@@ -164,8 +164,8 @@ console.log('重排接线（零模型）：开启 / 关闭 / 截断 / 回退');
   check('候选池被截到 depth=2', (calls[0]?.length ?? 0) === 2, `实际 ${calls[0]?.length}`);
   check(
     '候选池内容 = 融合顺序的前 2 名',
-    (calls[0] ?? []).join('|') === baselineIds.map(textOf).join('|'),
-    `${(calls[0] ?? []).join('|')} vs ${baselineIds.map(textOf).join('|')}`,
+    (calls[0] ?? []).join('|') === (await Promise.all(baselineIds.map(textOf))).join('|'),
+    `${(calls[0] ?? []).join('|')} vs ${(await Promise.all(baselineIds.map(textOf))).join('|')}`,
   );
   check('ranking.mode = rerank', res.ranking?.mode === 'rerank', JSON.stringify(res.ranking));
   check('ranking.candidates = 2', res.ranking?.candidates === 2, String(res.ranking?.candidates));

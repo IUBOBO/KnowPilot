@@ -39,10 +39,10 @@ const owner = {
   role: "member",
   groupId: null,
 };
-const topic = createTopic(db, owner.id, "持续研究 A");
-const runtime = researchRuntime(deps);
+const topic = await createTopic(db, owner.id, "持续研究 A");
+const runtime = await researchRuntime(deps);
 for (let i = 1; i <= 32; i++) {
-  const { run } = admitRun(
+  const { run } = await admitRun(
     db,
     owner,
     topic.id,
@@ -54,11 +54,11 @@ for (let i = 1; i <= 32; i++) {
 const api = serve({
   hostname: "127.0.0.1",
   port: 0,
-  fetch: createApp({
+  fetch: (await createApp({
     ...deps,
     schemaVersion: migration.toVersion,
     startedAt: Date.now(),
-  }).fetch,
+  })).fetch,
 });
 if (!api.listening) await once(api, "listening");
 const target = "http://127.0.0.1:" + api.address().port;
@@ -83,7 +83,7 @@ try {
     baseURL: origin,
     reducedMotion: "reduce",
   });
-  const { token } = createSession(db, {
+  const { token } = await createSession(db, {
     userId: owner.id,
     now: new Date(),
     idleDays: 1,

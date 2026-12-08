@@ -1,0 +1,131 @@
+{
+  "parent": 167,
+  "prd": "docs/product/rag-refactor-execution-prd.md",
+  "approvedAt": "2026-12-06",
+  "items": [
+    {
+      "id": "RAG-00",
+      "issue": 168,
+      "dependsOn": [],
+      "status": "local_ready"
+    },
+    {
+      "id": "RAG-01",
+      "issue": 169,
+      "dependsOn": [
+        "RAG-00"
+      ],
+      "status": "local_ready"
+    },
+    {
+      "id": "RAG-02",
+      "issue": 170,
+      "dependsOn": [
+        "RAG-01"
+      ],
+      "status": "offline_corpus_and_ocr_calibration_passed"
+    },
+    {
+      "id": "RAG-03",
+      "issue": 171,
+      "dependsOn": [
+        "RAG-01"
+      ],
+      "status": "local_ready"
+    },
+    {
+      "id": "RAG-04",
+      "issue": 172,
+      "dependsOn": [
+        "RAG-02",
+        "RAG-03"
+      ],
+      "status": "local_ready"
+    },
+    {
+      "id": "RAG-05",
+      "issue": 173,
+      "dependsOn": [
+        "RAG-04"
+      ],
+      "status": "real_local_model_checks_passed"
+    },
+    {
+      "id": "RAG-06",
+      "issue": 174,
+      "dependsOn": [
+        "RAG-05"
+      ],
+      "status": "offline_context_checks_passed"
+    },
+    {
+      "id": "RAG-07",
+      "issue": 175,
+      "dependsOn": [
+        "RAG-06"
+      ],
+      "status": "mock_runtime_checks_passed"
+    },
+    {
+      "id": "RAG-08",
+      "issue": 176,
+      "dependsOn": [
+        "RAG-01",
+        "RAG-03",
+        "RAG-07"
+      ],
+      "status": "reader_checks_passed"
+    },
+    {
+      "id": "RAG-09",
+      "issue": 177,
+      "dependsOn": [
+        "RAG-04",
+        "RAG-05",
+        "RAG-06",
+        "RAG-07",
+        "RAG-08"
+      ],
+      "status": "offline_quality_and_pressure_passed"
+    },
+    {
+      "id": "RAG-10",
+      "issue": 178,
+      "dependsOn": [
+        "RAG-07",
+        "RAG-08"
+      ],
+      "status": "local_ui_ready"
+    },
+    {
+      "id": "RAG-11",
+      "issue": 179,
+      "dependsOn": [
+        "RAG-03",
+        "RAG-04",
+        "RAG-05",
+        "RAG-06",
+        "RAG-07",
+        "RAG-08",
+        "RAG-09",
+        "RAG-10"
+      ],
+      "status": "lab_new_run_default_enabled"
+    },
+    {
+      "id": "RAG-12",
+      "issue": 180,
+      "dependsOn": [
+        "RAG-09",
+        "RAG-11"
+      ],
+      "status": "local_ready_for_ui_acceptance"
+    }
+  ],
+  "updatedAt": "2026-12-07",
+  "rollout": "rag-v2.1 enabled for new protocol-3 opted-in legacy-lab runs; old runs and clients stay pinned",
+  "remaining": [
+    "human_ui_acceptance",
+    "authorized_generation_outcome"
+  ]
+}

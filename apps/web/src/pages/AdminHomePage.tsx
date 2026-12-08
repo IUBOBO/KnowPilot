@@ -241,7 +241,7 @@ function DocsCard({ stats }: { stats: AdminDocStats | null }) {
           icon="docs"
           action={<Link className="link-btn" to="/docs">去知识库上传</Link>}
         >
-          知识库里还没有材料。传上来的 PDF、DOCX、MD 或 TXT 会被切块、算出向量，
+          知识库里还没有材料。传上来的 PDF、Word、PowerPoint、Markdown 或纯文本会被切块、算出向量，
           之后知识问答才有资料可查。
         </EmptyState>
       ) : (

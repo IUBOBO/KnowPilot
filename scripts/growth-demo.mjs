@@ -44,7 +44,7 @@ const apiPort = Number(process.env.GROWTH_API_PORT ?? 3086),
 const api = serve({
   hostname: '127.0.0.1',
   port: apiPort,
-  fetch: createApp({ ...d, schemaVersion: migration.toVersion, startedAt: Date.now() }).fetch,
+  fetch: (await createApp({ ...d, schemaVersion: migration.toVersion, startedAt: Date.now() })).fetch,
 });
 const stop = startGrowthWorker(d);
 const target = 'http://127.0.0.1:' + apiPort;

@@ -1,3 +1,4 @@
+import { withWriteTransaction } from '../db/index.ts';
 /**
  * Excel 导入批次与逐行草稿（迁移 v27）。
  *
@@ -82,17 +83,17 @@ const BATCH_COLUMNS = 'id, file_name, file_hash, stored_path, uploaded_by, statu
 const ROW_COLUMNS = `id, batch_id, sheet_name, row_no, target, raw_json, normalized_json,
   issues_json, status, target_id, result_message`;
 
-function batchCounts(db: Db, batchId: string): Record<string, number> {
-  const rows = db
+async function batchCounts(db: Db, batchId: string): Promise<Record<string, number>> {
+  const rows = (await db
     .prepare('SELECT status, COUNT(*) AS n FROM ledger_import_rows WHERE batch_id = ? GROUP BY status')
-    .all(batchId) as unknown as { status: string; n: number }[];
+    .all(batchId)) as unknown as { status: string; n: number }[];
   const counts: Record<string, number> = {};
   for (const r of rows) counts[r.status] = r.n;
   return counts;
 }
 
-function toBatch(db: Db, row: BatchRow): LedgerImportBatch {
-  const counts = batchCounts(db, row.id);
+async function toBatch(db: Db, row: BatchRow): Promise<LedgerImportBatch> {
+  const counts = (await batchCounts(db, row.id));
   return {
     id: row.id,
     fileName: row.file_name,
@@ -104,8 +105,8 @@ function toBatch(db: Db, row: BatchRow): LedgerImportBatch {
   };
 }
 
-function requireBatch(db: Db, id: string, viewer: ImportViewer): BatchRow {
-  const row = db.prepare(`SELECT ${BATCH_COLUMNS} FROM ledger_import_batches WHERE id = ?`).get(id) as
+async function requireBatch(db: Db, id: string, viewer: ImportViewer): Promise<BatchRow> {
+  const row = (await db.prepare(`SELECT ${BATCH_COLUMNS} FROM ledger_import_batches WHERE id = ?`).get(id)) as
     | BatchRow
     | undefined;
   if (row === undefined) throw new AppError('not_found', '没有这个导入批次。');
@@ -115,15 +116,15 @@ function requireBatch(db: Db, id: string, viewer: ImportViewer): BatchRow {
   return row;
 }
 
-function getRow(db: Db, batchId: string, rowId: string): RowRow {
-  const row = db
+async function getRow(db: Db, batchId: string, rowId: string): Promise<RowRow> {
+  const row = (await db
     .prepare(`SELECT ${ROW_COLUMNS} FROM ledger_import_rows WHERE id = ? AND batch_id = ?`)
-    .get(rowId, batchId) as unknown as RowRow | undefined;
+    .get(rowId, batchId)) as unknown as RowRow | undefined;
   if (row === undefined) throw new AppError('not_found', '没有这条导入草稿。');
   return row;
 }
 
-function setRow(
+async function setRow(
   db: Db,
   rowId: string,
   status: LedgerRowStatus,
@@ -131,34 +132,34 @@ function setRow(
   targetId: string | null,
   message: string | null,
   now: string,
-): void {
-  db.prepare(
+): Promise<void> {
+  (await db.prepare(
     `UPDATE ledger_import_rows
         SET status = ?, issues_json = ?, target_id = ?, result_message = ?, updated_at = ?
       WHERE id = ?`,
-  ).run(status, JSON.stringify(issues), targetId, message, now, rowId);
+  ).run(status, JSON.stringify(issues), targetId, message, now, rowId));
 }
 
-export function listBatches(db: Db, viewer: ImportViewer, limit: number): LedgerImportBatch[] {
+export async function listBatches(db: Db, viewer: ImportViewer, limit: number): Promise<LedgerImportBatch[]> {
   const rows = viewer.canManageAll
-    ? (db.prepare(`SELECT ${BATCH_COLUMNS} FROM ledger_import_batches ORDER BY created_at DESC LIMIT ?`)
-        .all(limit) as unknown as BatchRow[])
-    : (db
+    ? ((await db.prepare(`SELECT ${BATCH_COLUMNS} FROM ledger_import_batches ORDER BY created_at DESC LIMIT ?`)
+        .all(limit)) as unknown as BatchRow[])
+    : ((await db
         .prepare(`SELECT ${BATCH_COLUMNS} FROM ledger_import_batches WHERE uploaded_by = ? ORDER BY created_at DESC LIMIT ?`)
-        .all(viewer.userId, limit) as unknown as BatchRow[]);
-  return rows.map((r) => toBatch(db, r));
+        .all(viewer.userId, limit)) as unknown as BatchRow[]);
+  return (await Promise.all(rows.map(async (r) => (await toBatch(db, r)))));
 }
 
-export function getBatch(
+export async function getBatch(
   db: Db,
   id: string,
   viewer: ImportViewer,
-): { batch: LedgerImportBatch; rows: LedgerImportRow[] } {
-  const batch = requireBatch(db, id, viewer);
-  const rows = db
+): Promise<{ batch: LedgerImportBatch; rows: LedgerImportRow[] }> {
+  const batch = (await requireBatch(db, id, viewer));
+  const rows = (await db
     .prepare(`SELECT ${ROW_COLUMNS} FROM ledger_import_rows WHERE batch_id = ? ORDER BY sheet_name, row_no`)
-    .all(id) as unknown as RowRow[];
-  return { batch: toBatch(db, batch), rows: rows.map(toRow) };
+    .all(id)) as unknown as RowRow[];
+  return { batch: (await toBatch(db, batch)), rows: rows.map(toRow) };
 }
 
 /**
@@ -184,20 +185,23 @@ export async function createBatch(
   if (file.previewId !== undefined && !/^[a-f0-9-]{36}$/i.test(file.previewId)) throw new AppError('invalid_argument','预检编号无效。');
   const batchId = file.previewId ? createHash('sha256').update(JSON.stringify([userId,file.previewId,hash,file.mapping])).digest('hex') : randomUUID();
   const storedRel = `${batchId}.xlsx`;
-  db.exec('BEGIN IMMEDIATE');
+  let duplicate: Awaited<ReturnType<typeof getBatch>> | undefined;
+  let storedByThisAttempt=false;
   try {
-    if (file.previewId && db.prepare('SELECT 1 FROM ledger_import_batches WHERE id=? AND uploaded_by=?').get(batchId,userId)) {
-      const saved = getBatch(db,batchId,{userId,canManageAll:false});
-      db.exec('COMMIT');
+    duplicate=await withWriteTransaction(db,async()=>{
+    if (file.previewId && (await db.prepare('SELECT 1 FROM ledger_import_batches WHERE id=? AND uploaded_by=?').get(batchId,userId))) {
+      const saved = (await getBatch(db,batchId,{userId,canManageAll:false}));
       return saved;
     }
     mkdirSync(storageDir, { recursive: true });
-    writeFileSync(join(storageDir, storedRel), file.buffer);
-    db.prepare(
+    if(!existsSync(join(storageDir,storedRel))){
+      writeFileSync(join(storageDir,storedRel),file.buffer,{flag:'wx'});storedByThisAttempt=true;
+    }
+    (await db.prepare(
       `INSERT INTO ledger_import_batches
          (id, file_name, file_hash, stored_path, uploaded_by, status, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, 'draft', ?, ?)`,
-    ).run(batchId, file.fileName, hash, storedRel, userId, now, now);
+    ).run(batchId, file.fileName, hash, storedRel, userId, now, now));
 
     const insert = db.prepare(
       `INSERT INTO ledger_import_rows
@@ -210,46 +214,46 @@ export async function createBatch(
       let status = row.status;
       // 与现有库比对重复候选（只提示，不自动合并）。
       if (row.target === 'person' && row.normalized['studentNo'] !== null) {
-        if (findPersonByStudentNo(db, row.normalized['studentNo'] ?? '') !== null) {
+        if ((await findPersonByStudentNo(db, row.normalized['studentNo'] ?? '')) !== null) {
           status = 'duplicate';
           issues.push('学号在人员主档里已存在');
         }
       }
       if (row.target === 'patent' && row.normalized['patentNo'] !== null) {
-        const hit = db
+        const hit = (await db
           .prepare('SELECT id FROM patents WHERE deleted_at IS NULL AND patent_no = ? LIMIT 1')
-          .get(row.normalized['patentNo'] ?? '');
+          .get(row.normalized['patentNo'] ?? ''));
         if (hit !== undefined) {
           status = 'duplicate';
           issues.push('专利号在专利台账里已存在');
         }
       }
       if (row.target === 'submission' && row.normalized['title'] !== null) {
-        const hit = db
+        const hit = (await db
           .prepare(
             `SELECT s.id FROM submissions s LEFT JOIN journals j ON j.id = s.journal_id
               WHERE s.deleted_at IS NULL AND s.title = ? LIMIT 1`,
           )
-          .get(row.normalized['title'] ?? '');
+          .get(row.normalized['title'] ?? ''));
         if (hit !== undefined) {
           status = 'duplicate';
           issues.push('同名论文稿在投稿台账里已存在');
         }
       }
       if (row.target === 'thesis' && row.normalized['title'] !== null) {
-        const hit = db
+        const hit = (await db
           .prepare('SELECT id FROM theses WHERE deleted_at IS NULL AND title = ? LIMIT 1')
-          .get(row.normalized['title'] ?? '');
+          .get(row.normalized['title'] ?? ''));
         if (hit !== undefined) {
           status = 'duplicate';
           issues.push('同名大论文已存在');
         }
       }
-      if (ambiguousPerson(db,row.target,row.normalized)) {
+      if ((await ambiguousPerson(db,row.target,row.normalized))) {
         if (status === 'ready') status = 'needs_review';
         issues.push('人员主档里有重名，请在编辑中选择关联人员。');
       }
-      insert.run(
+      (await insert.run(
         randomUUID(),
         batchId,
         row.sheetName,
@@ -261,27 +265,29 @@ export async function createBatch(
         status,
         now,
         now,
-      );
+      ));
     }
-    db.exec('COMMIT');
+    return undefined;
+    });
   } catch (err) {
-    db.exec('ROLLBACK');
-    if (existsSync(join(storageDir, storedRel))) rmSync(join(storageDir, storedRel));
+    if (storedByThisAttempt && existsSync(join(storageDir, storedRel))) rmSync(join(storageDir, storedRel));
     throw err;
   }
 
-  const batch = db.prepare(`SELECT ${BATCH_COLUMNS} FROM ledger_import_batches WHERE id = ?`).get(batchId) as unknown as BatchRow;
-  const rows = db
+  if(duplicate!==undefined)return duplicate;
+
+  const batch = (await db.prepare(`SELECT ${BATCH_COLUMNS} FROM ledger_import_batches WHERE id = ?`).get(batchId)) as unknown as BatchRow;
+  const rows = (await db
     .prepare(`SELECT ${ROW_COLUMNS} FROM ledger_import_rows WHERE batch_id = ? ORDER BY sheet_name, row_no`)
-    .all(batchId) as unknown as RowRow[];
-  return { batch: toBatch(db, batch), rows: rows.map(toRow) };
+    .all(batchId)) as unknown as RowRow[];
+  return { batch: (await toBatch(db, batch)), rows: rows.map(toRow) };
 }
 
-function ambiguousPerson(db:Db, target:LedgerImportTarget, fields:Record<string,string|null>) {
+async function ambiguousPerson(db:Db, target:LedgerImportTarget, fields:Record<string,string|null>) {
   if (fields.personId || fields.submitterPersonId) return false;
   const name = target === 'submission' ? fields.submitterName : target === 'patent' ? fields.applicantName :
     target === 'thesis' ? fields.authorName : null;
-  return Boolean(name && db.prepare('SELECT 1 FROM people WHERE name=? LIMIT 1 OFFSET 1').get(name));
+  return Boolean(name && (await db.prepare('SELECT 1 FROM people WHERE name=? LIMIT 1 OFFSET 1').get(name)));
 }
 
 function validDate(value: string | null): boolean {
@@ -319,44 +325,44 @@ function validateNormalized(target: LedgerImportTarget, n: Record<string, string
   return issues;
 }
 
-export function updateRow(
+export async function updateRow(
   db: Db,
   batchId: string,
   rowId: string,
   patch: { normalized?: Record<string, string | null>; skip?: boolean },
   viewer: ImportViewer,
   now: string,
-): { row: LedgerImportRow; batch: LedgerImportBatch } {
-  const batch = requireBatch(db, batchId, viewer);
-  const row = getRow(db, batchId, rowId);
+): Promise<{ row: LedgerImportRow; batch: LedgerImportBatch }> {
+  const batch = (await requireBatch(db, batchId, viewer));
+  const row = (await getRow(db, batchId, rowId));
   if (row.status === 'imported') {
     throw new AppError('invalid_argument', '已导入的草稿行不能再改。');
   }
   if (patch.skip === true) {
-    setRow(db, rowId, 'skipped', parseJson<string[]>(row.issues_json, []), null, '已跳过', now);
+    (await setRow(db, rowId, 'skipped', parseJson<string[]>(row.issues_json, []), null, '已跳过', now));
   } else {
     const normalized = patch.normalized ?? parseJson<Record<string, string | null>>(row.normalized_json, {});
     const issues = validateNormalized(row.target as LedgerImportTarget, normalized);
-    if (ambiguousPerson(db,row.target as LedgerImportTarget,normalized)) issues.push('人员主档里有重名，请在编辑中选择关联人员。');
+    if ((await ambiguousPerson(db,row.target as LedgerImportTarget,normalized))) issues.push('人员主档里有重名，请在编辑中选择关联人员。');
     const status: LedgerRowStatus = issues.length > 0 ? 'needs_review' : 'ready';
-    db.prepare(
+    (await db.prepare(
       `UPDATE ledger_import_rows SET normalized_json = ?, issues_json = ?, status = ?, updated_at = ?
         WHERE id = ?`,
-    ).run(JSON.stringify(normalized), JSON.stringify(issues), status, now, rowId);
+    ).run(JSON.stringify(normalized), JSON.stringify(issues), status, now, rowId));
   }
-  db.prepare('UPDATE ledger_import_batches SET updated_at = ? WHERE id = ?').run(now, batchId);
-  return { row: toRow(getRow(db, batchId, rowId)), batch: toBatch(db, batch) };
+  (await db.prepare('UPDATE ledger_import_batches SET updated_at = ? WHERE id = ?').run(now, batchId));
+  return { row: toRow((await getRow(db, batchId, rowId))), batch: (await toBatch(db, batch)) };
 }
 
-function resolvePersonId(db: Db, name: string | null): { id: string | null; issue: string | null } {
+async function resolvePersonId(db: Db, name: string | null): Promise<{ id: string | null; issue: string | null }> {
   if (name === null || name === '') return { id: null, issue: '未填写人员姓名' };
-  const rows = db.prepare('SELECT id FROM people WHERE name = ? LIMIT 3').all(name) as unknown as { id: string }[];
+  const rows = (await db.prepare('SELECT id FROM people WHERE name = ? LIMIT 3').all(name)) as unknown as { id: string }[];
   if (rows.length === 1) return { id: rows[0]?.id ?? null, issue: null };
   if (rows.length > 1) return { id: null, issue: '人员主档里有重名，需人工选择' };
   return { id: null, issue: '人员主档里没有匹配的姓名' };
 }
 
-function importOne(db: Db, row: LedgerImportRow, viewer: ImportViewer, now: string): { status: LedgerRowStatus; message: string; targetId: string | null } {
+async function importOne(db: Db, row: LedgerImportRow, viewer: ImportViewer, now: string): Promise<{ status: LedgerRowStatus; message: string; targetId: string | null }> {
   const { userId } = viewer;
   const n = row.normalized;
   if (row.status !== 'ready') {
@@ -364,7 +370,7 @@ function importOne(db: Db, row: LedgerImportRow, viewer: ImportViewer, now: stri
   }
   try {
     if (row.target === 'person') {
-      const id = insertPerson(
+      const id = (await insertPerson(
         db,
         {
           name: n['name'] ?? '',
@@ -376,16 +382,16 @@ function importOne(db: Db, row: LedgerImportRow, viewer: ImportViewer, now: stri
           createdBy: userId,
         },
         now,
-      );
+      ));
       return { status: 'imported', message: '已创建人员记录', targetId: id };
     }
     if (row.target === 'submission') {
       const journalName = n['journalName'] ?? undefined;
       if (journalName !== undefined && n['journalAbbr'] !== null && n['journalAbbr'] !== undefined) {
-        const j = findOrCreateJournal(db, journalName, undefined, now);
-        updateJournal(db, j.id, { abbr: n['journalAbbr'] });
+        const j = (await findOrCreateJournal(db, journalName, undefined, now));
+        (await updateJournal(db, j.id, { abbr: n['journalAbbr'] }));
       }
-      const { id } = createSubmission(
+      const { id } = (await createSubmission(
         db,
         {
           title: n['title'] ?? '',
@@ -403,16 +409,16 @@ function importOne(db: Db, row: LedgerImportRow, viewer: ImportViewer, now: stri
           userId,
         },
         now,
-      );
+      ));
       return { status: 'imported', message: '已创建论文投稿记录', targetId: id };
     }
     if (row.target === 'patent') {
       const explicitPersonId = n['personId'] ?? null;
       const person =
-        explicitPersonId !== null && db.prepare('SELECT id FROM people WHERE id = ?').get(explicitPersonId) !== undefined
+        explicitPersonId !== null && (await db.prepare('SELECT id FROM people WHERE id = ?').get(explicitPersonId)) !== undefined
           ? { id: explicitPersonId, issue: null }
-          : resolvePersonId(db, n['applicantName'] ?? null);
-      const id = createPatent(
+          : (await resolvePersonId(db, n['applicantName'] ?? null));
+      const id = (await createPatent(
         db,
         {
           name: n['name'] ?? '',
@@ -428,7 +434,7 @@ function importOne(db: Db, row: LedgerImportRow, viewer: ImportViewer, now: stri
           createdBy: userId,
         },
         now,
-      );
+      ));
       return {
         status: 'imported',
         message: person.issue === null ? '已创建专利记录' : `已创建专利记录（${person.issue}）`,
@@ -438,18 +444,18 @@ function importOne(db: Db, row: LedgerImportRow, viewer: ImportViewer, now: stri
     if (row.target === 'thesis') {
       const explicitPersonId = n['personId'] ?? null;
       const person =
-        explicitPersonId !== null && db.prepare('SELECT id FROM people WHERE id = ?').get(explicitPersonId) !== undefined
+        explicitPersonId !== null && (await db.prepare('SELECT id FROM people WHERE id = ?').get(explicitPersonId)) !== undefined
           ? { id: explicitPersonId, issue: null }
-          : resolvePersonId(db, n['authorName'] ?? null);
+          : (await resolvePersonId(db, n['authorName'] ?? null));
       if (person.id === null) {
         return { status: 'needs_review', message: person.issue ?? '未匹配人员主档', targetId: null };
       }
       const grade = n['grade'] ?? null;
       if (grade && !viewer.canManageTheses && !viewer.canManageAll &&
-          db.prepare('SELECT 1 FROM people WHERE id = ? AND user_id = ?').get(person.id, userId) === undefined) {
+          (await db.prepare('SELECT 1 FROM people WHERE id = ? AND user_id = ?').get(person.id, userId)) === undefined) {
         return { status: 'needs_review', message: '请清空成绩后再确认，或由作者本人、导师或管理员导入', targetId: null };
       }
-      const id = insertThesis(
+      const id = (await insertThesis(
         db,
         {
           personId: person.id,
@@ -461,7 +467,7 @@ function importOne(db: Db, row: LedgerImportRow, viewer: ImportViewer, now: stri
           createdBy: userId,
         },
         now,
-      );
+      ));
       return { status: 'imported', message: '已创建大论文记录', targetId: id };
     }
     return { status: 'invalid', message: '未知导入类型', targetId: null };
@@ -474,47 +480,47 @@ function importOne(db: Db, row: LedgerImportRow, viewer: ImportViewer, now: stri
   }
 }
 
-export function importRow(
+export async function importRow(
   db: Db,
   batchId: string,
   rowId: string,
   viewer: ImportViewer,
   now: string,
-): { row: LedgerImportRow; batch: LedgerImportBatch } {
-  requireBatch(db, batchId, viewer);
-  const row = toRow(getRow(db, batchId, rowId));
+): Promise<{ row: LedgerImportRow; batch: LedgerImportBatch }> {
+  (await requireBatch(db, batchId, viewer));
+  const row = toRow((await getRow(db, batchId, rowId)));
   if (row.status !== 'ready') {
     // 不再重写这一行：已导入行带着 targetId，重复点导入不能把它抹掉；
     // 待核实/重复/无效行也不该因为一次误点被改成别的状态。
-    return { row, batch: toBatch(db, requireBatch(db, batchId, viewer)) };
+    return { row, batch: (await toBatch(db, (await requireBatch(db, batchId, viewer)))) };
   }
-  const result = importOne(db, row, viewer, now);
-  setRow(db, rowId, result.status, row.issues as string[], result.targetId, result.message, now);
-  db.prepare('UPDATE ledger_import_batches SET updated_at = ? WHERE id = ?').run(now, batchId);
-  return { row: toRow(getRow(db, batchId, rowId)), batch: toBatch(db, requireBatch(db, batchId, viewer)) };
+  const result = (await importOne(db, row, viewer, now));
+  (await setRow(db, rowId, result.status, row.issues as string[], result.targetId, result.message, now));
+  (await db.prepare('UPDATE ledger_import_batches SET updated_at = ? WHERE id = ?').run(now, batchId));
+  return { row: toRow((await getRow(db, batchId, rowId))), batch: (await toBatch(db, (await requireBatch(db, batchId, viewer)))) };
 }
 
-export function importReady(
+export async function importReady(
   db: Db,
   batchId: string,
   viewer: ImportViewer,
   now: string,
-): { results: { rowId: string; status: LedgerRowStatus; message: string; targetId: string | null }[]; batch: LedgerImportBatch } {
-  requireBatch(db, batchId, viewer);
-  const rows = db
+): Promise<{ results: { rowId: string; status: LedgerRowStatus; message: string; targetId: string | null }[]; batch: LedgerImportBatch }> {
+  (await requireBatch(db, batchId, viewer));
+  const rows = (await db
     .prepare(
       `SELECT ${ROW_COLUMNS} FROM ledger_import_rows
         WHERE batch_id = ? AND status = 'ready'
         ORDER BY CASE target WHEN 'person' THEN 0 ELSE 1 END, row_no`,
     )
-    .all(batchId) as unknown as RowRow[];
+    .all(batchId)) as unknown as RowRow[];
   const results: { rowId: string; status: LedgerRowStatus; message: string; targetId: string | null }[] = [];
   for (const raw of rows) {
     const row = toRow(raw);
-    const result = importOne(db, row, viewer, now);
-    setRow(db, row.id, result.status, row.issues as string[], result.targetId, result.message, now);
+    const result = (await importOne(db, row, viewer, now));
+    (await setRow(db, row.id, result.status, row.issues as string[], result.targetId, result.message, now));
     results.push({ rowId: row.id, ...result });
   }
-  db.prepare('UPDATE ledger_import_batches SET updated_at = ? WHERE id = ?').run(now, batchId);
-  return { results, batch: toBatch(db, requireBatch(db, batchId, viewer)) };
+  (await db.prepare('UPDATE ledger_import_batches SET updated_at = ? WHERE id = ?').run(now, batchId));
+  return { results, batch: (await toBatch(db, (await requireBatch(db, batchId, viewer)))) };
 }

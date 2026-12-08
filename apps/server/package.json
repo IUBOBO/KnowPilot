@@ -71,7 +71,10 @@
     "import-chunk-history": "node --env-file-if-exists=../../.env --import tsx src/documents/import-chunk-history-cli.ts",
     "verify-rerank": "node --env-file-if-exists=../../.env --import tsx src/documents/rerank-check.ts",
     "verify-pi-iteration": "node --import tsx src/research/iteration-check.ts",
-    "verify-durable": "node --import tsx src/research/runtime-check.ts"
+    "verify-durable": "node --import tsx src/research/runtime-check.ts",
+    "verify-workspace-contracts": "node --import tsx src/workspaces/contract-check.ts",
+    "verify-model-preflight": "node --import tsx src/agent/request-preflight-check.ts",
+    "verify-pg-workspaces": "node --import tsx src/workspaces/postgres-check.ts"
   },
   "dependencies": {
     "@earendil-works/chord": "^1.8.0",
@@ -83,16 +86,22 @@
     "@huggingface/transformers": "^4.3.0",
     "@knowpilot/shared": "*",
     "@napi-rs/canvas": "^0.1.80",
+    "@qdrant/js-client-rest": "1.20.0",
     "@types/proper-lockfile": "^4.1.4",
     "exceljs": "^4.4.0",
     "hono": "^4.13.9",
     "mammoth": "^1.13.0",
     "pdfjs-dist": "^5.4.296",
+    "pg": "8.23.1",
     "proper-lockfile": "^4.1.2",
-    "typebox": "1.3.27"
+    "remark-gfm": "4.0.1",
+    "remark-parse": "11.0.0",
+    "typebox": "1.3.27",
+    "unified": "11.0.5"
   },
   "devDependencies": {
     "@types/node": "^22.18.0",
+    "@types/pg": "8.23.1",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3"
   }

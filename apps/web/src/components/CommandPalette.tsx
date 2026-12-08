@@ -137,6 +137,7 @@ export function CommandPalette({ pages }: { pages: readonly PalettePage[] }) {
     }));
 
   const groups: PaletteGroup[] = [
+    { label: '全局检索', items: [{key:'global-search',title:lowered?'搜索「'+query.trim()+'」的全部结果':'打开全局搜索',detail:'文档全文 · Wiki · FAQ · 业务记录',href:'/find'+(lowered?'?q='+encodeURIComponent(query.trim()):''),kind:'搜索'}] },
     { label: '页面', items: pageItems },
     ...QUICK_SEARCH_KINDS.map((kind) => ({
       label: QUICK_SEARCH_LABELS[kind],
@@ -206,16 +207,16 @@ export function CommandPalette({ pages }: { pages: readonly PalettePage[] }) {
         ref={triggerRef}
         type="button"
         className="command-trigger"
-        aria-label="搜索或跳转"
+        aria-label="全局搜索"
         onClick={() => setOpen(true)}
       >
-        <span>搜索或跳转</span>
+        <span>全局搜索</span>
         <kbd>{navigator.userAgent.includes('Mac') ? '⌘K' : 'Ctrl K'}</kbd>
       </button>
 
       <Modal
         open={open}
-        title="搜索或跳转"
+        title="全局搜索"
         onClose={close}
         returnFocusTo={triggerRef}
         footer={
@@ -234,7 +235,7 @@ export function CommandPalette({ pages }: { pages: readonly PalettePage[] }) {
           aria-controls={listId}
           aria-autocomplete="list"
           {...(activeId === undefined ? {} : { 'aria-activedescendant': activeId })}
-          placeholder="搜页面、数据集、投稿、文档…"
+          placeholder="搜知识、Wiki、FAQ、业务记录或页面…"
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -251,7 +252,7 @@ export function CommandPalette({ pages }: { pages: readonly PalettePage[] }) {
           <p className="palette-note dim">没有匹配的页面、数据集、投稿或文档。</p>
         )}
         {lowered === '' && (
-          <p className="palette-note dim">输入关键词可以搜索数据集、投稿与文档。</p>
+          <p className="palette-note dim">输入关键词后可查找全部知识、正文与业务记录，也可以快速打开页面。</p>
         )}
 
         <ul className="palette-list" id={listId} role="listbox" aria-label="跳转结果">

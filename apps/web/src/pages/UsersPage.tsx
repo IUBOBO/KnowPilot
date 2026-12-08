@@ -1,3 +1,4 @@
+import {ActionMenu} from '../components/ui/controls.tsx';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { PageTitle } from '../components/PageTitle.tsx';
 import {
@@ -527,9 +528,7 @@ function UserRow({
             <button type="button" className="link-btn" disabled={busy} onClick={onToggleEdit}>
               编辑
             </button>
-            <button type="button" className="link-btn" disabled={busy} onClick={onToggleReset}>
-              重置口令
-            </button>
+            <ActionMenu compact ariaLabel="账号更多操作" items={[{label:'重置口令',disabled:busy,onSelect:onToggleReset}]}/>
           </span>
         </td>
       </tr>

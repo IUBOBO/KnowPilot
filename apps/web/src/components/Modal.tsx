@@ -104,7 +104,10 @@ export function Modal({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+      if (dialogs[dialogs.length - 1] !== dialogRef.current) return;
       if (event.key === 'Escape') {
+        if (document.querySelector('[data-ui-menu][data-state="open"]')) return;
         // An expanded combobox uses the first Escape to dismiss its own suggestions.
         if (event.target instanceof HTMLElement && event.target.matches('[role="combobox"][aria-expanded="true"]')) return;
         if (CSS.supports('selector(select:open)') && dialogRef.current?.querySelector('select:open')) return;

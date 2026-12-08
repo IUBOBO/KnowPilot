@@ -9,7 +9,7 @@ import {createAssistantMessageEventStream} from '@earendil-works/pi-ai';
 let excerpt,id,calls=0;
 await withMeetingBrowser(async({db,config,principal})=>{
  const out=resolve(process.env.KP_UI_ARTIFACTS??'tmp/preparation');await mkdir(out,{recursive:true});
- const f=seedProgress({db,config,models:createLabModels()});
+ const f=await seedProgress({db,config,models:createLabModels()});
  const room=db.prepare('SELECT id FROM meeting_occurrences WHERE series_id=? AND sequence_no=1').get(f.series);
  db.prepare("UPDATE meeting_occurrences SET status='rescheduled',starts_at=? WHERE id=?").run(new Date(Date.now()+86400000).toISOString(),room.id);
  const a=await principal(f.owner),m=await principal(f.mentor);

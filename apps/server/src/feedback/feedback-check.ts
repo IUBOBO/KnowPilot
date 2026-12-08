@@ -88,13 +88,13 @@ async function main(): Promise<void> {
   const { db, migration } = openDb(cfg.dbPath);
   // createApp 内部会跑 verifyRouteCoverage —— 它能返回本身就是"所有 /api/v1/*
   // 都登记了权限规则"（包括本阶段新增的三条）。
-  const app = createApp({
+  const app = (await createApp({
     db,
     config: cfg,
     schemaVersion: migration.toVersion,
     startedAt: Date.now(),
     models: createLabModels(),
-  });
+  }));
 
   const api = async (
     path: string,
@@ -146,14 +146,14 @@ async function main(): Promise<void> {
     FIXED_NOW,
   );
   const otherId = (
-    db.prepare('SELECT id FROM users WHERE username = ?').get('fb-other') as { id: string }
+    (await db.prepare('SELECT id FROM users WHERE username = ?').get('fb-other')) as { id: string }
   ).id;
 
   const adminCookie = await loginCookie('fb-admin', 'admin-pw-123456');
   const memberCookie = await loginCookie('fb-member', 'member-pw-123456');
 
-  const run = (runId: string, question: string, userId: string | null): void => {
-    insertAskRecord(db, {
+  const run = async (runId: string, question: string, userId: string | null): Promise<void> => {
+    (await insertAskRecord(db, {
       runId,
       question,
       askedAt: FIXED_NOW.toISOString(),
@@ -166,11 +166,11 @@ async function main(): Promise<void> {
       usage: { inputTokens: 10, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.01 },
       warnings: [],
       userId,
-    });
+    }));
   };
-  run('run-own', '轻量目标检测用了什么方法？', memberId);
-  run('run-other', '请假流程是什么？', otherId);
-  run('run-second', '期刊分区怎么查？', memberId);
+  (await run('run-own', '轻量目标检测用了什么方法？', memberId));
+  (await run('run-other', '请假流程是什么？', otherId));
+  (await run('run-second', '期刊分区怎么查？', memberId));
 
   // ── 1. 写入与形状 ───────────────────────────────────────────
   console.log('写入反馈：');
@@ -188,26 +188,26 @@ async function main(): Promise<void> {
     check('runId 原样返回', body.feedback.runId === 'run-own');
     check(
       '表里只有一条',
-      countRows(db, 'answer_feedback') === 1,
-      String(countRows(db, 'answer_feedback')),
+      (await countRows(db, 'answer_feedback')) === 1,
+      String((await countRows(db, 'answer_feedback'))),
     );
   }
 
   // ── 2. 改投覆盖 ─────────────────────────────────────────────
   console.log('\n改投覆盖（同一运行只能有一条有效反馈）：');
   {
-    const before = getFeedbackRow(db, 'run-own');
+    const before = (await getFeedbackRow(db, 'run-own'));
     const res = await api(
       '/api/v1/ask-records/run-own/feedback',
       json({ rating: 'up', reasons: ['wrong'], note: '这条不该留下' }),
       memberCookie,
     );
     const body = await bodyOf<SubmitFeedbackResponse>(res);
-    const after = getFeedbackRow(db, 'run-own');
+    const after = (await getFeedbackRow(db, 'run-own'));
     check('赞覆盖成功', res.status === 200 && body.feedback.rating === 'up', `${res.status} ${body.feedback.rating}`);
     check('赞会清空踩的原因', body.feedback.reasons.length === 0 && after.reasons === '[]');
     check('赞会清空踩的说明', body.feedback.note === null && after.note === null);
-    check('仍然只有一条（不是再插一行）', countRows(db, 'answer_feedback') === 1, String(countRows(db, 'answer_feedback')));
+    check('仍然只有一条（不是再插一行）', (await countRows(db, 'answer_feedback')) === 1, String((await countRows(db, 'answer_feedback'))));
     check('created_at 不被改写', after.createdAt === before.createdAt, `${before.createdAt} -> ${after.createdAt}`);
   }
 
@@ -261,7 +261,7 @@ async function main(): Promise<void> {
     );
     check(
       '别人的运行没有被写入',
-      (db.prepare('SELECT COUNT(*) AS n FROM answer_feedback WHERE run_id = ?').get('run-other') as { n: number }).n === 0,
+      ((await db.prepare('SELECT COUNT(*) AS n FROM answer_feedback WHERE run_id = ?').get('run-other')) as { n: number }).n === 0,
     );
   }
 
@@ -344,10 +344,10 @@ async function main(): Promise<void> {
       !('answer' in body.draft) && !('answerText' in body.draft),
     );
 
-    check('导出写了一条审计', countRows(db, 'feedback_exports') === 1, String(countRows(db, 'feedback_exports')));
-    const audit = db
+    check('导出写了一条审计', (await countRows(db, 'feedback_exports')) === 1, String((await countRows(db, 'feedback_exports'))));
+    const audit = (await db
       .prepare('SELECT run_id, rating, exported_by FROM feedback_exports')
-      .get() as { run_id: string; rating: string; exported_by: string };
+      .get()) as { run_id: string; rating: string; exported_by: string };
     check(
       '审计内容：哪次运行、什么评分、谁导出的',
       audit.run_id === 'run-second' && audit.rating === 'down' && audit.exported_by === adminId,
@@ -355,17 +355,17 @@ async function main(): Promise<void> {
     );
 
     await api('/api/v1/admin/feedback/run-second/export', { method: 'POST' }, adminCookie);
-    check('再次导出会再记一条审计（不覆盖历史）', countRows(db, 'feedback_exports') === 2);
+    check('再次导出会再记一条审计（不覆盖历史）', (await countRows(db, 'feedback_exports')) === 2);
 
     const missing = await api('/api/v1/admin/feedback/run-does-not-exist/export', { method: 'POST' }, adminCookie);
     check('导出不存在的反馈 → 404', missing.status === 404, String(missing.status));
-    check('失败的导出不写审计', countRows(db, 'feedback_exports') === 2);
+    check('失败的导出不写审计', (await countRows(db, 'feedback_exports')) === 2);
   }
 
   // ── 8. 表结构：不存回答正文 ─────────────────────────────────
   console.log('\n表结构（不存回答正文）：');
   {
-    const columns = (db.prepare('PRAGMA table_info(answer_feedback)').all() as unknown as { name: string }[]).map(
+    const columns = ((await db.prepare('PRAGMA table_info(answer_feedback)').all()) as unknown as { name: string }[]).map(
       (c) => c.name,
     );
     check(
@@ -374,7 +374,7 @@ async function main(): Promise<void> {
       columns.join(','),
     );
     const auditColumns = (
-      db.prepare('PRAGMA table_info(feedback_exports)').all() as unknown as { name: string }[]
+      (await db.prepare('PRAGMA table_info(feedback_exports)').all()) as unknown as { name: string }[]
     ).map((c) => c.name);
     check(
       '审计表也不复制提问或回答内容',
@@ -384,7 +384,7 @@ async function main(): Promise<void> {
   }
 
   // ── 结果 ───────────────────────────────────────────────────
-  db.close();
+  (await db.close());
   const total = passed + failures.length;
   console.log(`\n${passed}/${total} 通过`);
   if (failures.length > 0) {
@@ -396,18 +396,18 @@ async function main(): Promise<void> {
   }
 }
 
-function countRows(db: Db, table: string): number {
+async function countRows(db: Db, table: string): Promise<number> {
   // 表名来自本文件内的字面量，不是请求输入。
-  return (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+  return ((await db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()) as { n: number }).n;
 }
 
-function getFeedbackRow(
+async function getFeedbackRow(
   db: Db,
   runId: string,
-): { createdAt: string; reasons: string; note: string | null } {
-  const row = db
+): Promise<{ createdAt: string; reasons: string; note: string | null }> {
+  const row = (await db
     .prepare('SELECT created_at, reasons, note FROM answer_feedback WHERE run_id = ?')
-    .get(runId) as { created_at: string; reasons: string; note: string | null };
+    .get(runId)) as { created_at: string; reasons: string; note: string | null };
   return { createdAt: row.created_at, reasons: row.reasons, note: row.note };
 }
 
