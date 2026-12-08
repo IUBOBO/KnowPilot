@@ -1,0 +1,31 @@
+import {useEffect,useState,type FormEvent} from 'react';
+import {Link,useSearchParams} from 'react-router-dom';
+import type {ChatHistoryItem,ChatHistoryResponse,KnowledgeAnswer,AskResponse,AskHistoryRecord} from '@knowpilot/shared';
+import {apiGet,apiPost,isAbort} from '../api.ts';
+import {useAuth} from '../auth.tsx';
+import {selectedWorkspace} from '../workspace-selection.ts';
+import {readAskSession} from '../ask-session.ts';
+import {FinalAnswerBody} from './ask/AnswerMarkdown.tsx';
+import {AskItem} from '../components/knowledge/HistoryRecord.tsx';
+import {SourceReader,type ReaderSelection} from '../components/knowledge/SourceReader.tsx';
+type Detail={kind:string;question:string;status?:string;text?:string;notice?:string;answer?:KnowledgeAnswer;response?:AskResponse|null;record?:AskHistoryRecord;threadId?:string;turnId?:string;topicId?:string;runId?:string};
+const kinds:Record<string,string>={quick:'知识问答',legacy:'原问答记录',research:'研究主题',generation:'模型回答',browser:'本机归档'};
+const states:Record<string,string>={completed:'已完成',ok:'已完成',queued:'排队中',running:'执行中',failed:'未完成',paused:'已暂停',admitted:'待执行',cancelled:'已取消',partial:'部分完成',imported:'已导入'};
+export function ChatHistory(){
+ const {user}=useAuth();const [params,setParams]=useSearchParams();const [items,setItems]=useState<ChatHistoryItem[]>([]);const [more,setMore]=useState(false);const [query,setQuery]=useState('');const [search,setSearch]=useState('');const [offset,setOffset]=useState(0);const [detail,setDetail]=useState<Detail>();const [error,setError]=useState('');const [notice,setNotice]=useState('');const [revision,setRevision]=useState(0);const [busy,setBusy]=useState(false);const [source,setSource]=useState<ReaderSelection|null>(null);
+ useEffect(()=>{const ctrl=new AbortController();void apiGet<ChatHistoryResponse>('/api/v2/chat/history?limit=30&offset='+offset+'&q='+encodeURIComponent(search),ctrl.signal).then(d=>{setItems(d.items);setMore(d.hasMore);}).catch(e=>{if(!isAbort(e))setError(e.message);});return()=>ctrl.abort();},[offset,search,revision]);
+ useEffect(()=>{const id=params.get('history');setDetail(undefined);if(!id)return;const ctrl=new AbortController();void apiGet<Detail>('/api/v2/chat/history/'+encodeURIComponent(id),ctrl.signal).then(setDetail).catch(e=>{if(!isAbort(e))setError(e.message);});return()=>ctrl.abort();},[params.get('history'),revision]);
+ async function importLocal(){setBusy(true);setError('');try{let quick:unknown;try{const saved=JSON.parse(sessionStorage.getItem('knowpilot.knowledge.chat.'+user?.id+'.'+selectedWorkspace())??'null');if(saved?.asked&&saved?.answer)quick={question:saved.asked,answer:saved.answer};}catch{/* Malformed optional cache is ignored. */}
+  const legacy=user?readAskSession(user.id+':'+user.role):[];if(!quick&&!legacy.length){setNotice('本浏览器没有可导入的临时问答。服务端原历史已直接列在下方。');return;}
+  const result=await apiPost<{imported:number;skipped:number}>('/api/v2/chat/import',{...(quick?{quick}:{}),legacy});setNotice('已保存 '+result.imported+' 条私人历史；重复或不能核对的条目 '+result.skipped+' 条。原记录保留。');setRevision(r=>r+1);
+ }catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+ function submit(e:FormEvent){e.preventDefault();setOffset(0);setSearch(query);}
+ const answer=detail?.answer;
+ return <section className="chat-history"><nav className="kp-tabs" aria-label="历史范围"><Link to="/workbench?mode=deep&history=current">当前会话</Link><span className="active" aria-current="page">全部历史</span></nav><div className="kp-filterbar"><form onSubmit={submit}><input aria-label="搜索历史问题" value={query} onChange={e=>setQuery(e.target.value)} placeholder="搜索历史问题…"/><button className="btn">搜索</button></form><button className="btn" disabled={busy} onClick={()=>void importLocal()}>导入本机临时记录</button></div>{notice&&<p role="status">{notice}</p>}{error&&<p role="alert" className="kp-error">{error}</p>}
+ <div className="chat-history-grid"><aside aria-label="历史会话列表">{items.map(item=><Link key={item.id} className={'chat-history-item'+(params.get('history')===item.id?' active':'')} to={'/workbench?mode=history&history='+encodeURIComponent(item.id)}><small>{kinds[item.kind]} · {states[item.status]??item.status}</small><strong>{item.question}</strong><time>{new Date(item.createdAt).toLocaleString('zh-CN')}</time></Link>)}{!items.length&&<p className="dim">没有匹配的历史记录。新问答会自动保存到当前课题组的私人历史。</p>}<div className="kp-actions"><button className="btn" disabled={!offset} onClick={()=>setOffset(n=>Math.max(0,n-30))}>上一页</button><button className="btn" disabled={!more} onClick={()=>setOffset(n=>n+30)}>下一页</button></div></aside>
+ <article className="chat-history-detail">{!detail?<p className="dim">选择一条记录查看答案、来源和原执行信息。浏览不会调用模型或继续任务。</p>:<><span className="source-type">{kinds[detail.kind]}</span><h2>{detail.question}</h2>{answer?.diagnostics.includes('historical_version')&&<p className="kp-warning">这是依据历史版本保存的回答，仅供追溯；继续使用前请核对当前正式资料。</p>}{detail.notice&&<p className="kp-warning">{detail.notice}</p>}{detail.record&&<ul className="ask-list"><AskItem record={detail.record} preview={detail.record.answerPreview} showQuestion={false}/></ul>}{(answer||!detail.record?.answerPreview||detail.response)&&<FinalAnswerBody text={answer?.text??detail.text??''} byId={new Map()}/>}
+ {answer?.citations.map((c,i)=><button className="history-source" key={i} onClick={()=>setSource({sourceId:c.source.sourceId,reference:c.source,history:true,excerpt:c.excerpt})}>{c.title}<small>版本 {c.source.revision}</small></button>)}
+ {detail.response?.answer.citations.map(c=><div className="history-source" key={c.id}>{c.sourceType==='knowledge'?<button className="link-btn" onClick={()=>setSource({sourceId:c.source.sourceId,reference:c.source,history:true,excerpt:c.quote??c.excerpt})}>{c.title}<small>版本 {c.source.revision}</small></button>:c.sourceType==='document'?<Link to={'/chunk/'+c.chunkId}>{c.documentTitle}{c.page?' · 第 '+c.page+' 页':''}</Link>:<span>{c.recordTitle}</span>}<p>{c.excerpt.slice(0,400)}</p></div>)}
+ {detail.turnId&&<Link className="btn" to={'/workbench?turn='+detail.turnId}>回到此会话继续提问</Link>}{detail.topicId&&<Link className="btn" to={'/workbench?mode=deep&topic='+encodeURIComponent(detail.topicId)+'&run='+encodeURIComponent(detail.runId??'')}>打开原研究主题</Link>}</>}
+ </article></div><SourceReader selection={source} docked={false} onClose={()=>setSource(null)} onOpen={setSource}/></section>;
+}

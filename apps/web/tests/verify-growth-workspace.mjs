@@ -26,7 +26,7 @@ try {
   api = serve({
     hostname: '127.0.0.1',
     port: 0,
-    fetch: createApp({ ...d, schemaVersion: migration.toVersion, startedAt: Date.now() }).fetch,
+    fetch: (await createApp({ ...d, schemaVersion: migration.toVersion, startedAt: Date.now() })).fetch,
   });
   if (!api.listening) await once(api, 'listening');
   const target = 'http://127.0.0.1:' + api.address().port;

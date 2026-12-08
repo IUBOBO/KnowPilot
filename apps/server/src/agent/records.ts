@@ -62,8 +62,8 @@ export interface NewAskRecord {
   userId: string | null;
 }
 
-export function insertAskRecord(db: Db, record: NewAskRecord): void {
-  db.prepare(
+export async function insertAskRecord(db: Db, record: NewAskRecord): Promise<void> {
+  (await db.prepare(
     `INSERT INTO ask_records (
        run_id, question, asked_at, consent_confirmed, outcome, delivery_status,
        citation_count, gap_count, rounds, duration_ms,
@@ -89,7 +89,7 @@ export function insertAskRecord(db: Db, record: NewAskRecord): void {
     JSON.stringify(record.warnings),
     record.userId,
     record.answerPreview ?? null,
-  );
+  ));
 }
 
 /**
@@ -115,15 +115,15 @@ const ASK_RECORD_SELECT = `SELECT run_id, question, asked_at, consent_confirmed,
  * 只负责把 scope 算出来。让每个读路径自己拼 WHERE，就等于有 N 处
  * 可能漏掉它的地方；而这个函数是**唯一**读这张表的入口。
  */
-export function listAskRecords(db: Db, limit: number, scope: RowScope, offset = 0, keyword = ''): AskRecord[] {
+export async function listAskRecords(db: Db, limit: number, scope: RowScope, offset = 0, keyword = ''): Promise<AskRecord[]> {
   const { sql: visible, params } = scopePredicate('user_id', scope);
   const search = keyword === '' ? '' : ' AND instr(lower(question), lower(?)) > 0';
   const queryParams = keyword === '' ? params : [...params, keyword];
-  const rows = db
+  const rows = (await db
     .prepare(
       `${ASK_RECORD_SELECT} WHERE (${visible})${search} ORDER BY asked_at DESC, run_id DESC LIMIT ? OFFSET ?`,
     )
-    .all(...queryParams, limit, offset) as unknown as AskRecordRow[];
+    .all(...queryParams, limit, offset)) as unknown as AskRecordRow[];
   return rows.map(toRecord);
 }
 
@@ -133,10 +133,10 @@ export function listAskRecords(db: Db, limit: number, scope: RowScope, offset = 
  * 与 `listAskRecords` 的区别同 `listSubmissionsByUser`：后者答"我能看到谁的"，
  * 这里答"我问过什么"。首页要的是后者。
  */
-export function listAskRecordsByUser(db: Db, userId: string, limit: number): AskRecord[] {
-  const rows = db
+export async function listAskRecordsByUser(db: Db, userId: string, limit: number): Promise<AskRecord[]> {
+  const rows = (await db
     .prepare(`${ASK_RECORD_SELECT} WHERE user_id = ? ORDER BY asked_at DESC LIMIT ?`)
-    .all(userId, limit) as unknown as AskRecordRow[];
+    .all(userId, limit)) as unknown as AskRecordRow[];
   return rows.map(toRecord);
 }
 
@@ -161,6 +161,11 @@ function toRecord(row: AskRecordRow): AskRecord {
     },
     warnings: parseWarnings(row.warnings),
   };
+}
+
+export async function getOwnedAskRecord(db:Db,runId:string,userId:string):Promise<AskRecord|undefined>{
+  const row=await db.prepare(`${ASK_RECORD_SELECT} WHERE run_id=? AND user_id=?`).get(runId,userId) as AskRecordRow|undefined;
+  return row?toRecord(row):undefined;
 }
 
 /**

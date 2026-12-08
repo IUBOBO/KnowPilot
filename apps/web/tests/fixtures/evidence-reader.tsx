@@ -1,3 +1,5 @@
+import {MemoryRouter} from 'react-router-dom';
+import '../../src/components/ui/workspace.css';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { type Citation, type DocumentCitation, type EvidenceOpenRequest, type RecordCitation } from '@knowpilot/shared';
@@ -84,6 +86,20 @@ function Fixture() {
   </main>;
 }
 
+const fixtureRef = { kind: 'document' as const, workspaceId: 'lab', sourceId: 'synthetic',
+  revision: '2', contentHash: '1'.repeat(64), locator: { chunkId: 'c1', page: 2, sectionPath: [] } };
+const inlineSources: EvidenceReaderSources = [{
+  request: { version: 1, locator: { kind: 'knowledge', source: fixtureRef, sourceVersion: '2' } },
+  quote: '唯一引用',
+}, answerSources[0]!];
+function InlineFixture() {
+  const viewer = useEvidenceViewer(inlineSources, 'fixture');
+  return <><button onClick={() => viewer.onOpenEvidence(inlineSources[0]!.request)}>阅读版本 2</button>
+    <button onClick={() => viewer.onOpenEvidence(inlineSources[1]!.request)}>阅读旧引用</button>
+    <aside aria-label="源文档" style={{ width: 'min(98vw, 680px)',height: '90dvh',overflowY: 'auto' }}>
+      <EvidenceViewer inline reader={viewer.reader}/>
+    </aside></>;
+}
 const root = document.getElementById('fixture-root');
 if (root === null) throw Error('Fixture root not found');
-createRoot(root).render(<Fixture />);
+createRoot(root).render(<MemoryRouter>{new URLSearchParams(location.search).has('inline') ? <InlineFixture/> : <Fixture/>}</MemoryRouter>);

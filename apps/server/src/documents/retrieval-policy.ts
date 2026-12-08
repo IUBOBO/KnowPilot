@@ -16,7 +16,7 @@ export interface Passage {
 }
 
 const normalize = (text: string): string => text.toLowerCase().replace(/[\s\p{P}\p{S}]/gu, (ch) => ch==='+' || ch==='-' ? ch : '');
-const stripExtension = (text: string): string => text.replace(/\.(pdf|docx|md|txt)$/iu, '');
+const stripExtension = (text: string): string => text.replace(/\.(pdf|docx?|pptx?|md|txt)$/iu, '');
 const isQuestion = (query: string): boolean => /[?？]|什么|怎么|如何|多少|哪些|为何|为什么|要求|多久/iu.test(query);
 const stopTerms = new Set(['主要', '最终', '选择', '具体', '应该', '介绍', '这个', '什么', '多少', '论文']);
 
@@ -72,15 +72,12 @@ export interface RetrievalPolicy {
   weight: (id: string) => number;
 }
 
-export function createRetrievalPolicy(
+export async function createRetrievalPolicy(
   db: Db, query: string, material?: Material, documentId?: string, documentIds?: readonly string[],
-): RetrievalPolicy {
+): Promise<RetrievalPolicy> {
   const selected = documentIds === undefined ? null : JSON.stringify(documentIds);
-  const all = db.prepare(`SELECT c.id,c.doc_id,c.ordinal,c.page,c.section_path,c.text,
-       d.title,d.file_name,d.material FROM doc_chunks c JOIN documents d ON d.id=c.doc_id
-       WHERE (? IS NULL OR d.material=?) AND (? IS NULL OR c.doc_id=?)
-       AND (? IS NULL OR c.doc_id IN (SELECT value FROM json_each(?))) ORDER BY c.doc_id,c.ordinal`)
-    .all(material ?? null, material ?? null, documentId ?? null, documentId ?? null, selected, selected) as unknown as Passage[];
+  const all = (await db.prepare("SELECT c.id,c.doc_id,c.ordinal,c.page,c.section_path,c.text,\n       d.title,d.file_name,d.material FROM doc_chunks c JOIN documents d ON d.id=c.doc_id\n       WHERE (CAST(? AS TEXT) IS NULL OR d.material=?) AND (CAST(? AS TEXT) IS NULL OR c.doc_id=?)\n       AND (CAST(? AS TEXT) IS NULL OR c.doc_id IN (SELECT value FROM json_each(?))) ORDER BY c.doc_id,c.ordinal")
+    .all(material ?? null, material ?? null, documentId ?? null, documentId ?? null, selected, selected)) as unknown as Passage[];
   const byDoc = new Map<string, Passage[]>();
   for (const row of all) {
     const list = byDoc.get(row.doc_id) ?? []; list.push(row); byDoc.set(row.doc_id, list);

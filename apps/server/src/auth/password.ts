@@ -24,7 +24,7 @@ import { randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from 'node:c
  *   版本传第四个参数会被类型系统拦下（而绕过它就是在静默使用默认参数，
  *   等于安全参数不由我们决定）。显式包一层，签名是什么就是什么。
  */
-function scryptAsync(
+async function scryptAsync(
   password: string,
   salt: Buffer,
   keylen: number,

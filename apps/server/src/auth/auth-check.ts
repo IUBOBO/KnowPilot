@@ -129,13 +129,13 @@ function buildConfig(overrides: Partial<AppConfig> = {}): AppConfig {
 async function main(): Promise<void> {
   const cfg = buildConfig();
   const { db, migration } = openDb(cfg.dbPath);
-  const app = createApp({
+  const app = (await createApp({
     db,
     config: cfg,
     schemaVersion: migration.toVersion,
     startedAt: Date.now(),
     models: createLabModels(),
-  });
+  }));
 
   /** 带会话 cookie 打真实路由。`cookie` 省略时就是"没登录"的那条路。 */
   const api = async (
@@ -198,45 +198,45 @@ async function main(): Promise<void> {
   console.log('\n会话：');
   {
     const uid = await insertUser(db, 'SessUser', { password: 'pw-123456789', role: 'member' }, FIXED_NOW);
-    const { token } = createSession(db, {
+    const { token } = (await createSession(db, {
       userId: uid,
       now: FIXED_NOW,
       idleDays: 7,
       maxDays: 30,
       ip: '10.0.0.1',
       userAgent: 'verify',
-    });
+    }));
     const at = (ms: number): Date => new Date(FIXED_NOW.getTime() + ms);
     const DAY = 86_400_000;
 
-    check('刚建的会话解析得出来，用户名已归一为小写', resolveSession(db, token, FIXED_NOW, 7)?.user.username === 'sessuser');
-    check('闲置未超限 → 有效', resolveSession(db, token, at(6 * DAY), 7) !== null);
-    check('闲置超过 idleDays → null', resolveSession(db, token, at(8 * DAY), 7) === null);
-    check('过期即从库里删掉（不是"查出来再判断"）', countSessions(db, uid) === 0);
+    check('刚建的会话解析得出来，用户名已归一为小写', (await resolveSession(db, token, FIXED_NOW, 7))?.user.username === 'sessuser');
+    check('闲置未超限 → 有效', (await resolveSession(db, token, at(6 * DAY), 7)) !== null);
+    check('闲置超过 idleDays → null', (await resolveSession(db, token, at(8 * DAY), 7)) === null);
+    check('过期即从库里删掉（不是"查出来再判断"）', (await countSessions(db, uid)) === 0);
 
-    const s2 = createSession(db, { userId: uid, now: FIXED_NOW, idleDays: 7, maxDays: 30, ip: null, userAgent: null });
-    check('绝对上限先到 → null（用得再勤也要重登）', resolveSession(db, s2.token, at(31 * DAY), 7) === null);
-    check('绝对上限生效时也删掉了行', countSessions(db, uid) === 0);
+    const s2 = (await createSession(db, { userId: uid, now: FIXED_NOW, idleDays: 7, maxDays: 30, ip: null, userAgent: null }));
+    check('绝对上限先到 → null（用得再勤也要重登）', (await resolveSession(db, s2.token, at(31 * DAY), 7)) === null);
+    check('绝对上限生效时也删掉了行', (await countSessions(db, uid)) === 0);
 
-    const s3 = createSession(db, { userId: uid, now: FIXED_NOW, idleDays: 7, maxDays: 30, ip: null, userAgent: null });
-    check('登出 → 该会话失效', deleteSession(db, s3.token) === true && resolveSession(db, s3.token, FIXED_NOW, 7) === null);
-    check('登出两次：第二次返回 false（幂等，不报错）', deleteSession(db, s3.token) === false);
+    const s3 = (await createSession(db, { userId: uid, now: FIXED_NOW, idleDays: 7, maxDays: 30, ip: null, userAgent: null }));
+    check('登出 → 该会话失效', (await deleteSession(db, s3.token)) === true && (await resolveSession(db, s3.token, FIXED_NOW, 7)) === null);
+    check('登出两次：第二次返回 false（幂等，不报错）', (await deleteSession(db, s3.token)) === false);
 
-    const a = createSession(db, { userId: uid, now: FIXED_NOW, idleDays: 7, maxDays: 30, ip: null, userAgent: null });
-    const b = createSession(db, { userId: uid, now: FIXED_NOW, idleDays: 7, maxDays: 30, ip: null, userAgent: null });
-    check('同一个人可以有两个会话（两个浏览器）', resolveSession(db, a.token, FIXED_NOW, 7) !== null);
-    deleteUserSessions(db, uid);
+    const a = (await createSession(db, { userId: uid, now: FIXED_NOW, idleDays: 7, maxDays: 30, ip: null, userAgent: null }));
+    const b = (await createSession(db, { userId: uid, now: FIXED_NOW, idleDays: 7, maxDays: 30, ip: null, userAgent: null }));
+    check('同一个人可以有两个会话（两个浏览器）', (await resolveSession(db, a.token, FIXED_NOW, 7)) !== null);
+    (await deleteUserSessions(db, uid));
     check(
       '改密/禁用时一键踢掉全部会话',
-      resolveSession(db, a.token, FIXED_NOW, 7) === null && resolveSession(db, b.token, FIXED_NOW, 7) === null,
+      (await resolveSession(db, a.token, FIXED_NOW, 7)) === null && (await resolveSession(db, b.token, FIXED_NOW, 7)) === null,
     );
 
     // 账号被禁用 → 会话当场吊销，而不是"暂时当作没登录"。
-    const s4 = createSession(db, { userId: uid, now: FIXED_NOW, idleDays: 7, maxDays: 30, ip: null, userAgent: null });
-    db.prepare("UPDATE users SET status = 'disabled' WHERE id = ?").run(uid);
-    check('账号被禁用 → 会话立即失效', resolveSession(db, s4.token, FIXED_NOW, 7) === null);
-    check('禁用时把该用户的会话行也删了（启用后旧 cookie 不会复活）', countSessions(db, uid) === 0);
-    db.prepare("UPDATE users SET status = 'active' WHERE id = ?").run(uid);
+    const s4 = (await createSession(db, { userId: uid, now: FIXED_NOW, idleDays: 7, maxDays: 30, ip: null, userAgent: null }));
+    (await db.prepare("UPDATE users SET status = 'disabled' WHERE id = ?").run(uid));
+    check('账号被禁用 → 会话立即失效', (await resolveSession(db, s4.token, FIXED_NOW, 7)) === null);
+    check('禁用时把该用户的会话行也删了（启用后旧 cookie 不会复活）', (await countSessions(db, uid)) === 0);
+    (await db.prepare("UPDATE users SET status = 'active' WHERE id = ?").run(uid));
   }
 
   // ── 3. 初始管理员 ───────────────────────────────────────────
@@ -244,7 +244,7 @@ async function main(): Promise<void> {
   {
     // 用一个全新的库，免得受上面已经建出来的用户影响。
     const { db: fresh, migration: m2 } = openDb(join(ROOT, 'fresh.db'));
-    check('新库里 users 为空', countUsers(fresh) === 0);
+    check('新库里 users 为空', (await countUsers(fresh)) === 0);
 
     const created = await ensureInitialAdmin(
       fresh,
@@ -253,23 +253,23 @@ async function main(): Promise<void> {
     );
     check('配了两个变量 → 建号', created !== null);
     check('用户名被归一为小写', created?.username === 'root');
-    check('建出来的确实是 admin', findRole(fresh, 'root') === 'admin');
-    check('口令是哈希存的，不是明文', (findHash(fresh, 'root') ?? '').startsWith('scrypt$'));
+    check('建出来的确实是 admin', (await findRole(fresh, 'root')) === 'admin');
+    check('口令是哈希存的，不是明文', ((await findHash(fresh, 'root')) ?? '').startsWith('scrypt$'));
 
     const again = await ensureInitialAdmin(
       fresh,
       { adminUsername: 'other', adminPassword: 'other-pw-123456' },
       FIXED_NOW,
     );
-    check('users 非空 → 什么都不做（不覆盖、不追加）', again === null && countUsers(fresh) === 1);
+    check('users 非空 → 什么都不做（不覆盖、不追加）', again === null && (await countUsers(fresh)) === 1);
 
     const { db: empty2 } = openDb(join(ROOT, 'noconfig.db'));
     check(
       '没配变量 → 不建号，也不报错',
       (await ensureInitialAdmin(empty2, { adminUsername: undefined, adminPassword: undefined }, FIXED_NOW)) === null,
     );
-    empty2.close();
-    fresh.close();
+    (await empty2.close());
+    (await fresh.close());
     check('m2 拿到的是同一个版本号', m2.toVersion === migration.toVersion);
   }
 
@@ -413,28 +413,28 @@ async function main(): Promise<void> {
 
   // ── 6. 投稿共享读取与订正（GC-10）──────────────────────────
   console.log('\n投稿共享读取与订正（GC-10）：');
-  const subA = insertSubmission(db, { title: '甲的稿子', journalId: null, status: 'preparing', submittedAt: null, notes: null, userId: memberId }, FIXED_NOW.toISOString());
-  const subB = insertSubmission(db, { title: '乙的稿子', journalId: null, status: 'preparing', submittedAt: null, notes: null, userId: mentorId }, FIXED_NOW.toISOString());
-  const subPublic = insertSubmission(db, { title: '阶段一遗留的公共稿子', journalId: null, status: 'preparing', submittedAt: null, notes: null, userId: null }, FIXED_NOW.toISOString());
+  const subA = (await insertSubmission(db, { title: '甲的稿子', journalId: null, status: 'preparing', submittedAt: null, notes: null, userId: memberId }, FIXED_NOW.toISOString()));
+  const subB = (await insertSubmission(db, { title: '乙的稿子', journalId: null, status: 'preparing', submittedAt: null, notes: null, userId: mentorId }, FIXED_NOW.toISOString()));
+  const subPublic = (await insertSubmission(db, { title: '阶段一遗留的公共稿子', journalId: null, status: 'preparing', submittedAt: null, notes: null, userId: null }, FIXED_NOW.toISOString()));
   {
     const memberScope = submissionScope({ id: memberId, username: 'member', displayName: '成员', role: 'member', groupId: null });
     const adminScope = submissionScope({ id: adminId, username: 'admin', displayName: '管理员', role: 'admin', groupId: null });
 
-    const mine = listSubmissions(db, 50, memberScope).map((s) => s.id);
+    const mine = (await listSubmissions(db, 50, memberScope)).map((s) => s.id);
     check('member 看得到自己的', mine.includes(subA));
     check('member 看得到归属为 NULL 的公共历史数据', mine.includes(subPublic));
     check('★ member 看得到别人的投稿', mine.includes(subB));
 
-    const all = listSubmissions(db, 50, adminScope).map((s) => s.id);
+    const all = (await listSubmissions(db, 50, adminScope)).map((s) => s.id);
     check('admin 看得到全部三条', [subA, subB, subPublic].every((id) => all.includes(id)));
 
-    check('搜索路径同样可查他人投稿（Agent 工具走这条）', searchSubmissions(db, { keyword: '乙的稿子', status: undefined, limit: 50, scope: memberScope }).some((s) => s.id === subB));
-    check('搜索能查到自己的', searchSubmissions(db, { keyword: '甲的稿子', status: undefined, limit: 50, scope: memberScope }).some((s) => s.id === subA));
+    check('搜索路径同样可查他人投稿（Agent 工具走这条）', (await searchSubmissions(db, { keyword: '乙的稿子', status: undefined, limit: 50, scope: memberScope })).some((s) => s.id === subB));
+    check('搜索能查到自己的', (await searchSubmissions(db, { keyword: '甲的稿子', status: undefined, limit: 50, scope: memberScope })).some((s) => s.id === subA));
 
-    check('★ 取别人的详情 → 有（只读）', getSubmissionFor(db, subB, memberScope) !== null);
-    check('取自己的详情 → 有', getSubmissionFor(db, subA, memberScope) !== null);
-    check('admin 取任何一条 → 有', getSubmissionFor(db, subB, adminScope) !== null);
-    check('没有身份的范围只能看公共数据', listSubmissions(db, 50, { userId: '', canReadAll: false, canReadGroup: false, groupId: null }).every((s) => s.id === subPublic));
+    check('★ 取别人的详情 → 有（只读）', (await getSubmissionFor(db, subB, memberScope)) !== null);
+    check('取自己的详情 → 有', (await getSubmissionFor(db, subA, memberScope)) !== null);
+    check('admin 取任何一条 → 有', (await getSubmissionFor(db, subB, adminScope)) !== null);
+    check('没有身份的范围只能看公共数据', (await listSubmissions(db, 50, { userId: '', canReadAll: false, canReadGroup: false, groupId: null })).every((s) => s.id === subPublic));
 
     // 走 HTTP 再验一遍：证明 handler 真的把 scope 传下去了（而不是 repo 层对、接线层漏）。
     const httpMine = await bodyOf<ListSubmissionsResponse>(await api('/api/v1/submissions', {}, memberCookie));
@@ -463,7 +463,7 @@ async function main(): Promise<void> {
       (await api(`/api/v1/submissions/${subB}/rounds`, roundBody, memberCookie)).status === 403);
     check('管理员可新增他人投稿轮次',
       (await api(`/api/v1/submissions/${subB}/rounds`, roundBody, adminCookie)).status === 201);
-    const submissionRevision = (db.prepare('SELECT revision FROM submissions WHERE id = ?').get(subB) as { revision: number }).revision;
+    const submissionRevision = ((await db.prepare('SELECT revision FROM submissions WHERE id = ?').get(subB)) as { revision: number }).revision;
     const editBody = json({
       expectedRevision: submissionRevision,
       title: '订正后的乙稿', algorithmAbbr: 'Corrected', submitterName: '新投稿人',
@@ -474,7 +474,7 @@ async function main(): Promise<void> {
       (await api(`/api/v1/submissions/${subB}`, editBody, memberCookie)).status === 403);
     check('管理员可订正他人投稿',
       (await api(`/api/v1/submissions/${subB}`, editBody, adminCookie)).status === 200);
-    const edited = getSubmissionFor(db, subB, submissionScope({ id: memberId, username: 'member', displayName: '成员', role: 'member', groupId: null }));
+    const edited = (await getSubmissionFor(db, subB, submissionScope({ id: memberId, username: 'member', displayName: '成员', role: 'member', groupId: null })));
     check('订正后主记录和当前轮次一致，旧轮次保留',
       edited?.title === '订正后的乙稿' && edited.submitterName === '新投稿人' &&
       edited.journal?.name === '订正后的期刊' && edited.submittedOn === '2026-10-09' &&
@@ -499,7 +499,7 @@ async function main(): Promise<void> {
     check('admin 可改任何一条 → 200', adminStatus.status === 200, String(adminStatus.status));
     check(
       '改状态落库时记下了"是谁改的"',
-      (db.prepare('SELECT changed_by FROM submission_history WHERE submission_id = ? ORDER BY changed_at DESC LIMIT 1').get(subA) as unknown as { changed_by: string | null }).changed_by === memberId,
+      ((await db.prepare('SELECT changed_by FROM submission_history WHERE submission_id = ? ORDER BY changed_at DESC LIMIT 1').get(subA)) as unknown as { changed_by: string | null }).changed_by === memberId,
     );
     check('导师可以代改成员的投稿进展',
       (await api(`/api/v1/submissions/${subA}/status`, json({ status: 'pending_initial' }), mentorCookie)).status === 200);
@@ -507,41 +507,41 @@ async function main(): Promise<void> {
 
   // ── 7. 人员成果共享读取，敏感字段与写入保持原边界 ───────────
   {
-    const mistaken = insertSubmission(db, {
+    const mistaken = (await insertSubmission(db, {
       title: '误录待删除稿件', journalId: null, status: 'preparing',
       submittedAt: null, notes: null, userId: memberId,
-    }, FIXED_NOW.toISOString());
-    db.prepare(
+    }, FIXED_NOW.toISOString()));
+    (await db.prepare(
       `INSERT INTO submission_history
         (id, submission_id, from_status, to_status, changed_by, changed_at, note)
        VALUES (?, ?, NULL, 'preparing', ?, ?, NULL)`,
-    ).run(randomUUID(), mistaken, memberId, FIXED_NOW.toISOString());
-    db.prepare(
+    ).run(randomUUID(), mistaken, memberId, FIXED_NOW.toISOString()));
+    (await db.prepare(
       `INSERT INTO patrol_tasks
         (id, target_type, target_id, owner_id, status, threshold_days, overdue_days,
          observed_updated_at, created_at)
        VALUES (?, 'submission', ?, ?, 'open', 14, 1, ?, ?)`,
-    ).run(randomUUID(), mistaken, memberId, FIXED_NOW.toISOString(), FIXED_NOW.toISOString());
+    ).run(randomUUID(), mistaken, memberId, FIXED_NOW.toISOString(), FIXED_NOW.toISOString()));
     const batchId = randomUUID();
-    db.prepare(
+    (await db.prepare(
       `INSERT INTO ledger_import_batches
         (id, file_name, file_hash, stored_path, uploaded_by, status, created_at, updated_at)
        VALUES (?, 'fixture.xlsx', 'fixture', 'fixture.xlsx', ?, 'imported', ?, ?)`,
-    ).run(batchId, memberId, FIXED_NOW.toISOString(), FIXED_NOW.toISOString());
+    ).run(batchId, memberId, FIXED_NOW.toISOString(), FIXED_NOW.toISOString()));
     const importRowId = randomUUID();
-    db.prepare(
+    (await db.prepare(
       `INSERT INTO ledger_import_rows
         (id, batch_id, sheet_name, row_no, target, raw_json, normalized_json,
          issues_json, status, target_id, created_at, updated_at)
        VALUES (?, ?, '论文', 2, 'submission', '{}', '{}', '[]', 'imported', ?, ?, ?)`,
-    ).run(importRowId, batchId, mistaken, FIXED_NOW.toISOString(), FIXED_NOW.toISOString());
+    ).run(importRowId, batchId, mistaken, FIXED_NOW.toISOString(), FIXED_NOW.toISOString()));
 
     check('mentor 不能删除成员的误录投稿',
       (await api(`/api/v1/submissions/${mistaken}`, { method: 'DELETE' }, mentorCookie)).status === 403);
     check('未登录不能删除投稿',
       (await api(`/api/v1/submissions/${mistaken}`, { method: 'DELETE' })).status === 401);
-    check('越权请求没有删除记录', getSubmissionFor(db, mistaken,
-      submissionScope({ id: memberId, username: 'member', displayName: '成员', role: 'member', groupId: null })) !== null);
+    check('越权请求没有删除记录', (await getSubmissionFor(db, mistaken,
+      submissionScope({ id: memberId, username: 'member', displayName: '成员', role: 'member', groupId: null }))) !== null);
     const deleted = await api(`/api/v1/submissions/${mistaken}`, { method: 'DELETE' }, memberCookie);
     check('成员可删除自己录入的投稿并收到标题', deleted.status === 200 &&
       (await deleted.text()).includes('误录待删除稿件'));
@@ -556,18 +556,18 @@ async function main(): Promise<void> {
       ['submissions', 'id'], ['submission_rounds', 'submission_id'],
       ['submission_history', 'submission_id'], ['patrol_tasks', 'target_id'],
     ]) {
-      const count = db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${column} = ?`)
-        .get(mistaken) as { n: number };
+      const count = (await db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${column} = ?`)
+        .get(mistaken)) as { n: number };
       check(`删除保留 ${table} 供恢复`, count.n === 1, String(count.n));
     }
-    const audit = db.prepare(
+    const audit = (await db.prepare(
       'SELECT id, title, deleted_by FROM ledger_deletions WHERE kind = ? AND record_id = ?',
-    ).get('submission', mistaken) as { id: string; title: string; deleted_by: string };
+    ).get('submission', mistaken)) as { id: string; title: string; deleted_by: string };
     check('删除审计保留标题与成员身份',
       audit.title === '误录待删除稿件' && audit.deleted_by === memberId);
-    const importRow = db.prepare(
+    const importRow = (await db.prepare(
       'SELECT target_id, result_message FROM ledger_import_rows WHERE id = ?',
-    ).get(importRowId) as { target_id: string | null; result_message: string | null } | undefined;
+    ).get(importRowId)) as { target_id: string | null; result_message: string | null } | undefined;
     check('Excel 草稿保留关联，恢复后仍指向原投稿', importRow?.target_id === mistaken);
     check('重复删除返回 404',
       (await api(`/api/v1/submissions/${mistaken}`, { method: 'DELETE' }, adminCookie)).status === 404);
@@ -583,32 +583,32 @@ async function main(): Promise<void> {
     check('恢复后可读原投稿轮次，重复恢复返回 404',
       (await api(`/api/v1/submissions/${mistaken}/rounds`, {}, memberCookie)).status === 200 &&
       (await api(restorePath, json({}), adminCookie)).status === 404);
-    check('删除其他记录不受影响', getSubmissionFor(db, subA,
-      submissionScope({ id: memberId, username: 'member', displayName: '成员', role: 'member', groupId: null })) !== null);
+    check('删除其他记录不受影响', (await getSubmissionFor(db, subA,
+      submissionScope({ id: memberId, username: 'member', displayName: '成员', role: 'member', groupId: null }))) !== null);
   }
 
   // ── 7. 人员成果共享读取，敏感字段与写入保持原边界 ───────────
   console.log('\n人员成果档案共享读取：');
   {
-    const personId = insertPerson(db, {
+    const personId = (await insertPerson(db, {
       name: '跨账号成果人员', studentNo: 'TEST-PRIVATE-2026', groupId: null,
       status: 'active', userId: mentorId, note: null, createdBy: adminId,
-    }, FIXED_NOW.toISOString());
-    const patentId = createPatent(db, {
+    }, FIXED_NOW.toISOString()));
+    const patentId = (await createPatent(db, {
       name: '跨账号成果专利', patentNo: 'TEST-PATENT-2026', applicantName: '跨账号成果人员',
       applicantPersonId: personId, firstSubmittedOn: null, substantiveExamOn: null,
       publishedOn: null, notes: null, ownerUserId: mentorId, createdBy: mentorId,
-    }, FIXED_NOW.toISOString());
-    const thesisId = insertThesis(db, {
+    }, FIXED_NOW.toISOString()));
+    const thesisId = (await insertThesis(db, {
       personId, authorName: '跨账号成果人员', direction: '图像处理',
       title: '跨账号成果大论文', grade: 'TEST-PRIVATE-GRADE', notes: null, createdBy: mentorId,
-    }, FIXED_NOW.toISOString());
+    }, FIXED_NOW.toISOString()));
 
     const patents = await api('/api/v1/patents', {}, memberCookie);
     check('HTTP：member 可在专利列表看到导师的记录', patents.status === 200 && (await patents.text()).includes(patentId));
     const patentDetail = await api(`/api/v1/patents/${patentId}`, {}, memberCookie);
     check('HTTP：member 可读取导师专利详情', patentDetail.status === 200 && (await patentDetail.text()).includes('跨账号成果专利'));
-    const patentRevision = (db.prepare('SELECT revision FROM patents WHERE id = ?').get(patentId) as { revision: number }).revision;
+    const patentRevision = ((await db.prepare('SELECT revision FROM patents WHERE id = ?').get(patentId)) as { revision: number }).revision;
     const editPatentBody = json({
       expectedRevision: patentRevision,
       name: '订正后的专利名称', applicantName: '订正后的申请人',
@@ -626,7 +626,7 @@ async function main(): Promise<void> {
       patentAfter.patent.applicantName === '订正后的申请人' && patentAfter.patent.firstSubmittedOn === '2026-10-01');
     check('旧版本不能覆盖专利，申请人订正留痕',
       (await api(`/api/v1/patents/${patentId}`, json({ expectedRevision: patentRevision, notes: '旧表单' }, 'PATCH'), mentorCookie)).status === 409 &&
-      (db.prepare("SELECT changes_json FROM record_edit_audits WHERE record_type = 'patent' AND record_id = ?").get(patentId) as { changes_json: string } | undefined)?.changes_json.includes('applicantName') === true);
+      ((await db.prepare("SELECT changes_json FROM record_edit_audits WHERE record_type = 'patent' AND record_id = ?").get(patentId)) as { changes_json: string } | undefined)?.changes_json.includes('applicantName') === true);
 
     const people = await bodyOf<{ items: { id: string; studentNo: string | null; studentNoVisible: boolean }[] }>(
       await api('/api/v1/people', {}, memberCookie),
@@ -638,7 +638,7 @@ async function main(): Promise<void> {
     );
     const thesis = theses.items.find((t) => t.id === thesisId);
     check('HTTP：member 可见他人大论文及成绩', thesis !== undefined && thesis.grade === 'TEST-PRIVATE-GRADE' && thesis.gradeVisible);
-    const thesisRevision = (db.prepare('SELECT revision FROM theses WHERE id = ?').get(thesisId) as { revision: number }).revision;
+    const thesisRevision = ((await db.prepare('SELECT revision FROM theses WHERE id = ?').get(thesisId)) as { revision: number }).revision;
     const editThesisBody = json({
       expectedRevision: thesisRevision,
       authorName: '订正后的作者', title: '订正后的论文题目', grade: '优', direction: '遥感',
@@ -654,15 +654,15 @@ async function main(): Promise<void> {
       thesisAfter.thesis.title === '订正后的论文题目' && thesisAfter.thesis.grade === '优');
     check('旧版本不能覆盖大论文，成绩订正留痕',
       (await api(`/api/v1/theses/${thesisId}`, json({ expectedRevision: thesisRevision, notes: '旧表单' }, 'PATCH'), mentorCookie)).status === 409 &&
-      (db.prepare("SELECT changes_json FROM record_edit_audits WHERE record_type = 'thesis' AND record_id = ?").get(thesisId) as { changes_json: string } | undefined)?.changes_json.includes('grade') === true);
+      ((await db.prepare("SELECT changes_json FROM record_edit_audits WHERE record_type = 'thesis' AND record_id = ?").get(thesisId)) as { changes_json: string } | undefined)?.changes_json.includes('grade') === true);
 
-    const authorId = insertPerson(db, {
+    const authorId = (await insertPerson(db, {
       name: '成员作者', studentNo: null, groupId: null, status: 'active', userId: memberId, note: null, createdBy: adminId,
-    }, FIXED_NOW.toISOString());
-    const delegatedThesis = insertThesis(db, {
+    }, FIXED_NOW.toISOString()));
+    const delegatedThesis = (await insertThesis(db, {
       personId: authorId, authorName: '成员作者', direction: null, title: null,
       grade: null, notes: null, createdBy: mentorId,
-    }, FIXED_NOW.toISOString());
+    }, FIXED_NOW.toISOString()));
     const delegatedPath = `/api/v1/theses/${delegatedThesis}`;
     check('作者可以填写导师代录论文的成绩',
       (await api(delegatedPath, json({ expectedRevision: 0, grade: '优' }, 'PATCH'), memberCookie)).status === 200);
@@ -685,7 +685,7 @@ async function main(): Promise<void> {
       check(`录入人可以删除 ${kind}，删除后隐藏详情`,
         (await api(path, { method: 'DELETE' }, recorder)).status === 200 &&
         (await api(path, {}, adminCookie)).status === 404);
-      const deletion = db.prepare('SELECT id FROM ledger_deletions WHERE kind = ?').get(kind) as { id: string };
+      const deletion = (await db.prepare('SELECT id FROM ledger_deletions WHERE kind = ?').get(kind)) as { id: string };
       check(`管理员可以恢复 ${kind}`,
         (await api(`/api/v1/ledger-deletions/${deletion.id}/restore`, json({}), adminCookie)).status === 200 &&
         (await api(path, {}, memberCookie)).status === 200);
@@ -698,8 +698,8 @@ async function main(): Promise<void> {
     // 【为什么直接调 repo 而不是真问一次】真问一次要花真钱、要联网，
     // 而且那样测出来的是"今天模型顺不顺"。这里要钉死的是**过滤**。
     // 至于"提问时 userId 有没有被传进去"，见本文件末尾的"未覆盖"说明。
-    const rec = (runId: string, question: string, userId: string | null): void => {
-      insertAskRecord(db, {
+    const rec = async (runId: string, question: string, userId: string | null): Promise<void> => {
+      (await insertAskRecord(db, {
         runId,
         question,
         askedAt: FIXED_NOW.toISOString(),
@@ -712,11 +712,11 @@ async function main(): Promise<void> {
         usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 },
         warnings: [],
         userId,
-      });
+      }));
     };
-    rec('run-a', '甲问的问题', memberId);
-    rec('run-b', '乙问的问题', mentorId);
-    rec('run-old', '阶段一遗留的公共问题', null);
+    (await rec('run-a', '甲问的问题', memberId));
+    (await rec('run-b', '乙问的问题', mentorId));
+    (await rec('run-old', '阶段一遗留的公共问题', null));
 
     const memberAsks = await bodyOf<ListAskRecordsResponse>(await api('/api/v1/ask-records', {}, memberCookie));
     const ids = memberAsks.items.map((r) => r.runId);
@@ -759,9 +759,9 @@ async function main(): Promise<void> {
     const uploaded = await bodyOf<{ document?: { id: string } }>(res);
     check('上传成功 → 201（member 有 material.upload）', res.status === 201, String(res.status));
 
-    const row = db
+    const row = (await db
       .prepare('SELECT uploaded_by, consent_confirmed_by, consent_confirmed_at FROM documents WHERE id = ?')
-      .get(uploaded.document?.id ?? '') as unknown as
+      .get(uploaded.document?.id ?? '')) as unknown as
       | { uploaded_by: string | null; consent_confirmed_by: string | null; consent_confirmed_at: string | null }
       | undefined;
     check('documents.uploaded_by = 上传者（欠账 4 收口）', row?.uploaded_by === memberId, String(row?.uploaded_by));
@@ -776,7 +776,7 @@ async function main(): Promise<void> {
     check('没勾确认 → 400（不落盘、不建库）', blocked.status === 400, String(blocked.status));
     check(
       '被拒的上传没有留下任何记录',
-      (db.prepare("SELECT COUNT(*) AS n FROM documents WHERE title LIKE '%no-consent%'").get() as unknown as { n: number }).n === 0,
+      ((await db.prepare("SELECT COUNT(*) AS n FROM documents WHERE title LIKE '%no-consent%'").get()) as unknown as { n: number }).n === 0,
     );
   }
 
@@ -784,8 +784,8 @@ async function main(): Promise<void> {
   console.log('\n「我的」概览与用量：口径是"我做过什么"，不是"我能看到什么"：');
   {
     // 三档用量的流水：自己的、别人的、无归属的（阶段 1–3 的调用）。
-    const usage = (eventId: string, userId: string | null, cost: number): void => {
-      insertUsageEvent(db, {
+    const usage = async (eventId: string, userId: string | null, cost: number): Promise<void> => {
+      (await insertUsageEvent(db, {
         eventId,
         runId: null,
         userId,
@@ -798,11 +798,11 @@ async function main(): Promise<void> {
         costUsd: cost,
         durationMs: 10,
         createdAt: FIXED_NOW.toISOString(),
-      });
+      }));
     };
-    usage('ev-member', memberId, 0.5);
-    usage('ev-mentor', mentorId, 9.9);
-    usage('ev-nobody', null, 42);
+    (await usage('ev-member', memberId, 0.5));
+    (await usage('ev-mentor', mentorId, 9.9));
+    (await usage('ev-nobody', null, 42));
 
     const mine = await bodyOf<MeOverviewResponse>(await api('/api/v1/me/overview', {}, memberCookie));
     const mineSubs = mine.submissions.map((s) => s.id);
@@ -891,7 +891,7 @@ async function main(): Promise<void> {
       'admin 三块都拿得到',
       ovAdmin.users !== null && ovAdmin.documents !== null && ovAdmin.recentAsks !== null,
     );
-    check('用户总数与 users 表一致', ovAdmin.users?.total === countUsers(db), String(ovAdmin.users?.total));
+    check('用户总数与 users 表一致', ovAdmin.users?.total === (await countUsers(db)), String(ovAdmin.users?.total));
     check(
       '恒等式：启用 + 禁用 = 总数',
       ovAdmin.users !== null && ovAdmin.users.active + ovAdmin.users.disabled === ovAdmin.users.total,
@@ -929,25 +929,25 @@ async function main(): Promise<void> {
     // 这个用例会静默变成"永远不成立"，然后被人顺手删掉。
     const before = ovAdmin.documents;
     assert.ok(before !== null, 'admin 应当拿得到文档统计');
-    db.prepare(
+    (await db.prepare(
       "INSERT INTO documents (id, material, title, content_hash, status, created_at) VALUES ('ov-doc','paper','概览验证','ov-hash','ready',?)",
-    ).run(FIXED_NOW.toISOString());
+    ).run(FIXED_NOW.toISOString()));
     for (const [id, ord] of [['ov-c1', 0], ['ov-c2', 1]] as const) {
-      db.prepare('INSERT INTO doc_chunks (id, doc_id, ordinal, text, text_seg) VALUES (?, ?, ?, ?, ?)').run(
+      (await db.prepare('INSERT INTO doc_chunks (id, doc_id, ordinal, text, text_seg) VALUES (?, ?, ?, ?, ?)').run(
         id,
         'ov-doc',
         ord,
         `块${ord}`,
         `块${ord}`,
-      );
+      ));
     }
-    const putVec = (chunkId: string, model: string): void => {
-      db.prepare(
+    const putVec = async (chunkId: string, model: string): Promise<void> => {
+      (await db.prepare(
         'INSERT INTO chunk_embeddings (chunk_id, model, dim, vec, created_at) VALUES (?, ?, 2, ?, ?)',
-      ).run(chunkId, model, new Uint8Array(8), FIXED_NOW.toISOString());
+      ).run(chunkId, model, new Uint8Array(8), FIXED_NOW.toISOString()));
     };
-    putVec('ov-c1', embeddingModelKey(cfg));
-    putVec('ov-c2', '别的模型');
+    (await putVec('ov-c1', embeddingModelKey(cfg)));
+    (await putVec('ov-c2', '别的模型'));
 
     const after = (await bodyOf<AdminOverviewResponse>(await api('/api/v1/admin/overview', {}, adminCookie)))
       .documents;
@@ -989,7 +989,7 @@ async function main(): Promise<void> {
     check('未登录看账号列表 → 401', (await api('/api/v1/users')).status === 401);
     check(
       '被拒的 member 建号没有留下记录（403 发生在任何一次写库之前）',
-      (db.prepare("SELECT COUNT(*) AS n FROM users WHERE username = 'x1'").get() as unknown as { n: number }).n === 0,
+      ((await db.prepare("SELECT COUNT(*) AS n FROM users WHERE username = 'x1'").get()) as unknown as { n: number }).n === 0,
     );
 
     // 2) 列表。
@@ -1021,7 +1021,7 @@ async function main(): Promise<void> {
     check('★ 用户名归一为小写落库', created.user.username === 'newuser', created.user.username);
     check('没给显示名 → 退回用户名（不是空串，页面上要有东西显示）', created.user.displayName === 'newuser');
     check('新账号默认启用', created.user.status === 'active');
-    check('落库的是口令哈希，不是明文', (findHash(db, 'newuser') ?? '').startsWith('scrypt$'));
+    check('落库的是口令哈希，不是明文', ((await findHash(db, 'newuser')) ?? '').startsWith('scrypt$'));
     const newUserId = created.user.id;
 
     // 4) 重名 / 短口令：都在写库之前拦下。
@@ -1046,7 +1046,7 @@ async function main(): Promise<void> {
     check('口令短于 4 位 → 400', shortPw.status === 400, String(shortPw.status));
     check(
       '被拒的建号没有留下记录',
-      (db.prepare("SELECT COUNT(*) AS n FROM users WHERE username = 'shorty'").get() as unknown as { n: number }).n === 0,
+      ((await db.prepare("SELECT COUNT(*) AS n FROM users WHERE username = 'shorty'").get()) as unknown as { n: number }).n === 0,
     );
 
     // 5) 新账号能登录；改角色**立刻生效且不踢会话**。
@@ -1154,9 +1154,9 @@ async function main(): Promise<void> {
       '空用户名 → 400',
       (await api(`/api/v1/users/${newUserId}`, json({ username: '   ' }, 'PATCH'), adminCookie)).status === 400,
     );
-    const afterRejectedRenames = db
+    const afterRejectedRenames = (await db
       .prepare('SELECT username FROM users WHERE id = ?')
-      .get(newUserId) as unknown as { username: string };
+      .get(newUserId)) as unknown as { username: string };
     check('被拒的改名都没有动库里的用户名', afterRejectedRenames.username === 'renameduser',
       afterRejectedRenames.username);
 
@@ -1191,7 +1191,7 @@ async function main(): Promise<void> {
     const selfDemote = await api(`/api/v1/users/${adminId}`, json({ role: 'member' }, 'PATCH'), adminCookie);
     check('★ 管理员把自己降级 → 400', selfDemote.status === 400, String(selfDemote.status));
 
-    const adminRow = db.prepare('SELECT role, status FROM users WHERE id = ?').get(adminId) as unknown as {
+    const adminRow = (await db.prepare('SELECT role, status FROM users WHERE id = ?').get(adminId)) as unknown as {
       role: string;
       status: string;
     };
@@ -1268,7 +1268,7 @@ async function main(): Promise<void> {
     check('★ member 改配置 → 403', memberWrite.status === 403, String(memberWrite.status));
     check(
       '被拒的 member 没有改到库（403 在任何一次写库之前）',
-      (db.prepare("SELECT COUNT(*) AS n FROM system_config WHERE key = 'model.chat'").get() as unknown as {
+      ((await db.prepare("SELECT COUNT(*) AS n FROM system_config WHERE key = 'model.chat'").get()) as unknown as {
         n: number;
       }).n === 0,
     );
@@ -1397,9 +1397,9 @@ async function main(): Promise<void> {
     // 6) 命令行 / 部署脚本写的行：updated_by 是 NULL。
     //    界面必须能把它与"网页改的"分开 —— null 只有这一种解释（用户只停用不删除，
     //    所以有 updated_by 的行一定连得上人）。
-    db.prepare(
+    (await db.prepare(
       "INSERT INTO system_config (key, value, updated_at, updated_by) VALUES ('model.reasoner', 'deepseek-v4-pro', ?, NULL)",
-    ).run(FIXED_NOW.toISOString());
+    ).run(FIXED_NOW.toISOString()));
     const cliView = (await get(adminCookie)).view;
     const cliRow = cliView.items.find((i) => i.key === 'model.reasoner');
     check('★ 命令行写的行：updatedByName 为 null（不是"没人改过"，是"不是网页改的"）', cliRow?.updatedByName === null && cliRow?.value === 'deepseek-v4-pro', JSON.stringify(cliRow));
@@ -1408,9 +1408,9 @@ async function main(): Promise<void> {
     // 7) ★ 掩码按**键名的形状**判，而不是按"哪几个键该掩"的白名单。
     //    这条断言是给未来加配置项的人看的：新加一个叫 xxx_secret 的项，
     //    它自动不回显 —— 不需要有人记得回来改这里。
-    db.prepare(
+    (await db.prepare(
       "INSERT INTO system_config (key, value, updated_at, updated_by) VALUES ('patrol.webhook_secret', 'wh-secret-0987654321', ?, NULL)",
-    ).run(FIXED_NOW.toISOString());
+    ).run(FIXED_NOW.toISOString()));
     const futureText = JSON.stringify((await get(adminCookie)).view);
     check('★★ 表里多了一个 xxx_secret 的项 → 它的值同样不会出现在响应里', !futureText.includes('wh-secret-0987654321'));
     check(
@@ -1462,7 +1462,7 @@ async function main(): Promise<void> {
 
     // 10) `.env` 是兜底那一层：换个带 key 与地址的配置再起一个 app，
     //     "表里没有但可用"这个状态必须能被说清（来源标注为 env）。
-    const envApp = createApp({
+    const envApp = (await createApp({
       db,
       config: buildConfig({
         deepseekApiKey: 'env-key-1234567890',
@@ -1471,7 +1471,7 @@ async function main(): Promise<void> {
       schemaVersion: migration.toVersion,
       startedAt: Date.now(),
       models: createLabModels(),
-    });
+    }));
     const envRes = await envApp.request('/api/v1/system-config', { headers: { cookie: adminCookie } });
     const envView = (await envRes.json()) as SystemConfigResponse;
     check('★ 表里没有 key、`.env` 里有 → available=true 且 apiKeySource 标为 env', envView.model.available === true && envView.model.apiKeySource === 'env', JSON.stringify(envView.model));
@@ -1563,7 +1563,7 @@ async function main(): Promise<void> {
   }
 
   // ── 结果 ───────────────────────────────────────────────────
-  db.close();
+  (await db.close());
   const total = passed + failures.length;
   console.log(`\n${passed}/${total} 通过`);
   if (failures.length > 0) {
@@ -1576,18 +1576,18 @@ async function main(): Promise<void> {
 }
 
 /** 这个用户当前有几个会话。断言"过期即删"用。 */
-function countSessions(db: Db, userId: string): number {
-  const row = db.prepare('SELECT COUNT(*) AS n FROM auth_sessions WHERE user_id = ?').get(userId) as unknown as { n: number };
+async function countSessions(db: Db, userId: string): Promise<number> {
+  const row = (await db.prepare('SELECT COUNT(*) AS n FROM auth_sessions WHERE user_id = ?').get(userId)) as unknown as { n: number };
   return row.n;
 }
 
-function findRole(db: Db, username: string): string | null {
-  const row = db.prepare('SELECT role FROM users WHERE username = ?').get(username) as unknown as { role: string } | undefined;
+async function findRole(db: Db, username: string): Promise<string | null> {
+  const row = (await db.prepare('SELECT role FROM users WHERE username = ?').get(username)) as unknown as { role: string } | undefined;
   return row?.role ?? null;
 }
 
-function findHash(db: Db, username: string): string | null {
-  const row = db.prepare('SELECT password_hash FROM users WHERE username = ?').get(username) as unknown as { password_hash: string } | undefined;
+async function findHash(db: Db, username: string): Promise<string | null> {
+  const row = (await db.prepare('SELECT password_hash FROM users WHERE username = ?').get(username)) as unknown as { password_hash: string } | undefined;
   return row?.password_hash ?? null;
 }
 

@@ -1,3 +1,4 @@
+import { someAsync } from '../db/async-collections.ts';
 import { createHash } from 'node:crypto';
 import {
   AppError, KNOWLEDGE_MAX_INPUT_CHARS, KNOWLEDGE_MIN_INPUT_CHARS, hasPermission,
@@ -78,26 +79,26 @@ export function parseDraftSource(raw: unknown, legacyText: unknown): KnowledgeDr
   }
 }
 
-function readAsk(db: Db, user: AuthUser, id: string, excerpt: string) {
-  const record = db.prepare(
+async function readAsk(db: Db, user: AuthUser, id: string, excerpt: string) {
+  const record = (await db.prepare(
     'SELECT asked_at, answer_preview, citation_count FROM ask_records WHERE run_id=? AND user_id=? AND consent_confirmed=1',
-  ).get(id, user.id) as { asked_at: string; answer_preview: string | null; citation_count: number } | undefined;
+  ).get(id, user.id)) as { asked_at: string; answer_preview: string | null; citation_count: number } | undefined;
   if (record === undefined || !hasPermission(user.role, 'chat.use')) return unavailable();
-  const sources = readAskNoteSources(db, user.id, id);
+  const sources = (await readAskNoteSources(db, user.id, id));
   if (sources.length < record.citation_count ||
-      sources.some((source) => presentNoteSource(db, user, source).status !== 'available')) return unavailable();
+      (await someAsync(sources, async (source) => (await presentNoteSource(db, user, source)).status !== 'available'))) return unavailable();
   // Historical runs retain a short preview, so the remaining selection is attributed to its submitter.
   const excerptVerification = record.answer_preview?.includes(excerpt) === true ? 'matched' : 'submitted';
   return { version: record.asked_at, excerptVerification } as const;
 }
 
-function readNote(db: Db, user: AuthUser, id: string, revision: number, selection?: KnowledgeNoteSelection) {
-  const note = readResearchNote(db, user.id, id);
+async function readNote(db: Db, user: AuthUser, id: string, revision: number, selection?: KnowledgeNoteSelection) {
+  const note = (await readResearchNote(db, user.id, id));
   if (note.revision !== revision) return changed();
-  const runs = presentResearchNote(db, user, note).runs;
+  const runs = (await presentResearchNote(db, user, note)).runs;
   const citationCount = db.prepare('SELECT citation_count FROM ask_records WHERE run_id=? AND user_id=?');
   for (const run of runs) {
-    const record = citationCount.get(run.runId, user.id) as { citation_count: number } | undefined;
+    const record = (await citationCount.get(run.runId, user.id)) as { citation_count: number } | undefined;
     if (record === undefined || run.question === undefined || record.citation_count > run.sources.length ||
         run.sources.some((source) => source.status !== 'available')) return unavailable();
   }
@@ -110,14 +111,14 @@ function readNote(db: Db, user: AuthUser, id: string, revision: number, selectio
   return { version: String(note.revision), excerpt: readDraftText(body.slice(start, end)) };
 }
 
-function readDocument(db: Db, user: AuthUser, id: string, chunkId: string) {
+async function readDocument(db: Db, user: AuthUser, id: string, chunkId: string) {
   if (!hasPermission(user.role, 'knowledge.read')) return unavailable();
-  const row = db.prepare(
+  const row = (await db.prepare(
     `SELECT d.content_hash, d.index_version, c.text
        FROM documents d JOIN doc_chunks c ON c.doc_id=d.id
       WHERE d.id=? AND c.id=? AND d.status='ready' AND d.source_path IS NOT NULL AND d.consent_confirmed_at IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM knowledge_entries e WHERE e.document_id=d.id)`,
-  ).get(id, chunkId) as { content_hash: string; index_version: number; text: string } | undefined;
+  ).get(id, chunkId)) as { content_hash: string; index_version: number; text: string } | undefined;
   if (row === undefined) return unavailable();
   return {
     indexVersion: String(row.index_version), excerpt: readDraftText(row.text),
@@ -125,7 +126,7 @@ function readDocument(db: Db, user: AuthUser, id: string, chunkId: string) {
   };
 }
 
-export function resolveDraftSource(db: Db, user: AuthUser, source: KnowledgeDraftSource): KnowledgeDraftOrigin {
+export async function resolveDraftSource(db: Db, user: AuthUser, source: KnowledgeDraftSource): Promise<KnowledgeDraftOrigin> {
   const meta = { schemaVersion: 1, by: user.id, at: new Date().toISOString() } as const;
   switch (source.kind) {
     case 'manual': {
@@ -133,13 +134,13 @@ export function resolveDraftSource(db: Db, user: AuthUser, source: KnowledgeDraf
       return { ...meta, kind: 'manual', id: version, version, excerpt: source.text, excerptVerification: 'submitted' };
     }
     case 'ask':
-      return { ...meta, kind: 'ask', id: source.id, excerpt: source.excerpt, ...readAsk(db, user, source.id, source.excerpt) };
+      return { ...meta, kind: 'ask', id: source.id, excerpt: source.excerpt, ...(await readAsk(db, user, source.id, source.excerpt)) };
     case 'note':
       return { ...meta, kind: 'note', id: source.id, excerptVerification: 'matched',
-        ...readNote(db, user, source.id, source.revision, source.selection),
+        ...(await readNote(db, user, source.id, source.revision, source.selection)),
         ...(source.selection === undefined ? {} : { selection: source.selection }) };
     case 'document': {
-      const document = readDocument(db, user, source.id, source.chunkId);
+      const document = (await readDocument(db, user, source.id, source.chunkId));
       if (document.indexVersion !== source.version) return changed();
       return { ...meta, kind: 'document', id: source.id, chunkId: source.chunkId, version: document.version,
         excerpt: document.excerpt, excerptVerification: 'matched' };
@@ -147,8 +148,8 @@ export function resolveDraftSource(db: Db, user: AuthUser, source: KnowledgeDraf
   }
 }
 
-export function revalidateDraftOrigin(db: Db, origin: KnowledgeDraftOrigin): void {
-  const owner = findUserById(db, origin.by);
+export async function revalidateDraftOrigin(db: Db, origin: KnowledgeDraftOrigin): Promise<void> {
+  const owner = (await findUserById(db, origin.by));
   if (owner === undefined || owner.status !== 'active' || !hasPermission(owner.role, 'knowledge.submit')) return unavailable();
   const user = toAuthUser(owner);
   let version: string;
@@ -156,42 +157,42 @@ export function revalidateDraftOrigin(db: Db, origin: KnowledgeDraftOrigin): voi
     case 'manual':
       return;
     case 'ask': {
-      const current = readAsk(db, user, origin.id, origin.excerpt);
+      const current = (await readAsk(db, user, origin.id, origin.excerpt));
       if (origin.excerptVerification === 'matched' && current.excerptVerification !== 'matched') return changed();
       version = current.version;
       break;
     }
     case 'note': {
-      const note = readNote(db, user, origin.id, Number(origin.version), origin.selection);
+      const note = (await readNote(db, user, origin.id, Number(origin.version), origin.selection));
       if (note.excerpt !== origin.excerpt) return changed();
       version = note.version;
       break;
     }
     case 'document':
-      version = readDocument(db, user, origin.id, origin.chunkId).version;
+      version = (await readDocument(db, user, origin.id, origin.chunkId)).version;
       break;
   }
   if (version !== origin.version) return changed();
 }
 
 /** Call only after resolving or revalidating the source against the owner's permissions. */
-export function withDraftDocumentContext(db: Db, origin: KnowledgeDraftOrigin): KnowledgeDraftOrigin {
+export async function withDraftDocumentContext(db: Db, origin: KnowledgeDraftOrigin): Promise<KnowledgeDraftOrigin> {
   if (origin.kind !== 'document') return origin;
-  const source = db.prepare(`
+  const source = (await db.prepare(`
     SELECT d.title, c.page, c.ordinal, c.section_path
     FROM documents d JOIN doc_chunks c ON c.doc_id=d.id
     WHERE d.id=? AND c.id=?
-  `).get(origin.id, origin.chunkId) as { title: string; page: number | null; ordinal: number; section_path: string | null } | undefined;
+  `).get(origin.id, origin.chunkId)) as { title: string; page: number | null; ordinal: number; section_path: string | null } | undefined;
   if (!source) return unavailable();
 
   let heading = parseSectionPath(source.section_path).at(-1);
   // A PDF footer can be extracted ahead of the title. Use the adjacent block's
   // first line only when the parser also identified it as a top-level heading.
   if (!heading && source.page === 1 && source.ordinal === 0) {
-    const next = db.prepare(`
+    const next = (await db.prepare(`
       SELECT text, section_path FROM doc_chunks
       WHERE doc_id=? AND page=1 AND ordinal=1
-    `).get(origin.id) as { text: string; section_path: string | null } | undefined;
+    `).get(origin.id)) as { text: string; section_path: string | null } | undefined;
     if (next) {
       const path = parseSectionPath(next.section_path);
       if (path.length === 1 && next.text.split('\n',1)[0]?.trim() === path[0]) heading = path[0];

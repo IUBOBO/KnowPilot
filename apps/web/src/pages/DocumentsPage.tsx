@@ -54,14 +54,14 @@ interface ReindexResult {
  *   与提问侧同理：文案语义若变（出网范围、保存位置变了），旧版本记下的"已同意"
  *   不该再算数。改文案时把版本号加一。
  */
-const UPLOAD_CONSENT_KEY = 'knowpilot.upload.consent.v1';
+const UPLOAD_CONSENT_KEY = 'knowpilot.upload.consent.v2';
 
 /**
  * 文档接入页：上传 + 列表。
  *
  * 上传结果会说明正文能否检索，并提醒用户哪些内容需要核对原件。
  */
-export function DocumentsPage() {
+export function DocumentsPage({embedded=false,onOpenSource,uploadOnly=false,onUploadClose,focusId}:{embedded?:boolean;onOpenSource?:(id:string)=>void;uploadOnly?:boolean;onUploadClose?:()=>void;focusId?:string}={}) {
   const [docs, setDocs] = useState<readonly DocumentSummary[] | null>(null);
   const [listError, setListError] = useState<ApiError | null>(null);
 
@@ -89,7 +89,7 @@ export function DocumentsPage() {
   const [material, setMaterial] = useState<Material>('paper');
   const [deleteTarget, setDeleteTarget] = useState<DocumentSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [showUpload, setShowUpload] = useState(false);
+  const [showUpload, setShowUpload] = useState(uploadOnly);
   const [files, setFiles] = useState<File[]>([]);
   const [dragging, setDragging] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -122,7 +122,13 @@ export function DocumentsPage() {
       // 页面显示成空，却没有任何迹象说明是被截断的。
       const path = failedOnly ? '/api/v1/documents?status=failed&limit=100&offset=' + pageOffset :
         listMaterial !== null ? `/api/v1/documents?material=${listMaterial}` : '/api/v1/documents';
-      const body = await apiGet<ListDocumentsResponse>(path, signal);
+      const focusQuery = new URLSearchParams({limit:'200',offset:'0',...(listMaterial?{material:listMaterial}:{}),...(failedOnly?{status:'failed'}:{})});
+      let body = await apiGet<ListDocumentsResponse>(focusId?'/api/v1/documents?'+focusQuery:path, signal);
+      let scanned=0;
+      while(focusId&&!body.items.some(item=>item.id===focusId)&&body.items.length===200){
+        scanned+=body.items.length;focusQuery.set('offset',String(scanned));
+        body=await apiGet<ListDocumentsResponse>('/api/v1/documents?'+focusQuery,signal);
+      }
       setDocs(body.items);
       setFailedTotal(body.total ?? 0);
       setListError(null);
@@ -130,7 +136,7 @@ export function DocumentsPage() {
       if (isAbort(err)) return;
       setListError(toApiError(err));
     }
-  }, [listMaterial, failedOnly, pageOffset]);
+  }, [listMaterial, failedOnly, pageOffset, focusId]);
 
   useEffect(() => {
     const ac = new AbortController();
@@ -147,6 +153,7 @@ export function DocumentsPage() {
     setDragging(false);
     setFormError(null);
     setShowUpload(false);
+    onUploadClose?.();
   }
 
   function addFiles(incoming: FileList | null) {
@@ -234,14 +241,15 @@ export function DocumentsPage() {
 
   // 只对当前这一屏看得见的文档算。这是筛选后的列表，所以"重建过时的 N 份"
   // 指的是"这一屏里的 N 份" —— 文案里没写"全部"正是因为这一点。
-  const stale = docs === null ? [] : docs.filter(isStale);
+  const shownDocs = docs === null ? null : focusId ? docs.filter(doc=>doc.id===focusId) : docs;
+  const stale = shownDocs === null ? [] : shownDocs.filter(isStale);
   const busy = reindexing !== null;
 
   return (
     <>
-      <div className="page-head">
+      {!uploadOnly&&<><div className="page-head">
         <div className="page-head-main">
-          <div className="page-title"><span className="page-title-icon"><NavGlyph name="docs" size={32} /></span><h1>知识库</h1></div>
+          <div className="page-title"><span className="page-title-icon"><NavGlyph name="docs" size={32} /></span>{embedded?<h2>文档管理</h2>:<h1>文档管理</h1>}</div>
           <p className="lead">管理论文、经验、流程与制度文档，上传后自动切块建索引。</p>
         </div>
         <div className="page-head-actions">
@@ -264,14 +272,14 @@ export function DocumentsPage() {
           也顺手把漏掉的那一类补上。
           做成 <Link> 而不是按钮：地址要能收藏、能贴给别人、能按后退键回来。 */}
       <nav className="tabs" aria-label="按材料类型筛选">
-        <Link to="/docs" className={listMaterial === null && !failedOnly ? 'tab active' : 'tab'}>
+        <Link to="/library?kind=document" className={listMaterial === null && !failedOnly ? 'tab active' : 'tab'}>
           全部
         </Link>
-        <Link to="/docs?status=failed" className={failedOnly ? 'tab active' : 'tab'}>索引或解析失败</Link>
+        <Link to="/library?kind=document&status=failed" className={failedOnly ? 'tab active' : 'tab'}>索引或解析失败</Link>
         {MATERIALS.map((m) => (
           <Link
             key={m}
-            to={`/docs?material=${m}`}
+            to={`/library?kind=document&material=${m}`}
             className={listMaterial === m ? 'tab active' : 'tab'}
           >
             {MATERIAL_LABELS[m]}
@@ -279,12 +287,13 @@ export function DocumentsPage() {
         ))}
       </nav>
       {failedOnly && <div className="note-buttons"><span>{failedTotal} 份失败材料</span>
-        {pageOffset > 0 && <Link to={'/docs?status=failed&offset='+Math.max(0,pageOffset-100)}>上一页</Link>}
-        {failedTotal > pageOffset+100 && <Link to={'/docs?status=failed&offset='+(pageOffset+100)}>下一页</Link>}</div>}
+        {pageOffset > 0 && <Link to={'/library?kind=document&status=failed&offset='+Math.max(0,pageOffset-100)}>上一页</Link>}
+        {failedTotal > pageOffset+100 && <Link to={'/library?kind=document&status=failed&offset='+(pageOffset+100)}>下一页</Link>}</div>}
 
       {/* 上传收进弹窗（「界面整理-new」§六.4）：这一页 90% 的使用是"翻已有的文档"，
           而那张表单原先把文档表格挤到了下半屏。同意条跟着一起进来 ——
           它说的正是"上传这件事会把内容带到哪"，属于这张表单，不属于这一页。 */}
+      </>}
       <Modal
         open={showUpload}
         initialFocusTo={fileRef}
@@ -322,14 +331,13 @@ export function DocumentsPage() {
         <ConsentBar
           checked={consent}
           onCheckedChange={onConsentChange}
-          pending="这些文件入库后，问答命中的片段会发往云端模型"
-          granted="已授权：入库后命中的片段可能随问答发往 DeepSeek"
+          pending="确认有权上传并在本机处理这些资料"
+          granted="已确认上传授权；外部模型使用需要另行确认"
         >
           <p style={{ margin: 0 }}>
             文档保存在<b>本机</b>；解析、切块、向量化都在本地完成，上传这一步不会把内容送出去。
             <br />
-            但入库之后，任何人在「知识问答」里提问时，<b>检索命中到的片段</b>会发送至云端模型（
-            <b>DeepSeek</b>）处理，即离开实验室内部网络。
+            新资料默认为<b>个人私有</b>，共享需另行确认。知识问答先本地检索；使用外部模型整理或回答前，需要再次确认资料范围、供应商与预算。
             <br />
             若文件是<b>投稿中的稿件</b>，或含未公开的数据与专利材料，请先确认期刊/会议的保密要求允许其内容进入本系统；已发表论文与公开制度无此顾虑。
           </p>
@@ -356,7 +364,7 @@ export function DocumentsPage() {
               addFiles(event.dataTransfer.files);
             }}>
             <span>选择文件或拖拽到这里</span>
-            <input ref={fileRef} type="file" multiple accept=".pdf,.docx,.md,.txt" onChange={(event) => {
+            <input ref={fileRef} type="file" multiple accept=".pdf,.doc,.docx,.ppt,.pptx,.md,.txt" onChange={(event) => {
               addFiles(event.currentTarget.files);
               event.currentTarget.value = '';
             }} />
@@ -384,13 +392,13 @@ export function DocumentsPage() {
           )}
         </form>
 
-        <p className="dim">支持 PDF、DOCX、Markdown 和纯文本，单文件上限 50 MB。上传完成后会在后台解析，可在顶部「后台任务」查看进度。</p>
+            <p className="dim">支持 PDF、Word、PowerPoint、Markdown 和纯文本，单文件上限 50 MB。解析进度可在任务中心查看。</p>
         {formError !== null && <p className="notice err" role="alert">{formError}</p>}
       </Modal>
 
-      <div className="card">
+      {!uploadOnly&&<div className="card">
         <h2>
-          已接入文档{docs !== null && `（${docs.length} 份）`}
+          已接入文档{shownDocs !== null && `（${shownDocs.length} 份）`}
           <span className="card-actions">
             {/* 刷新已移到页头（全页只留一个）。这里只留"重建过时的 N 份" ——
                 那是**针对这批文档**的批量动作，跟着列表走才对。 */}
@@ -438,8 +446,9 @@ export function DocumentsPage() {
         )}
         {docs !== null && (
           <>
-            <div className="docs-table-scroll"><DocumentTable
-              items={docs}
+            <div className="docs-table-scroll">{focusId&&shownDocs?.length===0?<p role="status">此文档已不可管理，可能已删除或访问权限已改变。请返回知识库刷新。</p>:<DocumentTable
+              onOpen={onOpenSource}
+              items={shownDocs??[]}
               busy={busy || deleting}
               onDelete={setDeleteTarget}
               canReindex={canReindex}
@@ -451,7 +460,7 @@ export function DocumentsPage() {
                   上传第一份文档
                 </button>
               }
-            /></div>
+            />}</div>
             {/* 这段话解释的是「重建」这个动作的代价。拿不到权限的人没有这个动作，
                 留着它只会让人以为"我能重建、只是没找到入口"。 */}
             {canReindex && docs.length > 0 && (
@@ -461,7 +470,7 @@ export function DocumentsPage() {
             )}
           </>
         )}
-      </div>
+      </div>}
     </>
   );
 }

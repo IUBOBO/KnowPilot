@@ -9,14 +9,14 @@ import { startPrivateMaterialWorker } from '../../server/src/meetings/submission
 await withMeetingBrowser(async({principal,db,config})=>{
   const out=resolve(process.env.KP_UI_ARTIFACTS??'tmp/private-submissions');
   await mkdir(out,{recursive:true});
-  const group=createMeetingGroup(db,'admin','合成验证小组').id;
-  for(const userId of ['mentor-a','student-a']) changeMeetingAccess(db,'admin',group,{kind:'membership',enabled:true,userId});
-  changeMeetingAccess(db,'admin',group,{kind:'series-creator',enabled:true,userId:'mentor-a'});
-  changeMeetingAccess(db,'admin',group,{kind:'mentorship',enabled:true,mentorId:'mentor-a',studentId:'student-a'});
+  const group=(await createMeetingGroup(db,'admin','合成验证小组')).id;
+  for(const userId of ['mentor-a','student-a']) await changeMeetingAccess(db,'admin',group,{kind:'membership',enabled:true,userId});
+  await changeMeetingAccess(db,'admin',group,{kind:'series-creator',enabled:true,userId:'mentor-a'});
+  await changeMeetingAccess(db,'admin',group,{kind:'mentorship',enabled:true,mentorId:'mentor-a',studentId:'student-a'});
   const when=new Date('2026-10-01T08:00:00Z');
-  const series=createMeetingSeries(db,group,'mentor-a',{title:'示例研究双周组会',anchorDate:'2026-10-01',localTime:'09:00',timeZone:'Asia/Shanghai'},when);
-  const id=readSchedule(db,group,series.id,'mentor-a').occurrences[0].id;
-  changeOccurrence(db,group,series.id,id,'mentor-a',{action:'hold',expectedRevision:1},when);
+  const series=await createMeetingSeries(db,group,'mentor-a',{title:'示例研究双周组会',anchorDate:'2026-10-01',localTime:'09:00',timeZone:'Asia/Shanghai'},when);
+  const id=(await readSchedule(db,group,series.id,'mentor-a')).occurrences[0].id;
+  await changeOccurrence(db,group,series.id,id,'mentor-a',{action:'hold',expectedRevision:1},when);
   const stop=startPrivateMaterialWorker(db,config);
   try{
     const student=await principal('student-a');

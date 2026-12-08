@@ -42,26 +42,26 @@ for (const [id, material, status, version] of [
   ['failed', 'experience', 'failed', INDEX_VERSION],
   ['no-chunks', 'sop', 'ready', INDEX_VERSION],
 ] as const) {
-  db.prepare('INSERT INTO documents(id,material,title,status,content_hash,created_at,index_version) VALUES(?,?,?,?,?,?,?)')
-    .run(id, material, id, status, id, now, version);
+  (await db.prepare('INSERT INTO documents(id,material,title,status,content_hash,created_at,index_version) VALUES(?,?,?,?,?,?,?)')
+    .run(id, material, id, status, id, now, version));
 }
 for (const [id, docId, ordinal] of [
   ['block-1', 'scoped', 0], ['block-2', 'scoped', 1], ['block-3', 'scoped', 2], ['outside-1', 'outside', 0],
 ] as const) {
   const text = marker + ' ' + id;
-  db.prepare('INSERT INTO doc_chunks(id,doc_id,ordinal,text,text_seg,page,section_path,token_count) VALUES(?,?,?,?,?,?,?,?)')
-    .run(id, docId, ordinal, text, segmentForIndex(text), ordinal + 2, JSON.stringify(['测试章节']), text.length);
+  (await db.prepare('INSERT INTO doc_chunks(id,doc_id,ordinal,text,text_seg,page,section_path,token_count) VALUES(?,?,?,?,?,?,?,?)')
+    .run(id, docId, ordinal, text, segmentForIndex(text), ordinal + 2, JSON.stringify(['测试章节']), text.length));
 }
-db.prepare('INSERT INTO people(id,name,student_no,note,created_at,updated_at) VALUES(?,?,?,?,?,?)')
-  .run('person-protected', '合成人员', personSecret, '受保护备注', now, now);
+(await db.prepare('INSERT INTO people(id,name,student_no,note,created_at,updated_at) VALUES(?,?,?,?,?,?)')
+  .run('person-protected', '合成人员', personSecret, '受保护备注', now, now));
 
-db.prepare('INSERT INTO patents(id,name,owner_user_id,created_at,updated_at) VALUES(?,?,?,?,?)')
-  .run('owned-patent', '合成专利', corpus.userA.id, now, now);
+(await db.prepare('INSERT INTO patents(id,name,owner_user_id,created_at,updated_at) VALUES(?,?,?,?,?)')
+  .run('owned-patent', '合成专利', corpus.userA.id, now, now));
 
-const app = createApp({ db, config: cfg, schemaVersion: migration.toVersion, startedAt: Date.now(), models: createLabModels() });
-const session = createSession(db, {
+const app = (await createApp({ db, config: cfg, schemaVersion: migration.toVersion, startedAt: Date.now(), models: createLabModels() }));
+const session = (await createSession(db, {
   userId: corpus.userA.id, now: new Date(), idleDays: 1, maxDays: 1, ip: null, userAgent: null,
-});
+}));
 const cookie = SESSION_COOKIE + '=' + session.token;
 const request = async (params: Record<string, string>, authenticated = true) => {
   const path = '/api/v1/search?' + new URLSearchParams(params);
@@ -133,7 +133,7 @@ try {
     assert.equal(noDocuments.state, 'empty');
     assert.deepEqual(noDocuments.diagnostics, []);
   } finally {
-    emptyDb.close();
+    (await emptyDb.close());
   }
   const fallback = await v1({ ...criteria, mode: 'hybrid' });
   assert.equal(fallback.strategy, 'keyword');
@@ -151,7 +151,7 @@ try {
   const missing = await retrieveDocumentsV1(db, fakeModel, { ...docRequest, strategy: 'semantic' });
   assert.equal(missing.state, 'empty');
   assert.ok(missing.diagnostics.includes('vector_missing'));
-  saveEmbeddings(db, embeddingModelKey(fakeModel), [{ chunkId: 'block-1', vec: new Float32Array([1, 0]) }], 2, now);
+  (await saveEmbeddings(db, embeddingModelKey(fakeModel), [{ chunkId: 'block-1', vec: new Float32Array([1, 0]) }], 2, now));
   const timedOut = await retrieveDocumentsV1(db, fakeModel, docRequest, {
     rankChunks: async (_db, _cfg, _query, _depth, scope) => {
       assert.ok(scope?.has('block-1'));
@@ -190,9 +190,9 @@ try {
   assert.ok(failed.diagnostics.includes('vector_query_failed'));
   console.log('✓ Synthetic vector scope, vector coverage, low relevance and rerank timeout fallback');
 
-  assert.equal(getPatentFor(db, 'owned-patent', { userId: 'different-owner', canReadAll: false }), null);
-  assert.equal(getPatentFor(db, 'owned-patent', { userId: corpus.userA.id, canReadAll: false })?.id, 'owned-patent');
-  assert.equal(getPatentFor(db, 'owned-patent', { userId: 'different-owner', canReadAll: true })?.id, 'owned-patent');
+  assert.equal((await getPatentFor(db, 'owned-patent', { userId: 'different-owner', canReadAll: false })), null);
+  assert.equal((await getPatentFor(db, 'owned-patent', { userId: corpus.userA.id, canReadAll: false }))?.id, 'owned-patent');
+  assert.equal((await getPatentFor(db, 'owned-patent', { userId: 'different-owner', canReadAll: true }))?.id, 'owned-patent');
 
   const records = await v1({ recordType: 'M-SUBMIT', recordId: corpus.targetSubmissionId, q: 'query-ignored-on-id' });
   const record = records.hits[0];
@@ -223,9 +223,9 @@ try {
   await people.execute('hidden-field', { keyword: personSecret });
   assert.ok(!recordPool.all().some((entry) => entry.kind === 'record' && entry.recordType === 'M-PERSON'));
   // CLI/Agent without a session keeps the pre-existing public-only submission scope.
-  const hidden = queryLedger(db, {
+  const hidden = (await queryLedger(db, {
     type: 'M-SUBMIT', status: undefined, keyword: undefined, recordId: corpus.targetSubmissionId, offset: 0, limit: 1,
-  }, {}, now);
+  }, {}, now));
   assert.equal(hidden.matched, 0);
   assert.equal((await request({ contractVersion: '1', recordType: 'M-SUBMIT', recordId: corpus.targetSubmissionId }, false)).status, 401);
   console.log('✓ Shared submission read, exact-ID scope, structured paging and private person fields');
@@ -252,17 +252,17 @@ try {
   const period = (year: string, category: string) => rankingPath + new URLSearchParams({ year, system: 'JCR', category });
   const fetchEvidence = (path: string, authenticated = true) =>
     app.request(path, authenticated ? { headers: { cookie } } : {});
-  db.prepare('INSERT INTO code_assets(id, name, location, host, access_note, notes, profile, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)')
+  (await db.prepare('INSERT INTO code_assets(id, name, location, host, access_note, notes, profile, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)')
     .run('fixture-asset', '合成数据登记', 'FIXTURE_PATH', 'FIXTURE_HOST', 'FIXTURE_ACCESS', 'FIXTURE_NOTES',
-      JSON.stringify({ version: 'fixture-version', format: 'CSV', source: 'FIXTURE_SOURCE' }), now, now);
-  db.prepare('INSERT INTO journals(id, name, created_at) VALUES(?,?,?)').run(journalId, '合成期刊', now);
+      JSON.stringify({ version: 'fixture-version', format: 'CSV', source: 'FIXTURE_SOURCE' }), now, now));
+  (await db.prepare('INSERT INTO journals(id, name, created_at) VALUES(?,?,?)').run(journalId, '合成期刊', now));
   const insertRank = db.prepare(
     `INSERT INTO journal_rankings(id, journal_id, year, system, category, rank, source, fetched_at, created_at)
      VALUES (?,?,?,'JCR',?,?,'manual',?,?)`,
   );
-  for (let i = 0; i < 52; i++) insertRank.run('current-' + i, journalId, 2026, '维度' + i, 'Q1', now, now);
-  insertRank.run('old-period', journalId, 2021, '合成:特殊维度', 'Q3', now, now);
-  insertRank.run('blank-dimension', journalId, 2021, '', 'Q4', now, now);
+  for (let i = 0; i < 52; i++) (await insertRank.run('current-' + i, journalId, 2026, '维度' + i, 'Q1', now, now));
+  (await insertRank.run('old-period', journalId, 2021, '合成:特殊维度', 'Q3', now, now));
+  (await insertRank.run('blank-dimension', journalId, 2021, '', 'Q4', now, now));
 
   async function exact(path: string): Promise<RecordRetrievalHit> {
     const response = await fetchEvidence(path);
@@ -282,7 +282,7 @@ try {
   assert.equal(old.recordId, 'fixture-journal:2021:JCR:合成:特殊维度');
   assert.equal(old.sourceVersion, '2021 JCR 合成:特殊维度');
   assert.ok(old.fields.some((field) => field.label === '分区' && field.value === 'Q3'));
-  db.prepare("UPDATE journal_rankings SET rank = 'Q2' WHERE id = 'old-period'").run();
+  (await db.prepare("UPDATE journal_rankings SET rank = 'Q2' WHERE id = 'old-period'").run());
   const revised = await exact(oldPeriod);
   assert.equal(revised.sourceVersion, old.sourceVersion);
   assert.ok(revised.fields.some((field) => field.label === '分区' && field.value === 'Q2'));
@@ -295,7 +295,7 @@ try {
   const originalPath = '/api/v1/documents/scoped/file';
   mkdirSync(cfg.uploadDir, { recursive: true });
   writeFileSync(join(cfg.uploadDir, 'reader.txt'), 'synthetic evidence original');
-  db.prepare("UPDATE documents SET source_path = ? WHERE id = 'scoped'").run('uploads/reader.txt');
+  (await db.prepare("UPDATE documents SET source_path = ? WHERE id = 'scoped'").run('uploads/reader.txt'));
   for (const path of [chunkPath, originalPath]) {
     const received = await fetchEvidence(path);
     assert.equal(received.status, 200);
@@ -303,7 +303,7 @@ try {
   }
   const protectedPaths = [assetPath, oldPeriod, chunkPath, originalPath];
   for (const path of protectedPaths) assert.equal((await fetchEvidence(path, false)).status, 401);
-  assert.equal(deleteSession(db, session.token), true);
+  assert.equal((await deleteSession(db, session.token)), true);
   for (const path of protectedPaths) {
     const denied = await fetchEvidence(path);
     assert.equal(denied.status, 401);
@@ -311,5 +311,5 @@ try {
   }
   console.log('✓ Authorized exact dataset and ranking evidence, old year and dimensions, current revision, and revoked session');
 } finally {
-  db.close();
+  (await db.close());
 }

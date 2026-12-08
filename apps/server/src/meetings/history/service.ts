@@ -1,3 +1,4 @@
+import { cursorColumn } from '../../db/dialect.ts';
 import {createHash} from 'node:crypto';
 import {AppError,type HistoryAnnotation,ACHIEVEMENT_TYPES,HISTORY_TASK_STATES,RESEARCH_TASK_ACTIONS,type ResearchTaskAction,type ResearchTaskState,type ResearchHistory,
   type HistoryEvent,type HistoryMetric,type HistoryQuestion,type HistoryAchievement,type AchievementType} from '@knowpilot/shared';
@@ -15,8 +16,8 @@ function instant(value:string|undefined,fallback:string){
   return value;
 }
 function recordUrl(occ:string,owner:string,version:string){return '/meetings/'+encodeURIComponent(occ)+'/submissions/'+encodeURIComponent(owner)+'#record-'+encodeURIComponent(version);}
-function snapshot(db:Db,group:string,owner:string,actor:string,from:string,to:string,now:string):ResearchHistory{
-  const scope=taskScope(db,group,owner,actor),canEdit=scope.mine&&scope.active&&to>now;
+async function snapshot(db:Db,group:string,owner:string,actor:string,from:string,to:string,now:string):Promise<ResearchHistory>{
+  const scope=(await taskScope(db,group,owner,actor)),canEdit=scope.mine&&scope.active&&to>now;
   if(from>=to)throw invalid();
   const events=new Map<string,HistoryEvent>(),timeline:string[]=[],metrics:HistoryMetric[]=[];
   const within=(at:string)=>from<=at&&at<to;
@@ -28,25 +29,25 @@ function snapshot(db:Db,group:string,owner:string,actor:string,from:string,to:st
   }
   const held:string[]=[],recorded:string[]=[],feedback:string[]=[],updates:string[]=[];
   const questions:HistoryQuestion[]=[],artifacts=new Map<string,HistoryAchievement>();
-  const rooms=db.prepare(`SELECT o.id,o.starts_at,s.title FROM meeting_occurrences o JOIN meeting_series s ON s.id=o.series_id
+  const rooms=(await db.prepare(`SELECT o.id,o.starts_at,s.title FROM meeting_occurrences o JOIN meeting_series s ON s.id=o.series_id
     JOIN meeting_series_scopes g ON g.id=s.id JOIN meeting_participants p ON p.occurrence_id=o.id
-    WHERE g.group_id=? AND p.user_id=? AND p.included=1 AND o.status='held' AND o.starts_at<? AND o.held_at<? ORDER BY o.starts_at,o.id`).all(group,owner,to,to);
+    WHERE g.group_id=? AND p.user_id=? AND p.included=1 AND o.status='held' AND o.starts_at<? AND o.held_at<? ORDER BY o.starts_at,o.id`).all(group,owner,to,to));
   for(const room of rooms){
     const occ=String(room.id),at=String(room.starts_at),inWindow=within(at);
     if(inWindow)held.push(add('meeting:'+occ,'meeting',at,String(room.title),'已召开 · 本人列入参与名单',null));
-    const version=db.prepare(`SELECT v.id,v.revision,rv.version_id revoked FROM meeting_record_versions v
+    const version=(await db.prepare(`SELECT v.id,v.revision,rv.version_id revoked FROM meeting_record_versions v
       JOIN meeting_submissions sub ON sub.occurrence_id=v.occurrence_id AND sub.owner_id=v.owner_id AND sub.state='submitted'
-      LEFT JOIN meeting_record_revocations rv ON rv.version_id=v.id WHERE v.owner_id=? AND v.occurrence_id=? AND v.created_at<? ORDER BY v.revision DESC LIMIT 1`).get(owner,occ,to);
+      LEFT JOIN meeting_record_revocations rv ON rv.version_id=v.id WHERE v.owner_id=? AND v.occurrence_id=? AND v.created_at<? ORDER BY v.revision DESC LIMIT 1`).get(owner,occ,to));
     if(!version||version.revoked)continue;
-    const id=String(version.id),items=projection(db,owner,group)(id).items;
+    const id=String(version.id),items=(await (projection(db,owner,group)(id))).items;
     const rec=add('record:'+id,'record',at,String(room.title)+' · 已确认记录','第 '+version.revision+' 版 · '+items.filter(i=>!i.unavailable).map(i=>i.text).join('\n'),recordUrl(occ,owner,id),inWindow);
     if(inWindow)recorded.push(rec);
     if(inWindow)events.get('meeting:'+occ)!.href=recordUrl(occ,owner,id);
-    const older=db.prepare(`SELECT v.id,rv.version_id revoked FROM meeting_record_versions v LEFT JOIN meeting_record_revocations rv ON rv.version_id=v.id
-      WHERE v.owner_id=? AND v.occurrence_id=? AND v.revision<? AND v.created_at<? ORDER BY v.revision DESC`).all(owner,occ,version.revision!,to);
+    const older=(await db.prepare(`SELECT v.id,rv.version_id revoked FROM meeting_record_versions v LEFT JOIN meeting_record_revocations rv ON rv.version_id=v.id
+      WHERE v.owner_id=? AND v.occurrence_id=? AND v.revision<? AND v.created_at<? ORDER BY v.revision DESC`).all(owner,occ,version.revision!,to));
     const questionIdentity=(q:typeof items[number])=>q.field==='question'&&!q.unavailable?JSON.stringify([q.text,q.anchor]):null;
     const past:((string|null)[])[]=[];
-    for(const old of older){if(old.revoked)break;past.push(projection(db,owner,group)(String(old.id)).items.map(questionIdentity));}
+    for(const old of older){if(old.revoked)break;past.push((await (projection(db,owner,group)(String(old.id)))).items.map(questionIdentity));}
     const identities=items.map(questionIdentity);
     items.forEach((q,index)=>{
       const identity=identities[index];if(!identity)return;
@@ -60,19 +61,19 @@ function snapshot(db:Db,group:string,owner:string,actor:string,from:string,to:st
       questions.push({key,text:q.text,source:rec,track:null,status:null,revision:0});
     });
     // Feedback may refer to an earlier confirmed revision of the same meeting.
-    const fs=db.prepare(`SELECT f.id,f.record_version_id,v.id vid,v.revision,v.created_at,u.display_name,
+    const fs=(await db.prepare(`SELECT f.id,f.record_version_id,v.id vid,v.revision,v.created_at,u.display_name,
       (SELECT created_at FROM meeting_feedback_versions first WHERE first.feedback_id=f.id AND first.revision=1) firstAt
       FROM meeting_feedback f JOIN meeting_record_versions r ON r.id=f.record_version_id JOIN users u ON u.id=f.author_id
       JOIN meeting_feedback_versions v ON v.feedback_id=f.id
-      WHERE r.occurrence_id=? AND r.owner_id=? AND NOT EXISTS(SELECT 1 FROM meeting_record_revocations withdrawn WHERE withdrawn.version_id=r.id) AND f.status='confirmed' AND v.revision=(SELECT max(revision) FROM meeting_feedback_versions WHERE feedback_id=f.id AND created_at<?)`).all(occ,owner,to);
+      WHERE r.occurrence_id=? AND r.owner_id=? AND NOT EXISTS(SELECT 1 FROM meeting_record_revocations withdrawn WHERE withdrawn.version_id=r.id) AND f.status='confirmed' AND v.revision=(SELECT max(revision) FROM meeting_feedback_versions WHERE feedback_id=f.id AND created_at<?)`).all(occ,owner,to));
     for(const f of fs){
       if(!within(String(f.firstAt)))continue;
       try{
-        const formal=formalFeedbackForActor(db,{occ,owner,actor,version:String(f.record_version_id)},String(f.id),String(f.vid),false);
-        const linked=db.prepare(`SELECT t.title,e.action,e.state,e.revision,t.id,origin.revision originRevision FROM research_task_sources src JOIN meeting_feedback_versions origin ON origin.id=src.feedback_version_id AND origin.feedback_id=src.feedback_id
+        const formal=(await formalFeedbackForActor(db,{occ,owner,actor,version:String(f.record_version_id)},String(f.id),String(f.vid),false));
+        const linked=(await db.prepare(`SELECT t.title,e.action,e.state,e.revision,t.id,origin.revision originRevision FROM research_task_sources src JOIN meeting_feedback_versions origin ON origin.id=src.feedback_version_id AND origin.feedback_id=src.feedback_id
           JOIN research_tasks t ON t.id=src.task_id JOIN research_task_events attached ON attached.task_id=t.id AND attached.revision=src.attached_revision
           JOIN research_task_events e ON e.task_id=t.id WHERE src.feedback_id=? AND t.group_id=? AND t.owner_id=?
-          AND attached.created_at<? AND e.revision=(SELECT max(revision) FROM research_task_events WHERE task_id=t.id AND created_at<?)`).all(f.id!,group,owner,to,to);
+          AND attached.created_at<? AND e.revision=(SELECT max(revision) FROM research_task_events WHERE task_id=t.id AND created_at<?)`).all(f.id!,group,owner,to,to));
         const follow=linked.map(t=>String(t.title)+' · '+(t.action==='reopen'?'重新打开 · ':'')+HISTORY_TASK_STATES[t.state as ResearchTaskState]+' · 源反馈第 '+t.originRevision+' 版 · 任务 '+t.id+' / '+t.revision);
         feedback.push(add('feedback:'+formal.id,'feedback',String(f.firstAt),String(f.display_name)+' · 正式导师反馈',
           '第 '+formal.revision+' 版 · '+formal.text+'\n落实状态 · '+(follow.join('；')||'未关联科研待办'),recordUrl(occ,owner,String(f.record_version_id))));
@@ -80,8 +81,8 @@ function snapshot(db:Db,group:string,owner:string,actor:string,from:string,to:st
     }
   }
   const endState=new Map<string,{id:string;state:ResearchTaskState}>();
-  const ts=db.prepare(`SELECT t.id,t.title,e.revision,e.action,e.state,e.note,e.created_at,u.display_name FROM research_tasks t
-    JOIN research_task_events e ON e.task_id=t.id JOIN users u ON u.id=e.actor_id WHERE t.group_id=? AND t.owner_id=? AND e.created_at<? ORDER BY e.created_at,e.revision,t.id`).all(group,owner,to);
+  const ts=(await db.prepare(`SELECT t.id,t.title,e.revision,e.action,e.state,e.note,e.created_at,u.display_name FROM research_tasks t
+    JOIN research_task_events e ON e.task_id=t.id JOIN users u ON u.id=e.actor_id WHERE t.group_id=? AND t.owner_id=? AND e.created_at<? ORDER BY e.created_at,e.revision,t.id`).all(group,owner,to));
   for(const t of ts){
     const state=t.state as ResearchTaskState;
     const action=RESEARCH_TASK_ACTIONS[t.action as ResearchTaskAction]??(t.action==='create'?'创建任务':'关联来源');
@@ -89,15 +90,15 @@ function snapshot(db:Db,group:string,owner:string,actor:string,from:string,to:st
       String(t.display_name)+' · '+HISTORY_TASK_STATES[state]+' · 事件 '+t.revision+(t.note?'\n'+t.note:''),'/research-tasks?'+new URLSearchParams({group,owner})+'#task-'+t.id+'-'+t.revision);
     endState.set(String(t.id),{id,state});
   }
-  const progress=db.prepare(`SELECT p.id,p.created_at,p.series_id,p.sequence_no,v.revision,v.body,v.links_json,s.title FROM research_progress_updates p
+  const progress=(await db.prepare(`SELECT p.id,p.created_at,p.series_id,p.sequence_no,v.revision,v.body,v.links_json,s.title FROM research_progress_updates p
     JOIN meeting_series s ON s.id=p.series_id JOIN meeting_series_scopes g ON g.id=s.id
     JOIN research_progress_versions v ON v.update_id=p.id AND v.revision=(SELECT max(revision) FROM research_progress_versions WHERE update_id=p.id AND created_at<?)
-    WHERE g.group_id=? AND p.owner_id=? AND p.state='visible' AND p.created_at<? ORDER BY p.created_at,p.id`).all(to,group,owner,to);
+    WHERE g.group_id=? AND p.owner_id=? AND p.state='visible' AND p.created_at<? ORDER BY p.created_at,p.id`).all(to,group,owner,to));
   for(const p of progress){
     const id=add('progress:'+p.id+':'+p.revision,'progress',String(p.created_at),String(p.title)+' · 第 '+(Number(p.sequence_no)+1)+' 周期进展',
       '版本 '+p.revision+' · '+(p.body||'仅提交了链接或材料。'),'/research-progress?'+new URLSearchParams({series:String(p.series_id),sequence:String(p.sequence_no),owner})+'#progress-'+p.id+'-'+p.revision);
     if(within(String(p.created_at)))updates.push(id);
-    const versions=db.prepare('SELECT revision,created_at,links_json FROM research_progress_versions WHERE update_id=? AND revision<=? ORDER BY revision').all(p.id!,p.revision!);
+    const versions=(await db.prepare('SELECT revision,created_at,links_json FROM research_progress_versions WHERE update_id=? AND revision<=? ORDER BY revision').all(p.id!,p.revision!));
     const href=events.get(id)!.href!.split('#')[0];
     function reference(key:string,url:string,version:typeof versions[number],name?:string){
       const at=String(version.created_at);
@@ -108,7 +109,7 @@ function snapshot(db:Db,group:string,owner:string,actor:string,from:string,to:st
       if(!item){item={key,url,...(name?{name}:{}),type:'未分类',revision:0,sources:[]};artifacts.set(key,item);}
       if(!item.sources.includes(source))item.sources.push(source);
     }
-    const files=db.prepare("SELECT id,name,sha256,first_revision FROM progress_material_links WHERE update_id=? AND first_revision<=? AND status<>'withdrawn' AND content IS NOT NULL").all(p.id!,p.revision!);
+    const files=(await db.prepare("SELECT id,name,sha256,first_revision FROM progress_material_links WHERE update_id=? AND first_revision<=? AND status<>'withdrawn' AND content IS NOT NULL").all(p.id!,p.revision!));
     for(const file of files){
       const url='/api/v1/research-progress/'+p.series_id+'/cycles/'+p.sequence_no+'/'+encodeURIComponent(owner)+'/'+p.id+'/materials/'+file.id;
       const version=versions.find(v=>v.revision===file.first_revision);
@@ -123,11 +124,11 @@ function snapshot(db:Db,group:string,owner:string,actor:string,from:string,to:st
     for(const [url,version] of active)reference(url,url,version);
   }
   for(const a of artifacts.values()){
-    const row=db.prepare('SELECT revision,category FROM research_achievement_labels WHERE group_id=? AND owner_id=? AND url=? AND created_at<? ORDER BY revision DESC LIMIT 1').get(group,owner,a.key,to);
+    const row=(await db.prepare('SELECT revision,category FROM research_achievement_labels WHERE group_id=? AND owner_id=? AND url=? AND created_at<? ORDER BY revision DESC LIMIT 1').get(group,owner,a.key,to));
     if(row){a.revision=Number(row.revision);a.type=row.category as AchievementType;}
   }
   const byKey=new Map(questions.map(q=>[q.key,q])),trackHeads=new Map<string,{status:'持续'|'已解决';id:string}>();
-  const rows=db.prepare(`SELECT * FROM research_question_events WHERE group_id=? AND owner_id=? AND created_at<? ORDER BY created_at,rowid`).all(group,owner,to);
+  const rows=(await db.prepare(`SELECT * FROM research_question_events WHERE group_id=? AND owner_id=? AND created_at<? ORDER BY created_at,${cursorColumn(db)}`).all(group,owner,to));
   const latest=new Map<string,typeof rows[number]>();
   for(const r of rows){
     const q=byKey.get(String(r.source_key));if(!q)continue;
@@ -195,25 +196,23 @@ function snapshot(db:Db,group:string,owner:string,actor:string,from:string,to:st
   return {canEdit,trend,from,to,observedAt:now,timeline,sources:[...events.values()].filter(e=>used.has(e.id)),metrics,
     questions:visibleQuestions,achievements:achievementList};
 }
-export function researchHistory(db:Db,group:string,owner:string,actor:string,start?:string,end?:string,now=new Date()){
+export async function researchHistory(db:Db,group:string,owner:string,actor:string,start?:string,end?:string,now=new Date()){
   const at=now.toISOString(),from=instant(start,first),to=instant(end,new Date(now.getTime()+1).toISOString());
-  if(db.isTransaction)return snapshot(db,group,owner,actor,from,to,at);
-  db.exec('BEGIN');
-  try{const result=snapshot(db,group,owner,actor,from,to,at);db.exec('COMMIT');return result;}
-  catch(e){db.exec('ROLLBACK');throw e;}
+  if(db.isTransaction)return (await snapshot(db,group,owner,actor,from,to,at));
+  return await withWriteTransaction(db, async () => {const result=(await snapshot(db,group,owner,actor,from,to,at));return result;});
 }
-export function annotateHistory(db:Db,group:string,owner:string,actor:string,input:HistoryAnnotation,now=new Date()){
-  withWriteTransaction(db,()=>{
-    const s=taskScope(db,group,owner,actor);
+export async function annotateHistory(db:Db,group:string,owner:string,actor:string,input:HistoryAnnotation,now=new Date()){
+  (await withWriteTransaction(db,async ()=>{
+    const s=(await taskScope(db,group,owner,actor));
     if(!s.mine||!s.active)throw new AppError('permission_denied','仅在组的本人可以标注。');
-    const data=snapshot(db,group,owner,actor,first,'9999-12-31T23:59:59.999Z',now.toISOString());
+    const data=(await snapshot(db,group,owner,actor,first,'9999-12-31T23:59:59.999Z',now.toISOString()));
     if(input.kind==='achievement'){
       const a=data.achievements.find(a=>a.key===input.url||a.url===input.url);if(!a||a.revision!==input.revision)throw stale();
       if(!ACHIEVEMENT_TYPES.some(t=>t===input.category))throw invalid();
-      if(a.type!==input.category)db.prepare('INSERT INTO research_achievement_labels VALUES(?,?,?,?,?,?)').run(group,owner,a.key,a.revision+1,String(input.category),now.toISOString());
+      if(a.type!==input.category)(await db.prepare('INSERT INTO research_achievement_labels VALUES(?,?,?,?,?,?)').run(group,owner,a.key,a.revision+1,String(input.category),now.toISOString()));
     }else if(input.kind==='question'){
       const q=data.questions.find(q=>q.key===input.key);
-      const head=Number(db.prepare('SELECT coalesce(max(revision),0) n FROM research_question_events WHERE group_id=? AND owner_id=? AND source_key=?').get(group,owner,input.key)?.n);
+      const head=Number((await db.prepare('SELECT coalesce(max(revision),0) n FROM research_question_events WHERE group_id=? AND owner_id=? AND source_key=?').get(group,owner,input.key))?.n);
       if(!q||head!==input.revision)throw stale();
       if(!['持续','已解决',null].some(x=>x===input.status))throw invalid();
       let track:string|null=null;
@@ -224,7 +223,7 @@ export function annotateHistory(db:Db,group:string,owner:string,actor:string,inp
       }
       if(q.track===track&&q.status===input.status)return;
       if(q.key!==track&&data.questions.some(other=>other.key!==q.key&&other.track===q.key))throw new AppError('invalid_argument','请先解除关联到此问题的其他记录。');
-      db.prepare('INSERT INTO research_question_events VALUES(?,?,?,?,?,?,?)').run(group,owner,q.key,head+1,track,input.status as string|null,String(db.prepare('SELECT max(?,coalesce(max(created_at),?)) stamp FROM research_question_events WHERE group_id=? AND owner_id=?').get(now.toISOString(),now.toISOString(),group,owner)!.stamp));
+      (await db.prepare('INSERT INTO research_question_events VALUES(?,?,?,?,?,?,?)').run(group,owner,q.key,head+1,track,input.status as string|null,String((await db.prepare('SELECT max(?,coalesce(max(created_at),?)) stamp FROM research_question_events WHERE group_id=? AND owner_id=?').get(now.toISOString(),now.toISOString(),group,owner))!.stamp)));
     }else throw invalid();
-  });
+  }));
 }

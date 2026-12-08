@@ -141,9 +141,9 @@ export async function seedGrowth(d, password) {
   db.prepare(
     "INSERT INTO theses(id,person_id,author_name,direction,title,created_at,updated_at) VALUES('demo-thesis','lin','林澄','遥感反演','多季节遥感反演与误差分析',?,?)",
   ).run(stamp, stamp);
-  const teacher = actorUser(db, ids.mentor),
-    student = actorUser(db, ids.lin);
-  setProgram(db, teacher, 'lin', {
+  const teacher = await actorUser(db, ids.mentor),
+    student = await actorUser(db, ids.lin);
+  await setProgram(db, teacher, 'lin', {
     institution: '示例培养方案',
     degree: '硕士',
     cohort: '2024',
@@ -154,7 +154,7 @@ export async function seedGrowth(d, password) {
       { stage: '授权', count: 1, maxRank: null, proof: false },
     ],
   });
-  setProof(db, teacher, 'lin', '论文', 'demo-paper', '1', {
+  await setProof(db, teacher, 'lin', '论文', 'demo-paper', '1', {
     name: '合成录用说明.txt',
     bytes: Buffer.from('仅供演示：稿件已录用，尚未发表。'),
   });
@@ -163,18 +163,18 @@ export async function seedGrowth(d, password) {
     ['2026-11-26', quote, '已完成分季节统计'],
   ]) {
     const b = { mode: 'personal', person: 'lin', date: day, text: opinion },
-      p = previewImport(d, teacher, b);
-    confirmImport(d, teacher, { ...b, choices: ['lin'], digest: p.digest }, () => {});
-    const e = readEntries(db, 'lin')[0];
+      p = await previewImport(d, teacher, b);
+    await confirmImport(d, teacher, { ...b, choices: ['lin'], digest: p.digest }, () => {});
+    const e = (await readEntries(db, 'lin'))[0];
     const file = day.endsWith('26')
       ? { name: '分季节误差表.csv', bytes: dataFile('分季节误差表.csv') }
       : null;
-    const r = respond(db, student, 'lin', e.id, reply, file);
-    authorize(d, student, 'lin', r.version, adviceView(d, student, 'lin').digest);
+    const r = await respond(db, student, 'lin', e.id, reply, file);
+    await authorize(d, student, 'lin', r.version, (await adviceView(d, student, 'lin')).digest);
     await runNextGrowthJob(d);
-    if (adviceView(d, student, 'lin').versions[0]?.state !== 'ready')
+    if ((await adviceView(d, student, 'lin')).versions[0]?.state !== 'ready')
       throw Error('合成建议未通过真实 Agent 校验。');
-    mark(d, student, 'lin', r.version, { shared: true });
+    await mark(d, student, 'lin', r.version, { shared: true });
   }
   return ids;
 }

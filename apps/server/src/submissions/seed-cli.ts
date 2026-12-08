@@ -1,3 +1,4 @@
+import { openCliApplicationDb } from '../db/application.ts';
 /**
  * 导入本地期刊分区 JSON。默认保留已有的人工录入。
  * 用法：npm run seed-journals -w @knowpilot/server -- --file path/to/journals.json
@@ -8,7 +9,7 @@ import { loadConfig } from '../config.ts';
 import { openDb } from '../db/index.ts';
 import { importSeed, readSeedFile } from './seed/import.ts';
 
-function main(): void {
+async function main(): Promise<void> {
   const { values } = parseArgs({
     options: { file: { type: 'string' }, force: { type: 'boolean', default: false } },
   });
@@ -19,9 +20,9 @@ function main(): void {
   const seed = readSeedFile(resolve(process.env['INIT_CWD'] ?? process.cwd(), values.file));
 
   const cfg = loadConfig();
-  const { db, migration } = openDb(cfg.dbPath);
+  const { db, migration } = await openCliApplicationDb(cfg);
 
-  const summary = importSeed(db, seed, new Date().toISOString(), { force });
+  const summary = (await importSeed(db, seed, new Date().toISOString(), { force }));
 
   console.log(`数据来源：${seed.meta.dataset}（${seed.meta.sourceUrl}）`);
   console.log(`筛选口径：${seed.meta.filter}，生成于 ${seed.meta.generatedAt}`);
@@ -40,7 +41,7 @@ function main(): void {
       `跳过 ${summary.outcomes.kept_local}（本地是人工录入或联网来的，未被覆盖）`,
   );
 
-  db.close();
+  (await db.close());
 }
 
-main();
+(await main());

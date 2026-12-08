@@ -103,7 +103,7 @@ const config = {
   deepseekApiKey: undefined, modelChat: undefined, modelReasoner: undefined, modelBaseUrl: undefined,
   rerankEnabled: false, ocrEnabled: false, cookieSecure: false,
 };
-const app = createApp({ db, config, schemaVersion: migration.toVersion, startedAt: Date.now(), models: createLabModels() });
+const app = await createApp({ db, config, schemaVersion: migration.toVersion, startedAt: Date.now(), models: createLabModels() });
 const api = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: appPort });
 let vite, browser, desktop;
 try {

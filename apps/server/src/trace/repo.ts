@@ -47,9 +47,9 @@ export interface NewRunTrace {
   recordedAt: string;
 }
 
-export function insertRunTrace(db: Db, input: NewRunTrace): void {
+export async function insertRunTrace(db: Db, input: NewRunTrace): Promise<void> {
   const f = input.finalization;
-  db.prepare(
+  (await db.prepare(
     `INSERT INTO ask_run_traces (
        run_id, user_id, asked_at, outcome, stop_reason, delivery_status,
        last_stage, model, prompt_hash, route, duration_ms, turn,
@@ -88,7 +88,7 @@ export function insertRunTrace(db: Db, input: NewRunTrace): void {
     JSON.stringify(maskedMessages(f.warnings)),
     JSON.stringify(maskedMessages(f.errors)),
     input.recordedAt,
-  );
+  ));
 }
 
 export interface TraceFilter {
@@ -123,7 +123,7 @@ const LIST_SELECT = `
     LEFT JOIN users u ON u.id = t.user_id
     LEFT JOIN ask_records r ON r.run_id = t.run_id`;
 
-export function listRunTraces(db: Db, filter: TraceFilter): ListAdminTracesResponse {
+export async function listRunTraces(db: Db, filter: TraceFilter): Promise<ListAdminTracesResponse> {
   const where: string[] = [];
   const params: (string | number)[] = [];
   if (filter.runId !== undefined && filter.runId !== '') {
@@ -141,14 +141,14 @@ export function listRunTraces(db: Db, filter: TraceFilter): ListAdminTracesRespo
     params.push(filter.outcome);
   }
   const clause = where.length === 0 ? '' : ` WHERE ${where.join(' AND ')}`;
-  const rows = db
+  const rows = (await db
     .prepare(`${LIST_SELECT}${clause} ORDER BY t.asked_at DESC LIMIT ?`)
-    .all(...params, filter.limit) as unknown as TraceListRow[];
+    .all(...params, filter.limit)) as unknown as TraceListRow[];
 
   return {
     items: rows.map(toListItem),
-    users: listTraceUsers(db),
-    counts: traceCounts(db),
+    users: (await listTraceUsers(db)),
+    counts: (await traceCounts(db)),
   };
 }
 
@@ -173,18 +173,18 @@ function toListItem(row: TraceListRow): AdminTraceListItem {
  * 【为什么要带上未归属桶】阶段 1–3 的问答没有 user_id；如果这一桶被藏起来，
  *   管理员按用户筛选时会发现"列表里的条数怎么都对不上合计"。
  */
-function listTraceUsers(db: Db): TraceUserFacet[] {
-  const rows = db
+async function listTraceUsers(db: Db): Promise<TraceUserFacet[]> {
+  const rows = (await db
     .prepare(
       `SELECT t.user_id,
               COALESCE(u.display_name, u.username) AS label,
               COUNT(*) AS n
          FROM ask_run_traces t
          LEFT JOIN users u ON u.id = t.user_id
-        GROUP BY t.user_id
+        GROUP BY t.user_id, u.display_name, u.username
         ORDER BY n DESC, label`,
     )
-    .all() as unknown as { user_id: string | null; label: string | null; n: number }[];
+    .all()) as unknown as { user_id: string | null; label: string | null; n: number }[];
   return rows.map((r) => ({
     userId: r.user_id,
     // 用户被删除后 LEFT JOIN 拿不到名字；仍然给它一个可读的标签，
@@ -195,10 +195,10 @@ function listTraceUsers(db: Db): TraceUserFacet[] {
 }
 
 /** 全量计数，**不随筛选变化**：筛选按钮上要能写"异常 3"，切到别的档不能变 0。 */
-function traceCounts(db: Db): { all: number; byOutcome: readonly TraceOutcomeCount[] } {
-  const rows = db
+async function traceCounts(db: Db): Promise<{ all: number; byOutcome: readonly TraceOutcomeCount[] }> {
+  const rows = (await db
     .prepare('SELECT outcome, COUNT(*) AS n FROM ask_run_traces GROUP BY outcome')
-    .all() as unknown as { outcome: AskOutcome; n: number }[];
+    .all()) as unknown as { outcome: AskOutcome; n: number }[];
   return {
     all: rows.reduce((sum, r) => sum + r.n, 0),
     byOutcome: rows.map((r) => ({ outcome: r.outcome, count: r.n })),
@@ -309,8 +309,8 @@ function safeFollowUp(rewrite: FollowUpRewrite): FollowUpRewrite {
     original: REDACTED_TRACE_TEXT, rewritten: REDACTED_TRACE_TEXT };
 }
 
-export function getRunTrace(db: Db, runId: string): AdminTraceDetail | null {
-  const row = db
+export async function getRunTrace(db: Db, runId: string): Promise<AdminTraceDetail | null> {
+  const row = (await db
     .prepare(
       `SELECT t.*, (r.question IS NOT NULL) AS has_question,
               COALESCE(u.display_name, u.username) AS asker
@@ -319,7 +319,7 @@ export function getRunTrace(db: Db, runId: string): AdminTraceDetail | null {
          LEFT JOIN ask_records r ON r.run_id = t.run_id
         WHERE t.run_id = ?`,
     )
-    .get(runId) as unknown as TraceDetailRow | undefined;
+    .get(runId)) as unknown as TraceDetailRow | undefined;
   if (row === undefined) return null;
   const rewrite = row.follow_up_rewrite_json === null ? null
     : parseJson<FollowUpRewrite | null>(row.follow_up_rewrite_json, null);
@@ -348,7 +348,7 @@ export function getRunTrace(db: Db, runId: string): AdminTraceDetail | null {
     followUpRewrite: rewrite === null ? null : safeFollowUp(rewrite),
     warnings: redactTraceMessages(row.warnings_json),
     errors: redactTraceMessages(row.errors_json),
-    usageEvents: listUsageEventsOfRun(db, runId),
+    usageEvents: (await listUsageEventsOfRun(db, runId)),
     recordedAt: row.recorded_at,
   };
 }
@@ -360,8 +360,8 @@ export function getRunTrace(db: Db, runId: string): AdminTraceDetail | null {
  *   预算是"这次还用得起吗"的计数；流水是"钱具体花在第几次调用上"的账。
  *   两者通过 run_id 关联，正好在详情页并排给管理员看。
  */
-function listUsageEventsOfRun(db: Db, runId: string): TraceUsageEvent[] {
-  const rows = db
+async function listUsageEventsOfRun(db: Db, runId: string): Promise<TraceUsageEvent[]> {
+  const rows = (await db
     .prepare(
       `SELECT event_id, review_id, request_id, parent_run_id, model, purpose, input_tokens, output_tokens,
               cache_read, cache_creation, cost_usd, duration_ms, created_at
@@ -369,7 +369,7 @@ function listUsageEventsOfRun(db: Db, runId: string): TraceUsageEvent[] {
         WHERE run_id = ? OR parent_run_id = ?
         ORDER BY created_at, id`,
     )
-    .all(runId, runId) as unknown as {
+    .all(runId, runId)) as unknown as {
     review_id: string | null;
     request_id: string | null;
     parent_run_id: string | null;

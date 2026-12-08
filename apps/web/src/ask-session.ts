@@ -42,6 +42,36 @@ export interface AskTabTurn {
   question: string;
   response: AskResponse;
   searchContext?: SearchContext;
+  analysisThreadId?: string;
+}
+
+/** The browser keeps a cursor. The service holds the complete list of turns. */
+export function readAnalysisThread(account:string,workspace:string,origin?:string){
+  const key='knowpilot.ask.analysis-thread.v1:'+JSON.stringify([workspace,account,origin??'']);
+  try{
+    const existing=sessionStorage.getItem(key);
+    if(existing&&/^[0-9a-f-]{36}$/i.test(existing))return existing;
+    const id=crypto.randomUUID();sessionStorage.setItem(key,id);return id;
+  }catch{return crypto.randomUUID();}
+}
+export function rememberAnalysisThread(account:string,workspace:string,origin:string|undefined,id:string){
+  try{sessionStorage.setItem('knowpilot.ask.analysis-thread.v1:'+JSON.stringify([workspace,account,origin??'']),id);}catch{/* Tab state remains available. */}
+}
+const contextKey=(thread:string)=>'knowpilot.ask.analysis-context.v1:'+thread;
+const topicThreadKey=(account:string,workspace:string,topic:string)=>'knowpilot.ask.topic-history.v1:'+JSON.stringify([workspace,account,topic]);
+export function readTopicThread(account:string,workspace:string,topic:string){
+  try{return sessionStorage.getItem(topicThreadKey(account,workspace,topic))??'legacy';}catch{return 'legacy';}
+}
+export function rememberTopicThread(account:string,workspace:string,topic:string,thread:string){
+  try{sessionStorage.setItem(topicThreadKey(account,workspace,topic),thread);}catch{/* The component also keeps the selection in memory. */}
+}
+export function analysisContextIds(thread:string):string[]{
+  try{const ids:unknown=JSON.parse(sessionStorage.getItem(contextKey(thread))??'[]');
+    return Array.isArray(ids)?ids.filter((id):id is string=>typeof id==='string').slice(-ASK_HISTORY_LIMIT):[];
+  }catch{return [];}
+}
+export function rememberAnalysisContext(thread:string,ids:string[]){
+  try{sessionStorage.setItem(contextKey(thread),JSON.stringify(ids.slice(-ASK_HISTORY_LIMIT)));}catch{/* Storage is optional. */}
 }
 
 export function readAskSession(scope: string): AskTabTurn[] {
@@ -60,9 +90,11 @@ export function readAskSession(scope: string): AskTabTurn[] {
 }
 
 export function writeAskSession(scope: string, turns: readonly AskTabTurn[]): void {
+  // Server-backed answers are reread with current source permissions after a reload.
+  const legacy=turns.filter(turn=>!turn.analysisThreadId);
   try {
-    if (turns.length === 0) sessionStorage.removeItem(SESSION_KEY);
-    else sessionStorage.setItem(SESSION_KEY, JSON.stringify({ scope, turns: turns.slice(-ASK_HISTORY_LIMIT) }));
+    if (legacy.length === 0) sessionStorage.removeItem(SESSION_KEY);
+    else sessionStorage.setItem(SESSION_KEY, JSON.stringify({ scope, turns: legacy.slice(-ASK_HISTORY_LIMIT) }));
   } catch {
     // 禁用浏览器存储时，已挂载的会话仍可以跨站内页面使用。
   }

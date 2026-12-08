@@ -1,10 +1,13 @@
+import {ActionMenu,Button,IconButton,UiIcon} from '../../components/ui/controls.tsx';
 import type { EvidenceReaderSources } from '../../components/evidence/evidence-reader.ts';
+import { answerEvidenceSources } from '../../components/evidence/evidence-reader.ts';
 import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link, type LinkProps } from 'react-router-dom';
 import {
   FEEDBACK_DOWN_REASONS, FEEDBACK_NOTE_MAX_CHARS, FEEDBACK_REASON_LABELS,
+  citationEvidenceRequest,
   type Answer, type AnswerFeedback, type AskEvidenceReview, type AskResponse, type Citation,
-  type FeedbackDownReason, type FeedbackRating, type OpenEvidence, type SubmitFeedbackResponse,
+  type FeedbackDownReason, type FeedbackRating, type OpenEvidence, type SubmitFeedbackResponse, type ResearchNote,
 } from '@knowpilot/shared';
 import { ApiError, apiGet, apiPost, isAbort, toApiError } from '../../api.ts';
 import { ConfirmDialog } from '../../components/ConfirmDialog.tsx';
@@ -13,8 +16,8 @@ import { formatCnyFromUsd } from '../../currency.ts';
 import { FinalAnswerBody } from './AnswerMarkdown.tsx';
 import { AskNoteActions } from './AskNoteActions.tsx';
 import { answerNoteSections } from './answer-note-sections.ts';
+import type {NoteDraft} from './AskNoteActions.tsx';
 import { renderAnswerCitations, type CitationOpenContext } from './AnswerSources.tsx';
-import { formatElapsed } from './AskProcess.tsx';
 
 const AnswerBlocks = lazy(() => import('./AnswerBlocks.tsx'));
 
@@ -29,85 +32,51 @@ interface AskAnswerProps {
   onToggleReader: () => void;
   onRetry: () => void;
   blocks: ReactNode;
+
   onOpenEvidence?: OpenEvidence;
   onReviewSources?: (sources: EvidenceReaderSources) => void;
+  onNoteSaved?: (note:ResearchNote)=>void;
+  onAppendToRecord?:(draft:NoteDraft)=>void;
   documentSearchLink?: (documentId: string) => Pick<LinkProps, 'to' | 'state'>;
 }
 
 export function AskAnswer({
-  result, byId, consent, reviewActive = true, sourceCount, readerOpen, sourceButtonRef, onToggleReader, onRetry, blocks,
-  onOpenEvidence, documentSearchLink, onReviewSources,
-}: AskAnswerProps) {
-  const sources = onOpenEvidence === undefined ? {} : { citationOpen: { runId: result.runId, onOpenEvidence } };
-  return (
-    <article className="card ask-answer-article" aria-label="回答">
-      <h2 className="ask-answer-title">回答</h2>
-      {/* 用户写的是一句依赖上文的追问，系统实际拿去检索的是另一句。
-          把这句话摆出来：答非所问时，用户第一眼就能判断是"理解错了"，
-          而不是把一句错误的回答当成资料的结论。 */}
-      {result.followUpRewrite !== undefined && result.followUpRewrite.changed && (
-        <p className="dim" style={{ fontSize: '0.78125rem', margin: '0 0 10px' }}>
-          追问按上文理解为：<b>{result.followUpRewrite.rewritten}</b>
-        </p>
-      )}
-      <div className="ask-note-content">
-        <FinalAnswerBody text={result.answer.answer} byId={byId} {...sources} />
-        {blocks ?? (result.answer.blocks !== undefined && (
-          <Suspense fallback={null}>
-            <AnswerBlocks response={result} {...(onOpenEvidence === undefined ? {} : { onOpenEvidence })}
-              {...(documentSearchLink === undefined ? {} : { documentSearchLink })} />
-          </Suspense>
-        ))}
-      </div>
-      {result.delivery.status === 'interrupted' && <p className="ask-answer-note">查询中断。可以继续查找。</p>}
-      {result.delivery.status === 'partial' && result.answer.verification.counts.contradicted > 0 && (
-        <p className="ask-answer-note">部分说法与资料不一致，请结合来源核对。</p>
-      )}
-      <p className="ask-answer-time">用时 {formatElapsed(result.answer.durationMs)}</p>
-      <AskNoteActions key={`note-${result.runId}`} result={result} />
-      {/* 逐条要点可直达原文；这里仍保留汇总抽屉，用于核对全部来源。 */}
-      {sourceCount > 0 ? (
-        <div className="answer-tools ask-answer-toolbar" role="group" aria-label="回答工具">
-          <button
-            ref={sourceButtonRef}
-            aria-expanded={readerOpen}
-            type="button"
-            className="link-btn"
-            onClick={onToggleReader}
-          >
-            来源（{sourceCount}）
-          </button>
-        </div>
-      ) : null}
-      {result.answer.citations.length > 0 && (
-        <AnswerEvidenceReview key={`review-${result.runId}`} response={result} consent={consent}
-          pageActive={reviewActive} byId={byId} {...sources} {...(onReviewSources===undefined?{}:{onReviewSources})} />
-      )}
-      {/* O16：确定性出口。服务端只在"某类记录查询 0 命中"或
-          "整次回答没有任何引用且列了依据缺口"时给；前端不自己推断。 */}
-      {result.nextActions !== undefined && result.nextActions.length > 0 && (
-        <div className="next-actions">
-          <p className="next-actions-title">下一步</p>
-          <div className="next-actions-list">
-            {result.nextActions.map((action) => action.kind === 'retry-query' ? (
-              <button key={action.kind} type="button" className="next-action" disabled={!consent} onClick={onRetry}>
-                <span>{action.label}</span>
-                <span className="next-action-hint">{action.hint}</span>
-              </button>
-            ) : (
-              <Link key={action.kind} className="next-action" to={action.to}>
-                <span>{action.label}</span>
-                <span className="next-action-hint">{action.hint}</span>
-              </Link>
-            ))}
-          </div>
-        </div>
-      )}
-      {/* key 换 runId 就重置：反馈属于**这一次**运行，续跑是新 run，
-          上一轮的"已记录"不能跟着显示到新一轮上。 */}
-      <AnswerFeedbackBar key={result.runId} runId={result.runId} />
-    </article>
-  );
+ result,byId,consent,reviewActive=true,sourceCount,readerOpen,sourceButtonRef,onToggleReader,onRetry,blocks,
+ onOpenEvidence,documentSearchLink,onReviewSources,onNoteSaved,onAppendToRecord,
+}:AskAnswerProps){
+ const sources=onOpenEvidence===undefined?{}:{citationOpen:{runId:result.runId,onOpenEvidence}};
+ const [panel,setPanel]=useState<'review'|'notes'|'feedback'|null>(null);const [copied,setCopied]=useState(false);const [copyError,setCopyError]=useState('');const body=useRef<HTMLDivElement>(null);
+ useEffect(()=>{setPanel(null);setCopied(false);setCopyError('');},[result.runId]);
+ useEffect(()=>{if(!copied)return;const timer=setTimeout(()=>setCopied(false),2000);return()=>clearTimeout(timer);},[copied]);
+ async function copy(){try{await navigator.clipboard.writeText(body.current?.innerText??result.answer.answer);setCopied(true);setCopyError('');}catch{setCopyError('复制失败，请选择正文后复制。');}}
+ const headings={review:'核对回答依据',notes:'回答说明',feedback:'评价回答'};
+ const closePanel=()=>{setPanel(null);sourceButtonRef.current?.focus();};
+ return <article className="card ask-answer-article" aria-label="回答">
+  {result.followUpRewrite?.changed&&<p className="ask-context-rewrite">本次追问：{result.followUpRewrite.rewritten}</p>}
+  <div ref={body} className="ask-note-content"><FinalAnswerBody text={result.answer.answer} byId={byId} {...sources}/>{blocks??(result.answer.blocks!==undefined&&<Suspense fallback={null}><AnswerBlocks response={result} {...(onOpenEvidence?{onOpenEvidence}:{})} {...(documentSearchLink?{documentSearchLink}:{})}/></Suspense>)}</div>
+  {result.delivery.status==='interrupted'&&<p className="ask-answer-note" role="status">查询中断，可以继续查找。</p>}
+  {result.delivery.status==='partial'&&result.answer.verification.counts.contradicted>0&&<p className="ask-answer-note">部分说法与资料不一致，请结合来源核对。</p>}
+  {result.answer.conflicts.length>0&&<div className="answer-important-note" role="note"><strong>资料存在冲突</strong><ul>{result.answer.conflicts.map((text,index)=><li key={index}>{text}</li>)}</ul></div>}
+  {result.answer.evidenceGaps.length>0&&<div className="answer-important-note" role="note"><strong>依据不足</strong><p>{result.answer.evidenceGaps.join('；')}</p></div>}
+  <div className="answer-actionbar" role="group" aria-label="回答工具">
+   <Button onClick={()=>void copy()}><UiIcon name={copied?'check':'copy'}/>{copied?'已复制':'复制'}</Button>
+   <AskNoteActions key={'note-'+result.runId} result={result} {...(onNoteSaved?{onSaved:onNoteSaved}:{})} {...(onAppendToRecord?{onAppendToRecord}:{})}/>
+   <ActionMenu buttonRef={sourceButtonRef} ariaLabel="回答更多操作" items={[
+    ...(sourceCount>0?[{label:(readerOpen?'关闭':'查看')+'全部依据（'+sourceCount+'）',onSelect:()=>{setPanel(null);onToggleReader();}}]:[]),
+    ...(result.answer.citations.length>0?[{label:'核对回答依据',onSelect:()=>setPanel('review')}]:[]),
+    {label:'回答说明',disabled:answerNoteSections(result.answer).length===0,onSelect:()=>setPanel('notes')},
+    {label:'评价回答',onSelect:()=>setPanel('feedback')},
+
+   ]}/>
+  </div>
+  {copyError&&<p role="alert" className="kp-error">{copyError}</p>}
+  {panel&&<header className="answer-secondary-heading"><h3>{headings[panel]}</h3><IconButton icon="close" label="收起回答工具" onClick={closePanel}/></header>}
+  <section className="answer-secondary-panel" hidden={panel!=='review'} aria-label="核对回答依据">{result.answer.citations.length>0&&<AnswerEvidenceReview key={'review-'+result.runId} response={result} consent={consent} pageActive={reviewActive} byId={byId} {...sources} {...(onReviewSources?{onReviewSources}:{})}/>}</section>
+  <section className="answer-secondary-panel" hidden={panel!=='notes'} aria-label="回答说明"><AnswerNotes answer={result.answer}/></section>
+  <section className="answer-secondary-panel" hidden={panel!=='feedback'} aria-label="评价回答"><AnswerFeedbackBar key={result.runId} runId={result.runId}/></section>
+
+  {result.nextActions&&result.nextActions.length>0&&<div className="next-actions"><p className="next-actions-title">下一步</p><div className="next-actions-list">{result.nextActions.map(action=>action.kind==='retry-query'?<button key={action.kind} type="button" className="next-action" disabled={!consent} onClick={onRetry}><span>{action.label}</span><span className="next-action-hint">{action.hint}</span></button>:<Link key={action.kind} className="next-action" to={action.to}><span>{action.label}</span><span className="next-action-hint">{action.hint}</span></Link>)}</div></div>}
+ </article>;
 }
 
 // Allow the server's 35-second model limit to return its own error before the client stops waiting.
@@ -169,14 +138,13 @@ function AnswerEvidenceReview({ response, consent, pageActive, byId, citationOpe
   },[pageActive,response.runId,response.answer.answer]);
 
   useEffect(()=>{
-    onReviewSources?.((review?.additionalCitations??[]).flatMap(citation=>citation.sourceType==='document'&&citation.sourceVersion?[{
-      request:{version:1 as const,locator:{kind:'document' as const,documentId:citation.documentId,chunkId:citation.chunkId,sourceVersion:citation.sourceVersion}},requireMatchingVersion:true,
-    }]:[]));
+    onReviewSources?.(answerEvidenceSources(response.runId, review?.additionalCitations??[]).map(source=>({...source,requireMatchingVersion:true})));
     return()=>onReviewSources?.([]);
-  },[review,onReviewSources]);
+  },[review,onReviewSources,response.runId]);
   function openExtra(id:string) {
     const citation=review?.additionalCitations?.find(item=>item.id===id);
-    if(citation?.sourceType==='document'&&citation.sourceVersion) citationOpen?.onOpenEvidence({version:1,locator:{kind:'document',documentId:citation.documentId,chunkId:citation.chunkId,sourceVersion:citation.sourceVersion}});
+    const request=citation?citationEvidenceRequest(response.runId,citation):null;
+    if(request) citationOpen?.onOpenEvidence(request);
   }
   function openConfirmation() {
     if (!eligible || active.current !== null) return;
@@ -460,15 +428,15 @@ export function AnswerNotes({ answer }: { answer: Answer }) {
   const conflicts = answer.conflicts.length;
 
   return (
-    <details className="answer-notes" open={conflicts > 0}>
-      <summary>
-        补充说明（{total} 项）
+    <section className="answer-notes">
+      <p className="notice-title">
+        回答说明（{total} 项）
         {conflicts > 0 && <span className="pill warn">有 {conflicts} 处资料矛盾</span>}
-      </summary>
+      </p>
       {blocks.map((b) => (
         <AnswerList key={b.title} title={b.title} items={b.items} />
       ))}
-    </details>
+    </section>
   );
 }
 

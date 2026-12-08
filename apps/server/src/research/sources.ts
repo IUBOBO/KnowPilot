@@ -1,19 +1,26 @@
+import { filterAsync } from '../db/async-collections.ts';
 import { recordContentFingerprint } from "../retrieval/records.ts";
 import {
   AppError,
   hasPermission,
   type AuthUser,
   type AskDocumentScopeV1,
+  type SourceRefV2,
 } from "@knowpilot/shared";
 import type { Db } from "../db/index.ts";
 import { findUserById, toAuthUser } from "../auth/users.ts";
+import { PgDatabase } from '../db/pg-database.ts';
+import { PgWorkspaceAccessStore } from '../workspaces/postgres-store.ts';
+import { revalidateWorkspaceContext } from '../workspaces/context.ts';
 import { submissionScope } from "../auth/scope.ts";
 import { requireAskScopeDocuments } from "../agent/document-scope.ts";
 import { getChunkContext } from "../documents/repo.ts";
 import { resolveRecordEvidence } from "../agent/evidence-restore.ts";
 import type { Evidence } from "../agent/evidence.ts";
 import type { CheckpointRecordRef } from "../agent/task-store.ts";
+import { readResearchSource } from '../agent/knowledge-sources.ts';
 export type SourceDependency =
+  | { kind: 'knowledge'; source: SourceRefV2; sourceVersion: string }
   | {
       kind: "document";
       documentId: string;
@@ -27,16 +34,23 @@ export type SourceDependency =
       recordId: string;
       sourceVersion: string;
     };
-export function currentUser(db: Db, owner: string): AuthUser {
-  const row = findUserById(db, owner);
+export async function currentUser(db: Db, owner: string): Promise<AuthUser> {
+  const row = (await findUserById(db, owner));
   if (!row || row.status !== "active")
     throw new AppError("permission_denied", "账号状态变化，请重新登录。");
-  const user = toAuthUser(row);
+  let user = toAuthUser(row);
+  if(db instanceof PgDatabase){
+    const context=db.postgres.identity();
+    if(!context||context.userId!==owner)throw new AppError('permission_denied','科研任务缺少有效课题组身份。');
+    await revalidateWorkspaceContext(context,new PgWorkspaceAccessStore(db.postgres));
+    user={...user,role:context.role};
+  }
   if (!hasPermission(user.role, "chat.use"))
     throw new AppError("permission_denied", "当前账号没有智能问答权限。");
   return user;
 }
 export function dependencyOf(e: Evidence): SourceDependency {
+  if (e.kind === 'knowledge') return { kind: 'knowledge', source: e.source, sourceVersion: e.sourceVersion };
   return e.kind === "document"
     ? {
         kind: "document",
@@ -52,30 +66,34 @@ export function dependencyOf(e: Evidence): SourceDependency {
         sourceVersion: e.sourceVersion,
       };
 }
-export function sourceValid(
+export async function sourceValid(
   db: Db,
   user: AuthUser,
   dep: SourceDependency,
   codeRoots: readonly string[] = [],
-): boolean {
+): Promise<boolean> {
+  if (dep.kind === 'knowledge') {
+    if (!(db instanceof PgDatabase) || !hasPermission(user.role, 'knowledge.read') || dep.sourceVersion !== dep.source.revision) return false;
+    try { await readResearchSource(db, dep.source); return true; } catch { return false; }
+  }
   if (dep.kind === "document") {
     if (!hasPermission(user.role, "knowledge.read")) return false;
-    const row = db
+    const row = (await db
       .prepare(
         "SELECT d.id,d.index_version,c.doc_id FROM documents d JOIN doc_chunks c ON c.doc_id=d.id WHERE c.id=? AND d.id=? AND d.status='ready'",
       )
-      .get(dep.chunkId, dep.documentId) as
+      .get(dep.chunkId, dep.documentId)) as
       { index_version: number } | undefined;
     return !!row && String(row.index_version) === dep.sourceVersion;
   }
-  const restored = resolveRecordEvidence({
+  const restored = (await resolveRecordEvidence({
     db,
     user,
     scope: submissionScope(user),
     codeRoots,
     refs: [dep],
     queryTime: new Date().toISOString(),
-  }).records[0];
+  })).records[0];
   return (
     restored !== undefined &&
     (dep.fingerprint === undefined ||
@@ -83,25 +101,28 @@ export function sourceValid(
         dep.fingerprint)
   );
 }
-export function validEvidence(
+export async function validEvidence(
   db: Db,
   user: AuthUser,
   entries: readonly Evidence[],
   scope?: AskDocumentScopeV1,
   codeRoots: readonly string[] = [],
-): Evidence[] {
-  const allowed = scope ? requireAskScopeDocuments(db, user, scope) : undefined;
-  return entries
-    .filter(
-      (e) =>
-        (e.kind !== "document" || !allowed || allowed.has(e.documentId)) &&
-        sourceValid(db, user, dependencyOf(e), codeRoots),
-    )
-    .map((e) => {
+): Promise<Evidence[]> {
+  const allowed = scope ? (await requireAskScopeDocuments(db, user, scope)) : undefined;
+  return (await Promise.all((await filterAsync(entries, async (e) =>
+        sourceInDocumentScope(dependencyOf(e), allowed) &&
+        (await sourceValid(db, user, dependencyOf(e), codeRoots)),
+    ))
+    .map(async (e) => {
       // Read source again rather than trusting retained tool output or a checkpoint's text.
+      if (e.kind === 'knowledge' && db instanceof PgDatabase) {
+        const read = await readResearchSource(db, e.source);
+        const { material: _oldMaterial, ...stored } = e;
+        return { ...stored, title: read.title, text: read.text, originalChars: read.text.length, ...(read.material ? { material: read.material } : {}) };
+      }
       if (e.kind === "document")
-        return { ...e, text: getChunkContext(db, e.chunkId)!.chunk.text };
-      const restored = resolveRecordEvidence({
+        return { ...e, text: (await getChunkContext(db, e.chunkId))!.chunk.text };
+      const restored = (await resolveRecordEvidence({
         db,
         user,
         scope: submissionScope(user),
@@ -110,7 +131,12 @@ export function validEvidence(
           dependencyOf(e) as Extract<SourceDependency, { kind: "record" }>,
         ],
         queryTime: new Date().toISOString(),
-      }).records[0]!;
+      })).records[0]!;
       return { ...e, fields: restored.fields };
-    });
+    })));
+}
+
+export function sourceInDocumentScope(dep: SourceDependency, allowed: ReadonlySet<string> | undefined): boolean {
+  return allowed === undefined || (dep.kind === 'document' ? allowed.has(dep.documentId)
+    : dep.kind === 'knowledge' && dep.source.kind === 'document' && allowed.has(dep.source.sourceId));
 }

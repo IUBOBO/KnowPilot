@@ -1,0 +1,801 @@
+{
+  "version": 1,
+  "baseline": "e8e69813400259df2bb9d5dfc1bebb24dc64393a",
+  "createdAt": "2026-12-05",
+  "timezone": "Asia/Shanghai",
+  "repository": "IUBOBO/KnowPilot",
+  "root": "E:/Agent/project3/new",
+  "workflow": "single-local-main; dated main snapshots in tmp; user confirms before commit/push; no branch cleanup",
+  "epic": {
+    "issueNumber": 149,
+    "issueUrl": "https://github.com/IUBOBO/KnowPilot/issues/149"
+  },
+  "tasks": [
+    {
+      "id": "PU-00",
+      "title": "建立整洁工作区、主线快照与开发基线",
+      "category": "开发规范",
+      "priority": "P0",
+      "dependsOn": [],
+      "scope": [
+        "仓库根目录规范、docs、scripts/dev、tmp、数据与配置副本；现有业务源码保持路径",
+        "历史文档归档；测试仍使用的冻结基线随测试代码保存"
+      ],
+      "acceptance": [
+        "tmp内有带时间和commit的main完整快照，new是独立仓库且只有本地main",
+        "当前PRD、Issue清单、无环DAG和本轮计划均有明确入口",
+        "必要数据库/原件/配置可用且被Git忽略，原位置保留，复制有完整性和哈希记录",
+        "本轮只运行目录/依赖检查及必要复制校验，未执行项明确标记"
+      ],
+      "checks": [
+        "node scripts/dev/check-workflow.mjs；数据复制完整性检查；查看git diff范围"
+      ],
+      "acs": [
+        "AC-005",
+        "AC-035",
+        "AC-037"
+      ],
+      "frs": [
+        "FR-004",
+        "FR-029",
+        "FR-031"
+      ],
+      "status": "local_review",
+      "issueNumber": 150,
+      "issueUrl": "https://github.com/IUBOBO/KnowPilot/issues/150",
+      "progress": {
+        "summary": "独立本地main副本、时间快照、整洁目录与E盘共享资产；等待用户确认提交。",
+        "implementationReport": "docs/development/implementation-report.md",
+        "uiAcceptance": "docs/development/ui-acceptance.md",
+        "mainSubmitted": false,
+        "issueClosed": false,
+        "externalModelCalls": 0,
+        "realQqCalls": 0
+      }
+    },
+    {
+      "id": "ENV-01",
+      "title": "准备可用的PostgreSQL与Qdrant运行环境",
+      "category": "运行环境",
+      "priority": "P0",
+      "dependsOn": [
+        "PU-00"
+      ],
+      "scope": [
+        "E:/tool共享工具；本地采用官方Windows二进制，生产保留容器方案",
+        "按项目命名容器、卷和端口；不涉及应用数据迁移"
+      ],
+      "acceptance": [
+        "Node及TS客户端/浏览器/模型位置和版本可追溯",
+        "PG18.7与Qdrant1.20.3可在隔离测试范围启动、停止和持久化",
+        "Windows升级及管理员操作由用户安排；当前明确暂缓，不自动更新/重启",
+        "程序/缓存位于E:/tool，本地项目数据隔离于new/data；生产Docker数据预留E:/tool/docker/data"
+      ],
+      "checks": [
+        "版本/健康检查和一次隔离持久化重启检查；无需应用全量回归"
+      ],
+      "acs": [],
+      "frs": [],
+      "status": "local_review",
+      "issueNumber": 151,
+      "issueUrl": "https://github.com/IUBOBO/KnowPilot/issues/151",
+      "progress": {
+        "summary": "官方Windows原生PG18.7/Qdrant1.20.3持久运行；未更新Windows、未安装Docker。",
+        "implementationReport": "docs/development/implementation-report.md",
+        "uiAcceptance": "docs/development/ui-acceptance.md",
+        "mainSubmitted": false,
+        "issueClosed": false,
+        "externalModelCalls": 0,
+        "realQqCalls": 0
+      }
+    },
+    {
+      "id": "PU-01",
+      "title": "建立多课题组身份、权限与PG基础模型",
+      "category": "平台与权限",
+      "priority": "P0",
+      "dependsOn": [
+        "PU-00",
+        "ENV-01"
+      ],
+      "scope": [
+        "apps/server/src/auth、db；拟新增workspace领域模块",
+        "packages/shared工作区及来源V2契约"
+      ],
+      "acceptance": [
+        "账号可加入多个workspace且角色独立",
+        "PG非超级用户/RLS及事务局部上下文阻断缺租户和连接池串组",
+        "私有、草稿和显式授权范围在候选阶段过滤",
+        "旧客户端使用明确legacy默认组，HTTP/SSE契约兼容"
+      ],
+      "checks": [
+        "受影响包typecheck；一组甲乙组、私有、缺上下文和连接池隔离检查"
+      ],
+      "acs": [
+        "AC-001",
+        "AC-002",
+        "AC-003",
+        "AC-039"
+      ],
+      "frs": [
+        "FR-001",
+        "FR-002",
+        "FR-003",
+        "FR-033"
+      ],
+      "status": "local_review",
+      "issueNumber": 152,
+      "issueUrl": "https://github.com/IUBOBO/KnowPilot/issues/152",
+      "progress": {
+        "summary": "多课题组身份、非所有者RLS、角色/授权及连接池隔离通过原生检查。",
+        "implementationReport": "docs/development/implementation-report.md",
+        "uiAcceptance": "docs/development/ui-acceptance.md",
+        "mainSubmitted": false,
+        "issueClosed": false,
+        "externalModelCalls": 0,
+        "realQqCalls": 0
+      }
+    },
+    {
+      "id": "PU-02",
+      "title": "将原业务数据访问迁为异步PostgreSQL",
+      "category": "数据库迁移",
+      "priority": "P0",
+      "dependsOn": [
+        "PU-01"
+      ],
+      "scope": [
+        "apps/server/src/db及所有直接DatabaseSync业务调用者",
+        "auth/documents/knowledge/research/台账/成长档案/数据集，以及CLI、seed、fixture"
+      ],
+      "acceptance": [
+        "按现有实际业务拆小切片迁移，保留主键、字段含义和现有功能",
+        "一事务只用同一PG client，调用者完整await，不提供假同步适配器",
+        "旧SQLite副本升级后数据、NULL、JSON、金额、时区和外键语义可核对",
+        "切换前保持旧库不变，回退与后续增量保存规则明确"
+      ],
+      "checks": [
+        "受影响包typecheck；每业务切片只跑对应关键流程；最终一次整体迁移对照"
+      ],
+      "acs": [
+        "AC-005",
+        "AC-034"
+      ],
+      "frs": [
+        "FR-004",
+        "FR-028"
+      ],
+      "status": "local_review",
+      "issueNumber": 153,
+      "issueUrl": "https://github.com/IUBOBO/KnowPilot/issues/153",
+      "progress": {
+        "summary": "原业务113表5229行迁入PG并核对；异步服务、CLI及后台接线，原SQLite保留。",
+        "implementationReport": "docs/development/implementation-report.md",
+        "uiAcceptance": "docs/development/ui-acceptance.md",
+        "mainSubmitted": false,
+        "issueClosed": false,
+        "externalModelCalls": 0,
+        "realQqCalls": 0
+      }
+    },
+    {
+      "id": "PU-03",
+      "title": "保持Durable分区身份与单写执行恢复",
+      "category": "Agent运行时",
+      "priority": "P0",
+      "dependsOn": [
+        "PU-02"
+      ],
+      "scope": [
+        "apps/server/src/research及现有Agent模型传输边界",
+        "PG运行投影、runtime_partition_registry与既有独立SQLite分区"
+      ],
+      "acceptance": [
+        "业务连接串变化不改变旧Durable分区身份和可发现路径",
+        "同主题唯一执行者，旧进程未退出/锁未释放不接管",
+        "恢复、取消、费用及结果投影幂等；不因刷新自动付费续跑",
+        "最终模型传输前await当前授权与累计预算检查",
+        "沿用工具白名单与参数校验，材料注入不能新增工具或触发任意代码"
+      ],
+      "checks": [
+        "受影响包typecheck；复用Durable/预算/恢复的针对性场景"
+      ],
+      "acs": [
+        "AC-022",
+        "AC-023",
+        "AC-024",
+        "AC-025",
+        "AC-040"
+      ],
+      "frs": [
+        "FR-017",
+        "FR-018",
+        "FR-019",
+        "FR-020",
+        "FR-034"
+      ],
+      "status": "local_review",
+      "issueNumber": 154,
+      "issueUrl": "https://github.com/IUBOBO/KnowPilot/issues/154",
+      "progress": {
+        "summary": "Durable稳定分区、活PID拒接管/死进程恢复、原引擎与PG投影兼容；模拟及恢复检查通过。",
+        "implementationReport": "docs/development/implementation-report.md",
+        "uiAcceptance": "docs/development/ui-acceptance.md",
+        "mainSubmitted": false,
+        "issueClosed": false,
+        "externalModelCalls": 0,
+        "realQqCalls": 0
+      }
+    },
+    {
+      "id": "PU-04",
+      "title": "实现索引作业、outbox与Qdrant版本同步",
+      "category": "索引平台",
+      "priority": "P0",
+      "dependsOn": [
+        "PU-02"
+      ],
+      "scope": [
+        "apps/server/src/db、documents/ingest-jobs及拟新增索引同步模块",
+        "Qdrant TS适配器、索引代和PG任务租约"
+      ],
+      "acceptance": [
+        "业务事务同时写正文修订和outbox",
+        "重复/乱序/写后崩溃不重复点、不激活旧版本，失败保留有效旧代",
+        "在指定Qdrant版本验证dense、multilingual BM25和query API",
+        "任务配额、公平性、租约和失败处理不让一个组阻塞其他组"
+      ],
+      "checks": [
+        "受影响包typecheck；一组真实隔离Qdrant烟测及乱序/崩溃/公平性断言"
+      ],
+      "acs": [
+        "AC-006",
+        "AC-007",
+        "AC-012",
+        "AC-013",
+        "AC-041"
+      ],
+      "frs": [
+        "FR-005",
+        "FR-010",
+        "FR-036"
+      ],
+      "status": "local_review",
+      "issueNumber": 155,
+      "issueUrl": "https://github.com/IUBOBO/KnowPilot/issues/155",
+      "progress": {
+        "summary": "PG outbox/Qdrant确认、代次与租约、幂等/崩溃重放/组公平/删除清理通过。",
+        "implementationReport": "docs/development/implementation-report.md",
+        "uiAcceptance": "docs/development/ui-acceptance.md",
+        "mainSubmitted": false,
+        "issueClosed": false,
+        "externalModelCalls": 0,
+        "realQqCalls": 0
+      }
+    },
+    {
+      "id": "PU-05",
+      "title": "完善解析对照、分块预览与历史引用",
+      "category": "文档摄入",
+      "priority": "P1",
+      "dependsOn": [
+        "PU-04"
+      ],
+      "scope": [
+        "apps/server/src/documents和已有解析/OCR/embedding链",
+        "文档详情的解析与分块预览界面"
+      ],
+      "acceptance": [
+        "PDF/DOCX/MD/TXT格式、现有大小限制、取消和幂等保留",
+        "页码/章节/表格及OCR警告可核对，无法恢复的公式明确降级",
+        "预览不写正式块；确认才重建，失败保留旧代",
+        "未变内容ID稳定，旧引用仍显示对应历史正文"
+      ],
+      "checks": [
+        "受影响包typecheck；复用摄入/来源检查并补四格式代表夹具；UI改动时构建及一条预览路径"
+      ],
+      "acs": [
+        "AC-008",
+        "AC-009",
+        "AC-010",
+        "AC-011"
+      ],
+      "frs": [
+        "FR-006",
+        "FR-007",
+        "FR-008",
+        "FR-009"
+      ],
+      "status": "local_review",
+      "issueNumber": 156,
+      "issueUrl": "https://github.com/IUBOBO/KnowPilot/issues/156",
+      "progress": {
+        "summary": "私有上传、解析接索引；分块预览/取消/确认、失败保留旧索引和旧引用归档通过。",
+        "implementationReport": "docs/development/implementation-report.md",
+        "uiAcceptance": "docs/development/ui-acceptance.md",
+        "mainSubmitted": false,
+        "issueClosed": false,
+        "externalModelCalls": 0,
+        "realQqCalls": 0
+      }
+    },
+    {
+      "id": "PU-06",
+      "title": "统一FAQ、Wiki与原文的混合检索和来源链",
+      "category": "RAG检索",
+      "priority": "P0",
+      "dependsOn": [
+        "PU-04",
+        "PU-05"
+      ],
+      "scope": [
+        "apps/server/src/retrieval、documents/search/ranking-text和拟新增Qdrant适配",
+        "packages/shared来源及检索V2协议"
+      ],
+      "acceptance": [
+        "三类正式来源共同参与dense/BM25，查询前执行权限和选择范围",
+        "FAQ相似问按父条目聚合；RRF/可选重排不重复投票",
+        "PG回填权威正文/版本/条件，回查原文并区分同源与独立冲突证据",
+        "纯检索不调LLM；故障、空结果、降级、撤权和旧客户端反馈准确"
+      ],
+      "checks": [
+        "受影响包typecheck；一组权限/三类型/反例/去重/降级检索夹具；Wiki/FAQ真实发布后由PU-14联合验收"
+      ],
+      "acs": [
+        "AC-004",
+        "AC-012",
+        "AC-013",
+        "AC-014",
+        "AC-015",
+        "AC-043",
+        "AC-045"
+      ],
+      "frs": [
+        "FR-003",
+        "FR-010",
+        "FR-011",
+        "FR-033"
+      ],
+      "status": "local_review",
+      "issueNumber": 157,
+      "issueUrl": "https://github.com/IUBOBO/KnowPilot/issues/157",
+      "progress": {
+        "summary": "文档/Wiki/FAQ双路统一检索、来源链/同源归组/冲突保留/撤权过滤；真实语义质量未验。",
+        "implementationReport": "docs/development/implementation-report.md",
+        "uiAcceptance": "docs/development/ui-acceptance.md",
+        "mainSubmitted": false,
+        "issueClosed": false,
+        "externalModelCalls": 0,
+        "realQqCalls": 0
+      }
+    },
+    {
+      "id": "PU-07",
+      "title": "实现Wiki选源生成、人工审核与版本管理",
+      "category": "Wiki知识",
+      "priority": "P1",
+      "dependsOn": [
+        "PU-03",
+        "PU-06"
+      ],
+      "scope": [
+        "复用apps/server/src/knowledge草稿与来源服务；拟新增wiki领域模块",
+        "知识管理Wiki界面及shared契约"
+      ],
+      "acceptance": [
+        "选定获准资料并确认模型/预算后只生成待审提案",
+        "人工发布、驳回、版本差异、409冲突和回滚新版本完整",
+        "正式章节进入统一检索，来源更新/撤权使依赖内容待复核或不可用",
+        "模型不能直接覆盖正式知识，来源链可展开至原文"
+      ],
+      "checks": [
+        "受影响包typecheck；提案/发布/冲突/失效一组检查；UI构建及一条审核路径"
+      ],
+      "acs": [
+        "AC-016",
+        "AC-017",
+        "AC-018",
+        "AC-043",
+        "AC-045"
+      ],
+      "frs": [
+        "FR-012",
+        "FR-013",
+        "FR-035"
+      ],
+      "status": "local_review",
+      "issueNumber": 158,
+      "issueUrl": "https://github.com/IUBOBO/KnowPilot/issues/158",
+      "progress": {
+        "summary": "Wiki私人提案、人工审核、版本编辑/回滚及操作记录；本地UI和模拟生成通过。",
+        "implementationReport": "docs/development/implementation-report.md",
+        "uiAcceptance": "docs/development/ui-acceptance.md",
+        "mainSubmitted": false,
+        "issueClosed": false,
+        "externalModelCalls": 0,
+        "realQqCalls": 0
+      }
+    },
+    {
+      "id": "PU-08",
+      "title": "实现FAQ候选、精确直答及语义RAG",
+      "category": "FAQ知识",
+      "priority": "P1",
+      "dependsOn": [
+        "PU-03",
+        "PU-06"
+      ],
+      "scope": [
+        "拟新增FAQ领域模块，复用知识草稿、Pi和ExcelJS",
+        "FAQ维护/导入预检/命中检查页面及shared契约"
+      ],
+      "acceptance": [
+        "标准问、相似问、反例、条件、来源、一份正式答案及版本可维护",
+        "RAG+LLM只生成待审候选，人工发布后才进团队索引",
+        "唯一适用精确匹配才零LLM直答，近似/复杂问题进入三类来源RAG",
+        "导入逐行预检且幂等；反例、冲突和来源失效不能套用答案"
+      ],
+      "checks": [
+        "受影响包typecheck；一组候选授权/直答分支/反例/导入检查；UI构建和一条候选审核路径"
+      ],
+      "acs": [
+        "AC-019",
+        "AC-020",
+        "AC-021",
+        "AC-042",
+        "AC-043",
+        "AC-044",
+        "AC-045"
+      ],
+      "frs": [
+        "FR-014",
+        "FR-015",
+        "FR-016",
+        "FR-035"
+      ],
+      "status": "local_review",
+      "issueNumber": 159,
+      "issueUrl": "https://github.com/IUBOBO/KnowPilot/issues/159",
+      "progress": {
+        "summary": "FAQ候选、导入预检/幂等、精确规则直答、条件/反例及混合RAG；真实模型未验。",
+        "implementationReport": "docs/development/implementation-report.md",
+        "uiAcceptance": "docs/development/ui-acceptance.md",
+        "mainSubmitted": false,
+        "issueClosed": false,
+        "externalModelCalls": 0,
+        "realQqCalls": 0
+      }
+    },
+    {
+      "id": "PU-09",
+      "title": "建立全站视觉、导航和通用组件规范",
+      "category": "前端基础",
+      "priority": "P1",
+      "dependsOn": [
+        "PU-01"
+      ],
+      "scope": [
+        "apps/web/src/Layout、router、theme、CSS及共享组件",
+        "不重建已有业务，不更换React/TS框架"
+      ],
+      "acceptance": [
+        "延续青绿科研工作台，左导航/中问答/按需阅读器保留",
+        "旧路由、权限过滤、亮暗色和密集业务页可用",
+        "窄屏、键盘、焦点与减少动效符合PRD",
+        "先交代表页面让用户走查，再推广布局"
+      ],
+      "checks": [
+        "Web typecheck和build；一组桌面/窄屏代表页面与键盘检查"
+      ],
+      "acs": [
+        "AC-030"
+      ],
+      "frs": [
+        "FR-024"
+      ],
+      "status": "local_review",
+      "issueNumber": 160,
+      "issueUrl": "https://github.com/IUBOBO/KnowPilot/issues/160",
+      "progress": {
+        "summary": "全站导航、课题组切换、知识界面、亮暗/窄屏/键盘/减少动效完成本地检查。",
+        "implementationReport": "docs/development/implementation-report.md",
+        "uiAcceptance": "docs/development/ui-acceptance.md",
+        "mainSubmitted": false,
+        "issueClosed": false,
+        "externalModelCalls": 0,
+        "realQqCalls": 0
+      }
+    },
+    {
+      "id": "PU-10",
+      "title": "接入问答工作台、真实过程与统一阅读器",
+      "category": "问答体验",
+      "priority": "P1",
+      "dependsOn": [
+        "PU-03",
+        "PU-06",
+        "PU-09"
+      ],
+      "scope": [
+        "apps/web/src/pages/ask、证据阅读器与研究主题/记忆界面",
+        "现有AskRunEvent/SSE与后端可信来源回填"
+      ],
+      "acceptance": [
+        "FAQ直答与RAG实际策略可辨，未运行步骤不伪造",
+        "主题/历史/记忆保留私有性和恢复语义",
+        "文档、Wiki、FAQ及依赖来源可读，PDF页码/高亮有可靠降级",
+        "正文宽度、全屏、窄屏和返回焦点不回归"
+      ],
+      "checks": [
+        "受影响包typecheck；Web build；问答→引用→返回一条代表路径，加取消或失败一条"
+      ],
+      "acs": [
+        "AC-023",
+        "AC-025",
+        "AC-031",
+        "AC-032",
+        "AC-044"
+      ],
+      "frs": [
+        "FR-018",
+        "FR-020",
+        "FR-025",
+        "FR-026"
+      ],
+      "status": "local_review",
+      "issueNumber": 161,
+      "issueUrl": "https://github.com/IUBOBO/KnowPilot/issues/161",
+      "progress": {
+        "summary": "工作台、选源、真实过程/降级、授权预览、统一阅读器和历史来源重验；真实LLM未验。",
+        "implementationReport": "docs/development/implementation-report.md",
+        "uiAcceptance": "docs/development/ui-acceptance.md",
+        "mainSubmitted": false,
+        "issueClosed": false,
+        "externalModelCalls": 0,
+        "realQqCalls": 0
+      }
+    },
+    {
+      "id": "PU-11",
+      "title": "统一知识管理、科研业务与管理后台界面",
+      "category": "业务界面",
+      "priority": "P1",
+      "dependsOn": [
+        "PU-02",
+        "PU-07",
+        "PU-08",
+        "PU-09"
+      ],
+      "scope": [
+        "apps/web知识库/主题目录/台账/数据集/人员/成长档案/管理页面",
+        "复用原API与PG repository，不制造平行业务系统"
+      ],
+      "acceptance": [
+        "文档/Wiki/FAQ共用目录和类型筛选，移动不重嵌入",
+        "原上传/导入/预览确认/审计/撤销及角色操作保留",
+        "管理员运维权限不自动获得科研正文",
+        "关闭或停用的旧功能保持原状态"
+      ],
+      "checks": [
+        "Web typecheck/build；按实际改动页面分批抽查其主路径，最终一轮角色与路由回归"
+      ],
+      "acs": [
+        "AC-017",
+        "AC-020",
+        "AC-030",
+        "AC-033",
+        "AC-034",
+        "AC-038"
+      ],
+      "frs": [
+        "FR-013",
+        "FR-015",
+        "FR-024",
+        "FR-027",
+        "FR-028",
+        "FR-032"
+      ],
+      "status": "local_review",
+      "issueNumber": 162,
+      "issueUrl": "https://github.com/IUBOBO/KnowPilot/issues/162",
+      "progress": {
+        "summary": "知识库/提案/任务/目录/成员/组级知识模型限额，32个原入口读取无500；完整CRUD矩阵待人工。",
+        "implementationReport": "docs/development/implementation-report.md",
+        "uiAcceptance": "docs/development/ui-acceptance.md",
+        "mainSubmitted": false,
+        "issueClosed": false,
+        "externalModelCalls": 0,
+        "realQqCalls": 0
+      }
+    },
+    {
+      "id": "PU-12",
+      "title": "接入QQ官方私聊及群内@知识问答",
+      "category": "QQ集成",
+      "priority": "P1",
+      "dependsOn": [
+        "PU-03",
+        "PU-06",
+        "PU-08"
+      ],
+      "scope": [
+        "拟新增apps/server/src/im/qq与渠道管理UI",
+        "事件收件/投递幂等、账号绑定和群资料范围"
+      ],
+      "acceptance": [
+        "官方API v2 Webhook按raw body验签并持久去重",
+        "稳定平台身份绑定，不按昵称授权",
+        "私聊/群复用同一问答服务；群不携带个人记忆，只允许范围交集",
+        "发送前重验权限和窗口；未知结果不盲重发；短答和站内鉴权回链准确"
+      ],
+      "checks": [
+        "受影响包typecheck；本地回调/签名/重投/群范围模拟检查；获账号和投递授权后一次沙箱闭环"
+      ],
+      "acs": [
+        "AC-026",
+        "AC-027",
+        "AC-028",
+        "AC-029"
+      ],
+      "frs": [
+        "FR-021",
+        "FR-022",
+        "FR-023",
+        "FR-035"
+      ],
+      "status": "local_review",
+      "issueNumber": 163,
+      "issueUrl": "https://github.com/IUBOBO/KnowPilot/issues/163",
+      "progress": {
+        "summary": "官方QQ回调/握手签名、去重、双步绑定、群范围、发送前重验和未知不重发；仅合成检查，真实QQ未配置。",
+        "implementationReport": "docs/development/implementation-report.md",
+        "uiAcceptance": "docs/development/ui-acceptance.md",
+        "mainSubmitted": false,
+        "issueClosed": false,
+        "externalModelCalls": 0,
+        "realQqCalls": 0
+      }
+    },
+    {
+      "id": "PU-13",
+      "title": "完善持续运行、协调备份与正式迁移回退",
+      "category": "部署运维",
+      "priority": "P0",
+      "dependsOn": [
+        "PU-02",
+        "PU-03",
+        "PU-04",
+        "PU-05"
+      ],
+      "scope": [
+        "按需新增deploy配置及复用scripts/research-backup",
+        "PG/原件/Durable/Qdrant协调清单、版本与任务游标"
+      ],
+      "acceptance": [
+        "组件健康、进程重启和研究单写归属可观察",
+        "在新目录恢复并核对全部租户数据、原件和运行映射",
+        "正式切换只有一个写入源，旧库保留；回退保存上线后增量",
+        "记录实测RPO/RTO和主机限制，单机不宣称HA"
+      ],
+      "checks": [
+        "备份恢复和增量回退各一条演练，附必要数据库完整性/原件哈希；不重复全量业务检查"
+      ],
+      "acs": [
+        "AC-035",
+        "AC-036",
+        "AC-040",
+        "AC-041"
+      ],
+      "frs": [
+        "FR-029",
+        "FR-030",
+        "FR-034",
+        "FR-036"
+      ],
+      "status": "local_review",
+      "issueNumber": 164,
+      "issueUrl": "https://github.com/IUBOBO/KnowPilot/issues/164",
+      "progress": {
+        "summary": "原生本地启停、协调联合检查点、145表/60文件/1Durable/2集合隔离恢复及增量保存通过；生产容器未运行。",
+        "implementationReport": "docs/development/implementation-report.md",
+        "uiAcceptance": "docs/development/ui-acceptance.md",
+        "mainSubmitted": false,
+        "issueClosed": false,
+        "externalModelCalls": 0,
+        "realQqCalls": 0
+      }
+    },
+    {
+      "id": "PU-14",
+      "title": "汇总45项验收与灰度发布审查",
+      "category": "验收交付",
+      "priority": "P0",
+      "dependsOn": [
+        "PU-07",
+        "PU-08",
+        "PU-10",
+        "PU-11",
+        "PU-12",
+        "PU-13"
+      ],
+      "scope": [
+        "复用eval及已有针对性检查，docs/issues验收结果与tmp真实证据",
+        "本实验室灰度发布资料和下一轮未完成项"
+      ],
+      "acceptance": [
+        "每项AC有真实结果或明确NOT_RUN，不用mock替代语义/真实渠道质量",
+        "三类正式来源联合检索、引用支持、撤权、预算、取消和恢复可追溯",
+        "同口径数据集比较召回/排序/上下文/引用/答案，不杜撰提升",
+        "交付可审查的本地差异与上线/回退说明，由用户明确确认后才提交main或部署"
+      ],
+      "checks": [
+        "复用前序已通过证据，只补集成缺口；版本/实现变化才重跑受影响项；模型测试需资料与预算授权"
+      ],
+      "acs": [
+        "AC-001",
+        "AC-002",
+        "AC-003",
+        "AC-004",
+        "AC-005",
+        "AC-006",
+        "AC-007",
+        "AC-008",
+        "AC-009",
+        "AC-010",
+        "AC-011",
+        "AC-012",
+        "AC-013",
+        "AC-014",
+        "AC-015",
+        "AC-016",
+        "AC-017",
+        "AC-018",
+        "AC-019",
+        "AC-020",
+        "AC-021",
+        "AC-022",
+        "AC-023",
+        "AC-024",
+        "AC-025",
+        "AC-026",
+        "AC-027",
+        "AC-028",
+        "AC-029",
+        "AC-030",
+        "AC-031",
+        "AC-032",
+        "AC-033",
+        "AC-034",
+        "AC-035",
+        "AC-036",
+        "AC-037",
+        "AC-038",
+        "AC-039",
+        "AC-040",
+        "AC-041",
+        "AC-042",
+        "AC-043",
+        "AC-044",
+        "AC-045"
+      ],
+      "frs": [
+        "FR-031",
+        "FR-033",
+        "FR-035"
+      ],
+      "status": "local_review",
+      "issueNumber": 165,
+      "issueUrl": "https://github.com/IUBOBO/KnowPilot/issues/165",
+      "progress": {
+        "summary": "45项状态矩阵、五维本地检索报告、模拟三类综合链及浏览器/恢复证据汇总；等待用户界面验收，真实模型/QQ/生产NOT_RUN。",
+        "implementationReport": "docs/development/implementation-report.md",
+        "uiAcceptance": "docs/development/ui-acceptance.md",
+        "mainSubmitted": false,
+        "issueClosed": false,
+        "externalModelCalls": 0,
+        "realQqCalls": 0
+      }
+    }
+  ],
+  "updatedAt": "2026-12-06"
+}

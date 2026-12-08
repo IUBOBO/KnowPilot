@@ -25,6 +25,8 @@ import type { Db } from '../db/index.ts';
 import { loadChunkEvidenceRows, parseSectionPath } from '../documents/repo.ts';
 import { expandSectionEvidence, loadNeighborChunks, type NeighborContext } from '../documents/search.ts';
 import { retrieveDocumentPage } from '../retrieval/service.ts';
+import { PgDatabase } from '../db/pg-database.ts';
+import { retrieveResearchKnowledge, readResearchKnowledge } from './knowledge-retrieval.ts';
 import {
   MAX_RETRIEVAL_CONTEXT_CHARS,
   selectContextWindows,
@@ -110,12 +112,12 @@ const SubmitAnswerParams = Type.Object({
       quote: Type.String({
         description:
           '从该证据原文里逐字复制的支撑片段（至少 8 个字，不含空白；允许空白差异，不允许改字或拼接）。' +
-          '只对文档证据需要；台账、数据集、分区记录由服务端填内容，不必提供。',
+          '文档、Wiki 和 FAQ 文本证据都需要；台账、数据集、分区记录由服务端填内容，不必提供。',
       }),
     }),
     {
       description:
-        '逐条引用摘录。正文里每引用一条**文档**证据，这里就要有一条对应的 evidence_id + quote；' +
+        '逐条引用摘录。正文里每引用一条文档、Wiki 或 FAQ 文本证据，这里就要有一条对应的 evidence_id + quote；' +
         '没有对应摘录的文档引用会被服务端剔除。确实没有引用时传空数组。',
     },
   ),
@@ -224,6 +226,7 @@ export interface RetrieveDetails extends QueryDetails {
   sectionEvidenceChunkIds?: readonly string[];
   /** 检索本身的说明（降级提示等），没有则不出现 */
   notice?: string;
+  rag?: {profileVersion:string;coverage:import('@knowpilot/shared').EvidenceCoverage;tokens:number;countType:'estimated';diagnostics?:import('@knowpilot/shared').RagDiagnostics;nextCursor?:string;sections?:{id:string;title:string}[]};
 }
 
 export interface RetrieveToolDeps {
@@ -231,12 +234,14 @@ export interface RetrieveToolDeps {
   config: AppConfig;
   pool: EvidencePool;
   documentId?: string;
-  validateScope?: () => ReadonlySet<string>;
+  validateScope?: () => ReadonlySet<string> | Promise<ReadonlySet<string>>;
   /**
    * 本次运行共享的可见证据预算。省略时按单次上限独立计算（便于验证脚本直接调工具）。
    * 预算耗尽后不再把新证据渲染给模型 —— 已有证据仍可引用，不把整次问答判失败。
    */
   contextBudget?: EvidenceContextBudget;
+  ragState?: import('../retrieval/run-state.ts').RagRunState;
+  signal?: AbortSignal;
 }
 
 /**
@@ -253,11 +258,12 @@ export function createRetrieveTool(deps: RetrieveToolDeps): AgentTool<typeof Ret
     name: RETRIEVE_TOOL,
     label: '检索实验室资料',
     description:
-      '在实验室资料库里检索。返回带证据号（[E1]、[E2]…）的原文片段。' +
+      '同时检索实验室 FAQ、Wiki 和原始文档，综合分析适用条件和冲突。返回带证据号（[E1]、[E2]…）的原文片段。' +
       '回答里的每个事实性结论都必须引用这里返回的证据号。',
     parameters: RetrieveParams,
-    execute: async (_toolCallId, params): Promise<AgentToolResult<RetrieveDetails>> => {
-      const documentIds = deps.validateScope?.();
+    execute: async (_toolCallId, params, signal): Promise<AgentToolResult<RetrieveDetails>> => {
+      if (deps.db instanceof PgDatabase) return retrieveResearchKnowledge(deps, params, signal?{signal}:{});
+      const documentIds = await deps.validateScope?.();
       const mode: SearchMode = params.mode ?? 'hybrid';
       const limit = params.limit ?? DEFAULT_LIMIT;
       const material: Material | undefined = params.material;
@@ -301,11 +307,11 @@ export function createRetrieveTool(deps: RetrieveToolDeps): AgentTool<typeof Ret
         },
       }, undefined, documentIds === undefined ? undefined : [...documentIds]);
 
-      const confirmed = deps.validateScope?.();
+      const confirmed = await deps.validateScope?.();
       const hits = result.hits.filter((hit) => confirmed === undefined || confirmed.has(hit.documentId));
       const originalIds = new Set(hits.map((hit) => hit.chunkId));
-      const evidenceHits = expandSectionEvidence(deps.db, hits, params.query);
-      const sources = loadChunkEvidenceRows(deps.db, evidenceHits.map((hit) => hit.chunkId));
+      const evidenceHits = (await expandSectionEvidence(deps.db, hits, params.query));
+      const sources = (await loadChunkEvidenceRows(deps.db, evidenceHits.map((hit) => hit.chunkId)));
 
       // 先做候选表（原文 + 来源），再让预算器决定这次展示哪几段。
       // 没被选中的**不加入证据池**：否则 Trace 的 retrievalHits 会把
@@ -342,7 +348,7 @@ export function createRetrieveTool(deps: RetrieveToolDeps): AgentTool<typeof Ret
         );
 
       let selected = selectWithBudget(callBudget);
-      const neighbors = loadNeighborChunks(deps.db, evidenceHits);
+      const neighbors = (await loadNeighborChunks(deps.db, evidenceHits));
       const contextsFor = (hit: SearchHit): readonly NeighborContext[] =>
         neighbors.get(hit.chunkId) ?? [];
 
@@ -556,6 +562,8 @@ const ReadPaperParams = Type.Object({
   from: Type.Optional(Type.Integer({ minimum: 0, description: 'full 首批从 0 开始，后续使用工具返回的下一批位置。' })),
 });
 
+export type ReadPaperArgs = Static<typeof ReadPaperParams>;
+
 export function createReadPaperTool(deps: RetrieveToolDeps): AgentTool<typeof ReadPaperParams, QueryDetails> {
   return {
     name: READ_PAPER_TOOL,
@@ -564,8 +572,9 @@ export function createReadPaperTool(deps: RetrieveToolDeps): AgentTool<typeof Re
     parameters: ReadPaperParams,
     execute: async (toolCallId, params, signal) => {
       const anchor = deps.pool.get(params.evidence_id);
+      if (anchor?.kind === 'knowledge') return readResearchKnowledge(deps, params, signal);
       if (anchor?.kind !== 'document') throw new Error('请先检索目标论文，提供它的证据号。');
-      const documentIds = deps.validateScope?.();
+      const documentIds = await deps.validateScope?.();
       if (documentIds !== undefined && !documentIds.has(anchor.documentId)) {
         throw new Error('该文档不在当前选定资料中。');
       }
@@ -576,11 +585,11 @@ export function createReadPaperTool(deps: RetrieveToolDeps): AgentTool<typeof Re
       }
 
       const from = params.from ?? 0;
-      const rows = deps.db.prepare(
+      const rows = (await deps.db.prepare(
         `SELECT c.id, c.ordinal, c.text, c.page, c.section_path, d.index_version
            FROM doc_chunks c JOIN documents d ON d.id = c.doc_id
           WHERE c.doc_id = ? AND c.ordinal >= ? ORDER BY c.ordinal LIMIT 13`,
-      ).all(anchor.documentId, from) as unknown as {
+      ).all(anchor.documentId, from)) as unknown as {
         id: string; ordinal: number; text: string; page: number | null; section_path: string | null; index_version: number;
       }[];
       if (rows.length === 0 || String(rows[0]!.index_version) !== anchor.sourceVersion) {

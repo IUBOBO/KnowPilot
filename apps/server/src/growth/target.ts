@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import type { ModelTarget } from '@knowpilot/shared';
 import type { KnowledgeDeps } from '../knowledge/generate.ts';
 import { resolveModelSettings } from '../agent/model-config.ts';
-export function modelTarget(d: KnowledgeDeps): ModelTarget {
-  const m = resolveModelSettings(d.db, d.config);
+export async function modelTarget(d: KnowledgeDeps): Promise<ModelTarget> {
+  const m = (await resolveModelSettings(d.db, d.config));
   const endpointKey = createHash('sha256').update(m.baseUrl).digest('hex');
   try {
     return {

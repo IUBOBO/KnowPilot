@@ -21,9 +21,9 @@ export const meetingNotificationPermissions=[
 export function registerMeetingNotificationRoutes(
   app:Hono<Env>,db:Db,readObject:(c:Context<Env>)=>Promise<Record<string,unknown>>,
 ): void {
-  app.get(base,c=>c.json(readInbox(db,c.get('user')!.id,c.req.query('before')),200,privateHeaders));
-  app.get(base+'/unread',c=>c.json({unread:countUnread(db,c.get('user')!.id)},200,privateHeaders));
-  app.get(preferences,c=>c.json(preferenceFor(db,c.get('user')!.id),200,privateHeaders));
-  app.put(preferences,async c=>c.json(savePreferences(db,c.get('user')!.id,await readObject(c))));
-  app.post(read,c=>c.json(markNotificationRead(db,c.get('user')!.id,c.req.param('id')!,Date.now())));
+  app.get(base,async c=>c.json((await readInbox(db,c.get('user')!.id,c.req.query('before'))),200,privateHeaders));
+  app.get(base+'/unread',async c=>c.json({unread:(await countUnread(db,c.get('user')!.id))},200,privateHeaders));
+  app.get(preferences,async c=>c.json((await preferenceFor(db,c.get('user')!.id)),200,privateHeaders));
+  app.put(preferences,async c=>c.json((await savePreferences(db,c.get('user')!.id,await readObject(c)))));
+  app.post(read,async c=>c.json((await markNotificationRead(db,c.get('user')!.id,c.req.param('id')!,Date.now()))));
 }

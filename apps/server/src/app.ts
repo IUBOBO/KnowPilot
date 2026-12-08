@@ -1,3 +1,16 @@
+import {parseRagConsent,type RagConsent} from './retrieval/admission.ts';
+import {beginAnalysisTurn,finishAnalysisTurn,finishResumedAnalysis} from './chat/analysis-turns.ts';
+import {documentRoutesV3} from './documents/routes-v3.ts';
+import { withWriteTransaction } from './db/index.ts';
+import { PgDatabase } from './db/pg-database.ts';
+import { PgWorkspaceAccessStore } from './workspaces/postgres-store.ts';
+import { resolveWorkspaceContext } from './workspaces/context.ts';
+import { workspaceRoutes } from './workspaces/routes.ts';
+import { knowledgeRoutes } from './knowledge/routes-v2.ts';
+import {readDocumentOriginal} from './documents/original.ts';
+import {documentPreviewPdf} from './documents/office-preview.ts';
+import {qqWebhook,qqManagement} from './im/qq/routes.ts';
+import {maintenanceRequested,maintenanceState} from './operations/maintenance.ts';
 import { registerResearchRoutes } from './research/routes.ts';
 import { admitRun, runFor, topicFor } from './research/repo.ts';
 import { researchRuntime } from './research/runtime.ts';
@@ -456,7 +469,7 @@ export type Env = {
   };
 };
 
-export function createApp(deps: AppDeps): Hono<Env> {
+export async function createApp(deps: AppDeps): Promise<Hono<Env>> {
   const app = new Hono<Env>();
   // 向量模型标识在整个进程生命周期内不变，算一次即可。
   // 它要传给所有读写 documents 的函数 —— 摘要里要显示"这份文档有多少块建了向量"，
@@ -480,6 +493,17 @@ export function createApp(deps: AppDeps): Hono<Env> {
     );
   });
 
+  app.use('/api/*',async(c,next)=>{
+    if(maintenanceRequested(deps.config.repoRoot))throw new AppError('upstream_unavailable','正在生成一致性备份，暂时停止接收新请求，请稍后重试。');
+    const state=maintenanceState(deps.config.repoRoot);state.activeRequests++;
+    try{await next();}finally{state.activeRequests--;}
+  });
+  app.get('/health/ready',async c=>{
+    let databaseReady=true,searchReady=true;
+    if(deps.db instanceof PgDatabase){try{await deps.db.postgres.query('SELECT 1');}catch{databaseReady=false;}try{const response=await fetch((process.env['QDRANT_URL']??'http://127.0.0.1:16333')+'/readyz',{signal:AbortSignal.timeout(1500)});searchReady=response.ok;}catch{searchReady=false;}}
+    const maintenance=maintenanceState(deps.config.repoRoot).phase;
+    return c.json({databaseReady,searchReady,maintenance,ready:databaseReady&&maintenance==='running'},databaseReady&&maintenance==='running'?200:503);
+  });
   // ── 会话解析 ───────────────────────────────────────────────
   //
   // 【为什么不抛 401，而是把 user 存成 null】登录页与 /health 必须在
@@ -496,14 +520,14 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const resolved =
       raw === undefined || raw === ''
         ? null
-        : resolveSession(deps.db, raw, now, deps.config.sessionIdleDays);
+        : (await resolveSession(deps.db, raw, now, deps.config.sessionIdleDays));
 
     c.set('user', resolved?.user ?? null);
 
     // 续期：只在"距上次活动超过 5 分钟"时才写库。
     // 一次页面加载会打十几个接口，每个都 UPDATE 一行的代价见 session.ts 的注释。
     if (resolved !== null && now.getTime() - new Date(resolved.lastSeenAt).getTime() > TOUCH_INTERVAL_MS) {
-      touchLoginSession(deps.db, resolved.tokenHash, now);
+      (await touchLoginSession(deps.db, resolved.tokenHash, now));
     }
 
     await next();
@@ -528,6 +552,19 @@ export function createApp(deps: AppDeps): Hono<Env> {
   //     没有 handler    → ['ALL /api/v1/*']   ← 只有中间件自己
   //   后者要放行给 notFound —— 否则"访问一个不存在的接口"会变成 403，
   //   而 403 会让调用方以为"这个接口存在，只是我没权限"，去查权限。
+  app.use('/api/*', async (c, next) => {
+    const user=c.get('user');
+    if(!(deps.db instanceof PgDatabase)||!user||['/api/v1/auth/login','/api/v1/auth/logout'].includes(c.req.path))return next();
+    const pg=deps.db.postgres;
+    if(c.req.path==='/api/v2/workspaces'||c.req.path==='/api/v1/auth/me'&&!c.req.header('x-knowpilot-workspace'))return pg.withSession(user,()=>next());
+    return pg.withSession(user,async()=>{
+      const workspaceId=c.req.header('x-knowpilot-workspace')??(/^\/api\/v2\/sources\/[^/]+\/original$/.test(c.req.path)?c.req.query('workspace'):undefined);
+      const context=await resolveWorkspaceContext(user,workspaceId?{workspaceId}:{},new PgWorkspaceAccessStore(pg));
+      c.set('user',{...user,role:context.role});
+      return pg.withIdentity(context,()=>next());
+    });
+  });
+
   app.use('/api/v1/*', async (c, next) => {
     const matched = c.req.matchedRoutes;
     const target = matched[matched.length - 1];
@@ -556,7 +593,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
     if (user === null) {
       throw new AppError('unauthenticated', '请先登录。');
     }
-    if (rule !== 'authenticated' && !hasPermission(user.role, rule)) {
+    if ((rule==='users.manage'||rule==='system.config') && deps.db instanceof PgDatabase && (await findUserById(deps.db,user.id))?.role!=='admin') throw new AppError('permission_denied','此操作仅限平台账号管理员。');
+    if (rule !== 'authenticated' && !hasPermission(user.role, rule) && !(deps.db instanceof PgDatabase&&(rule==='users.manage'||rule==='system.config'))) {
       throw new AppError(
         'permission_denied',
         `当前账号（${user.role}）没有执行这个操作的权限。`,
@@ -565,6 +603,12 @@ export function createApp(deps: AppDeps): Hono<Env> {
 
     await next();
   });
+
+  app.route('/api/v2',workspaceRoutes(deps.db));
+  app.route('/api/v2',knowledgeRoutes(deps.db,deps.config,deps.models));
+  app.route('/api/v3',documentRoutesV3(deps.db,deps.config));
+  app.route('/api/v2',qqManagement(deps.db,deps.config));
+  app.route('/api/qq',qqWebhook(deps.db,deps.config));
 
   // 登录失败的限流器。**每个 app 实例一个** —— 验证脚本各自建临时 app，
   // 互相之间不会把对方的计数带过来。
@@ -596,7 +640,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     // 不限流的话登录接口本身就是一个廉价的 CPU DoS 放大器。
     loginLimiter.check(ip, username.trim().toLowerCase(), nowMs);
 
-    const row = findByUsername(deps.db, username);
+    const row = (await findByUsername(deps.db, username));
     // 【为什么用户不存在也要算一次哈希】见 password.ts 里 getDummyHash 的注释：
     // 直接 return 会让"用户不存在"比"密码错"快两个数量级，攻击者靠响应
     // 时间就能把用户名枚举出来。这里用同一个出口，两条路径耗时相当。
@@ -612,14 +656,14 @@ export function createApp(deps: AppDeps): Hono<Env> {
 
     loginLimiter.recordSuccess(ip, username.trim().toLowerCase());
 
-    const { token, expiresAt } = createSession(deps.db, {
+    const { token, expiresAt } = (await createSession(deps.db, {
       userId: row.id,
       now,
       idleDays: deps.config.sessionIdleDays,
       maxDays: deps.config.sessionMaxDays,
       ip,
       userAgent: c.req.header('user-agent') ?? null,
-    });
+    }));
 
     // 【httpOnly】前端不读它（也不需要读）：一条能被 JS 读到的会话 token，
     //   等于把"XSS 能做什么"从"改页面"升级成"拿到完整账号"。
@@ -647,9 +691,9 @@ export function createApp(deps: AppDeps): Hono<Env> {
    *   结果。已经满足了这个结果还回一个错误，只会让前端多写一段
    *   "其实这次失败不用管"的特殊分支 —— 而那种分支最后总会有人删掉它。
    */
-  app.post('/api/v1/auth/logout', (c) => {
+  app.post('/api/v1/auth/logout', async (c) => {
     const raw = getCookie(c, SESSION_COOKIE);
-    const loggedOut = raw !== undefined && raw !== '' ? deleteSession(deps.db, raw) : false;
+    const loggedOut = raw !== undefined && raw !== '' ? (await deleteSession(deps.db, raw)) : false;
     // 无条件清 cookie：库里删没删掉是一回事，浏览器手里那份必须没了。
     deleteCookie(c, SESSION_COOKIE, { path: '/' });
     return c.json({ loggedOut } satisfies LogoutResponse);
@@ -663,14 +707,18 @@ export function createApp(deps: AppDeps): Hono<Env> {
    *   所以可以放心把它交给浏览器 —— 它泄露的只是"我这个角色能做什么"，
    *   而那本来就是这个人自己知道的事。
    */
-  app.get('/api/v1/auth/me', (c) => {
+  app.get('/api/v1/auth/me', async(c) => {
     const user = c.get('user');
     if (user === null) {
       // 走到这里说明闸门放行了但 user 是 null —— 只可能是本路由被误标成了
       // `public`。如实报 401，而不是编一个假用户出来。
       throw new AppError('unauthenticated', '请先登录。');
     }
-    return c.json({ user, permissions: permissionsOf(user.role) } satisfies MeResponse);
+    const globalAdmin = deps.db instanceof PgDatabase
+      ? (await findUserById(deps.db, user.id))?.role === 'admin'
+      : user.role === 'admin';
+    const permissions=globalAdmin?[...new Set([...permissionsOf(user.role),'users.manage' as const,'system.config' as const])]:permissionsOf(user.role).filter(p=>p!=='users.manage'&&p!=='system.config');
+    return c.json({ user, permissions } satisfies MeResponse);
   });
 
   // ── 「我的」（阶段 4B）─────────────────────────────────────
@@ -684,27 +732,27 @@ export function createApp(deps: AppDeps): Hono<Env> {
   //   三条 LIMIT 5 的查询是瞬时的；缓存只会引入"什么时候该失效"这个新问题。
   const ME_LIMIT = 5;
 
-  app.get('/api/v1/me/overview', (c) => {
+  app.get('/api/v1/me/overview', async (c) => {
     const user = c.get('user');
     if (user === null) {
       // 闸门给了 `authenticated`，正常到不了这里。如实报 401，不编一个用户出来。
       throw new AppError('unauthenticated', '请先登录。');
     }
     const body: MeOverviewResponse = {
-      submissions: listSubmissionsByUser(deps.db, user.id, ME_LIMIT),
-      documents: listDocumentsByUploader(deps.db, user.id, ME_LIMIT, model),
-      askRecords: listAskRecordsByUser(deps.db, user.id, ME_LIMIT),
+      submissions: (await listSubmissionsByUser(deps.db, user.id, ME_LIMIT)),
+      documents: (await listDocumentsByUploader(deps.db, user.id, ME_LIMIT, model)),
+      askRecords: (await listAskRecordsByUser(deps.db, user.id, ME_LIMIT)),
       // 阶段 6：挂在我投稿上的待办。严格 `owner_id = 我`，含 open 与 dismissed
       // （首页要能显示"这条我忽略过了"，否则用户会以为没点成功）。上限同 ME_LIMIT。
-      patrolTasks: listTasksByOwner(deps.db, user.id, ME_LIMIT),
+      patrolTasks: (await listTasksByOwner(deps.db, user.id, ME_LIMIT)),
       // O14：首页「今日工作台」。后两项跟着权限点走 —— 没有权限时 repo 不查、
       // 返回 null，界面如实说明"无权查看"，不用 0 冒充"没有待办"。
-      pending: pendingForUser(deps.db, user.id, {
+      pending: (await pendingForUser(deps.db, user.id, {
         canSubmitKnowledge: hasPermission(user.role, 'knowledge.submit'),
         canUpload: hasPermission(user.role, 'material.upload'),
-      }),
+      })),
       knowledge: hasPermission(user.role, 'knowledge.read')
-        ? knowledgeSummary(deps.db, model)
+        ? (await knowledgeSummary(deps.db, model))
         : null,
     };
     return c.json(body);
@@ -717,12 +765,12 @@ export function createApp(deps: AppDeps): Hono<Env> {
    *   带回，让界面写明"统计自上线以来"。按天/按月的分组留给阶段 6 的用量治理
    *   —— 那需要先和用户定"按什么粒度看"，现在猜一个只会做出没人看的图表。
    */
-  app.get('/api/v1/me/usage', (c) => {
+  app.get('/api/v1/me/usage', async (c) => {
     const user = c.get('user');
     if (user === null) {
       throw new AppError('unauthenticated', '请先登录。');
     }
-    const totals = sumUsageForUser(deps.db, user.id);
+    const totals = (await sumUsageForUser(deps.db, user.id));
     const body: MeUsageResponse = {
       totals: {
         calls: totals.calls,
@@ -746,13 +794,13 @@ export function createApp(deps: AppDeps): Hono<Env> {
   //   `patrol.manage` 的巡检员会被 403，而他明明在侧栏看得见这一页。
   //   所以闸门只要求登录，真正的边界落在下面三块各自的权限上：
   //   没有的那块**返回 null，而且在 repo 里根本不查**（不是查出来再丢掉）。
-  app.get('/api/v1/admin/overview', (c) => {
+  app.get('/api/v1/admin/overview', async (c) => {
     const user = c.get('user');
     if (user === null) {
       // 闸门给了 `authenticated`，正常到不了这里。如实报 401，不编一个用户出来。
       throw new AppError('unauthenticated', '请先登录。');
     }
-    const body = adminOverview(
+    const body = (await adminOverview(
       deps.db,
       model,
       {
@@ -761,7 +809,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
         canReadActivity: hasPermission(user.role, 'askRecord.read.all'),
       },
       new Date(),
-    );
+    ));
     return c.json(body);
   });
 
@@ -773,8 +821,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
   //   管理端之外的操作（改完就没人再有 users.manage，连改回来都做不到，
   //   只能去改库）。这一条在下面两处拦：PATCH 里改自己的 role / status。
   //   不禁用别人的理由在 shared/users.ts 里：三人以上时那是正常操作。
-  app.get('/api/v1/users', (c) => {
-    return c.json({ items: listUsers(deps.db) } satisfies ListUsersResponse);
+  app.get('/api/v1/users', async (c) => {
+    return c.json({ items: (await listUsers(deps.db)) } satisfies ListUsersResponse);
   });
 
   app.post('/api/v1/users', async (c) => {
@@ -785,7 +833,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
 
     // 唯一性先查一次，给出人话的报错；唯一索引是最后一道保险，
     // 它的报错（UNIQUE constraint failed）不适合直接给用户看。
-    if (findByUsername(deps.db, username) !== undefined) {
+    if ((await findByUsername(deps.db, username)) !== undefined) {
       throw new AppError(
         'invalid_argument',
         `用户名「${normalizeUsername(username)}」已经被占用（用户名不区分大小写）。`,
@@ -795,7 +843,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
 
     const displayName = typeof body['displayName'] === 'string' ? body['displayName'].trim() : '';
 
-    const id = await insertUser(
+    const id = await withWriteTransaction(deps.db,async()=>{
+      const createdId = await insertUser(
       deps.db,
       username,
       {
@@ -811,8 +860,11 @@ export function createApp(deps: AppDeps): Hono<Env> {
       },
       new Date(),
     );
+      if(deps.db instanceof PgDatabase&&deps.db.postgres.identity()?.role==='admin')await deps.db.postgres.query('SELECT knowpilot.add_member($1,$2)',[createdId,role]);
+      return createdId;
+    });
 
-    const created = findUserById(deps.db, id);
+    const created = (await findUserById(deps.db, id));
     if (created === undefined) {
       throw new AppError('internal', '账号建出来了却读不到，请把请求 ID 报给管理员。');
     }
@@ -824,7 +876,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const actor = c.get('user');
     const body = await readJsonObject(c);
 
-    const target = findUserById(deps.db, id);
+    const target = (await findUserById(deps.db, id));
     if (target === undefined) {
       throw new AppError('not_found', '没有这个账号。');
     }
@@ -834,7 +886,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     if (body['username'] !== undefined) {
       const username = normalizeUsername(readUsername(body['username']));
       // 与建号同一条人话报错。唯一索引是最后一道保险，但它的报错不适合给用户看。
-      if (username !== target.username && findByUsername(deps.db, username) !== undefined) {
+      if (username !== target.username && (await findByUsername(deps.db, username)) !== undefined) {
         throw new AppError(
           'invalid_argument',
           `用户名「${username}」已经被占用（用户名不区分大小写）。`,
@@ -881,7 +933,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
 
     let updated;
     try {
-      updated = updateUser(deps.db, id, patch, new Date());
+      updated = (await updateUser(deps.db, id, patch, new Date()));
     } catch (err) {
       // 两个管理员同时改成同一个名字时，预检查都会通过，最后靠唯一索引挡住。
       // 把 SQLite 的英文约束错误翻成人话，而不是冒成 500。
@@ -907,7 +959,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     // 下一次请求就是新角色，踢掉只会让人莫名其妙掉线（见 shared/users.ts）。
     let sessionsRevoked = 0;
     if (patch.status === 'disabled') {
-      sessionsRevoked = deleteUserSessions(deps.db, id);
+      sessionsRevoked = (await deleteUserSessions(deps.db, id));
     }
 
     return c.json({ user: updated, sessionsRevoked } satisfies UpdateUserResponse);
@@ -915,7 +967,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
 
   app.post('/api/v1/users/:id/password', async (c) => {
     const id = c.req.param('id');
-    const target = findUserById(deps.db, id);
+    const target = (await findUserById(deps.db, id));
     if (target === undefined) {
       throw new AppError('not_found', '没有这个账号。');
     }
@@ -927,7 +979,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     // ★ 改密码必须踢掉这个人的全部会话：会话里不带密码，不踢的话
     //   他手里（或攻击者手里）的旧 token 照样能用到过期为止，
     //   "重置了密码"就成了一件没发生的事。
-    const sessionsRevoked = deleteUserSessions(deps.db, id);
+    const sessionsRevoked = (await deleteUserSessions(deps.db, id));
 
     return c.json({
       username: target.username,
@@ -955,8 +1007,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
   //
   // 【读为什么不再回显表里的值】见 admin/config.ts 的模块注释：它把"改过什么"
   // 与"现在生效的是什么"分成两块返回，且**按键名形状掩码**，密钥永不出门。
-  app.get('/api/v1/system-config', (c) => {
-    return c.json(systemConfigView(deps.db, deps.config, deps.models) satisfies SystemConfigResponse);
+  app.get('/api/v1/system-config', async (c) => {
+    return c.json((await systemConfigView(deps.db, deps.config, deps.models)) satisfies SystemConfigResponse);
   });
 
   // 改配置。PATCH 语义：只传要改的项，不出现的键一律不动
@@ -974,14 +1026,14 @@ export function createApp(deps: AppDeps): Hono<Env> {
       throw new AppError('internal', '当前请求没有登录用户，无法记录配置修改人。');
     }
     return c.json(
-      applySystemConfigUpdate(
+      (await applySystemConfigUpdate(
         deps.db,
         deps.config,
         deps.models,
         writes,
         actor.id,
         new Date(),
-      ) satisfies SystemConfigResponse,
+      )) satisfies SystemConfigResponse,
     );
   });
 
@@ -1070,43 +1122,43 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const { document, duplicated } = body;
     if (duplicated && document.status === 'ready' && document.firstChunkId !== null) {
       const chunkId = document.firstChunkId;
-      suggestQuietly(() => recordDocumentDiscovery(deps.db, uploader, document.id, chunkId, document.indexVersion));
+      (await suggestQuietly(async () => (await recordDocumentDiscovery(deps.db, uploader, document.id, chunkId, document.indexVersion))));
     }
     return c.json(body, duplicated ? 200 : 201);
   });
 
-  app.get('/api/v1/document-ingest-jobs', (c) => {
+  app.get('/api/v1/document-ingest-jobs', async (c) => {
     c.header('Cache-Control', 'private, no-store');
-    return c.json({ items: listDocumentIngestJobs(deps.db, c.get('user')!.id) } satisfies ListDocumentIngestJobsResponse);
+    return c.json({ items: (await listDocumentIngestJobs(deps.db, c.get('user')!.id)) } satisfies ListDocumentIngestJobsResponse);
   });
 
-  app.get('/api/v1/document-ingest-jobs/:id', (c) => {
+  app.get('/api/v1/document-ingest-jobs/:id', async (c) => {
     c.header('Cache-Control', 'private, no-store');
-    return c.json(getDocumentIngestJob(deps.db, c.get('user')!.id, c.req.param('id')));
+    return c.json((await getDocumentIngestJob(deps.db, c.get('user')!.id, c.req.param('id'))));
   });
 
-  app.post('/api/v1/document-ingest-jobs/:id/retry', (c) => {
-    return c.json(retryDocumentIngestJob(deps.db, c.get('user')!.id, c.req.param('id')));
+  app.post('/api/v1/document-ingest-jobs/:id/retry', async (c) => {
+    return c.json((await retryDocumentIngestJob(deps.db, c.get('user')!.id, c.req.param('id'))));
   });
 
   // ── 文档列表（阶段 1）──────────────────────────────────────
-  app.get('/api/v1/documents', (c) => {
+  app.get('/api/v1/documents', async (c) => {
     const limit = parseLimit(c.req.query('limit'), 200, 500);
     const body: ListDocumentsResponse = {
-      items: listDocuments(deps.db, limit, model, parseMaterial(c.req.query('material')), c.req.query('status') === 'failed', parseOffset(c.req.query('offset'))),
-      ...(c.req.query('status') === 'failed' && !c.req.query('material') ? {total: Number(deps.db.prepare("SELECT COUNT(*) AS n FROM documents WHERE status='failed'").get()?.n)} : {}),
+      items: (await listDocuments(deps.db, limit, model, parseMaterial(c.req.query('material')), c.req.query('status') === 'failed', parseOffset(c.req.query('offset')))),
+      ...(c.req.query('status') === 'failed' && !c.req.query('material') ? {total: Number((await deps.db.prepare("SELECT COUNT(*) AS n FROM documents WHERE status='failed'").get())?.n)} : {}),
     };
     return c.json(body);
   });
 
-  app.delete('/api/v1/documents/:id', (c) => {
-    const result = deleteDocument(deps.db, deps.config, c.req.param('id'));
+  app.delete('/api/v1/documents/:id', async (c) => {
+    const result = (await deleteDocument(deps.db, deps.config, c.req.param('id')));
     return c.json(result, result.status === 'deleted' ? 200 : 202);
   });
 
-  app.get('/api/v1/documents/:id/deletion', (c) => {
+  app.get('/api/v1/documents/:id/deletion', async (c) => {
     c.header('Cache-Control', 'private, no-store');
-    return c.json({ pending: getDocumentDeletion(deps.db, c.req.param('id')) });
+    return c.json({ pending: (await getDocumentDeletion(deps.db, c.req.param('id'))) });
   });
 
   // ── 重新索引（阶段 1 欠账，2026-09-30 补）───────────────────
@@ -1126,7 +1178,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   // 同一文档的手动重建与后台解析共用执行权，避免同时替换索引。
   app.post('/api/v1/documents/:id/reindex', async (c) => {
     const id = c.req.param('id');
-    if (getDocumentSummary(deps.db, id, model) === null) {
+    if ((await getDocumentSummary(deps.db, id, model)) === null) {
       throw new AppError('not_found', '没有这份文档。');
     }
 
@@ -1134,7 +1186,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     // 的文案、落库方式、状态机转移全都一致，不会出现"上传报一种、重建报另一种"。
     const ingest = await ingestDocument(deps.db, deps.config, id);
 
-    const document = getDocumentSummary(deps.db, id, model);
+    const document = (await getDocumentSummary(deps.db, id, model));
     if (document === null) {
       throw new AppError('internal', '文档刚重建却查不到，请把请求 ID 提供给管理员。');
     }
@@ -1151,7 +1203,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   //   **各自**检查读权限，并把同一套行级范围交给 repo（投稿走
   //   submissionScope，文档与数据集本来就是共享读）。这样某一天某个角色
   //   失去其中一项时，面板会少一类结果，而不是整页 403。
-  app.get('/api/v1/quick-search', (c) => {
+  app.get('/api/v1/quick-search', async (c) => {
     const keyword = (c.req.query('q') ?? '').trim().slice(0, 100);
     if (keyword === '') {
       return c.json({ items: [] } satisfies QuickSearchResponse);
@@ -1173,43 +1225,43 @@ export function createApp(deps: AppDeps): Hono<Env> {
     };
 
     if (accepts('person') && hasPermission(user.role, 'people.read')) {
-      for (const person of listPeople(deps.db, { keyword, limit: perKind }, peopleViewer(user)).items) {
+      for (const person of (await listPeople(deps.db, { keyword, limit: perKind }, peopleViewer(user))).items) {
         add('person', person.id, person.name, [person.groupId, PERSON_STATUS_LABELS[person.status]], person.updatedAt);
       }
     }
     if (accepts('patent') && hasPermission(user.role, 'patent.read.all')) {
       const phase = PATENT_FILTERS.find((filter) => filter !== 'all' && PATENT_FILTER_LABELS[filter] === keyword);
-      const page = listPatentPage(deps.db, { keyword: phase ? undefined : keyword, filter: phase ?? 'all',
-        offset: 0, limit: perKind }, patentScope(user));
+      const page = (await listPatentPage(deps.db, { keyword: phase ? undefined : keyword, filter: phase ?? 'all',
+        offset: 0, limit: perKind }, patentScope(user)));
       for (const patent of page.items) {
         add('patent', patent.id, patent.name, [patent.patentNo, patent.applicantName], patent.updatedAt);
       }
     }
     if (accepts('thesis') && hasPermission(user.role, 'thesis.read')) {
-      for (const thesis of listTheses(deps.db, { keyword, limit: perKind }, thesisViewer(user)).items) {
+      for (const thesis of (await listTheses(deps.db, { keyword, limit: perKind }, thesisViewer(user))).items) {
         add('thesis', thesis.id, thesis.title ?? `${thesis.authorName}的大论文`, [thesis.authorName, thesis.direction],
           thesis.updatedAt, thesis.title ?? thesis.authorName);
       }
     }
     if (accepts('journal') && hasPermission(user.role, 'journal.read')) {
-      for (const journal of searchJournals(deps.db, { keyword, limit: perKind })) {
+      for (const journal of (await searchJournals(deps.db, { keyword, limit: perKind }))) {
         add('journal', journal.id, journal.name, [journal.field]);
       }
     }
     if (accepts('submission') && hasPermission(user.role, 'submission.read.all')) {
       const status = SUBMISSION_STATUSES.find((value) => SUBMISSION_STATUS_LABELS[value] === keyword);
-      for (const s of searchSubmissions(deps.db, {
+      for (const s of (await searchSubmissions(deps.db, {
         keyword: status ? undefined : keyword,
         status,
         limit: perKind,
         scope: submissionScope(user),
-      })) {
+      }))) {
         add('submission', s.id, s.title, [s.journal?.name, SUBMISSION_STATUS_LABELS[s.status]], s.updatedAt);
       }
     }
 
     if (accepts('dataset') && hasPermission(user.role, 'code.read')) {
-      for (const a of searchCodeAssets(deps.db, { keyword, limit: perKind })) {
+      for (const a of (await searchCodeAssets(deps.db, { keyword, limit: perKind }))) {
         add('dataset', a.id, a.name, [a.project, a.location], a.updatedAt);
       }
     }
@@ -1217,7 +1269,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     if (accepts('document') && hasPermission(user.role, 'knowledge.read')) {
       const material = parseMaterial(c.req.query('material'));
       const documentId = parseRetrievalId(c.req.query('documentId'));
-      for (const d of searchDocumentTitles(deps.db, keyword, perKind, material, documentId)) {
+      for (const d of (await searchDocumentTitles(deps.db, keyword, perKind, material, documentId))) {
         items.push({
           kind: 'document',
           id: d.id,
@@ -1267,10 +1319,10 @@ export function createApp(deps: AppDeps): Hono<Env> {
       }
       const user = c.get('user');
       if (user === null) throw new AppError('unauthenticated', '请先登录。');
-      return c.json(retrieveRecordsV1(deps.db, {
+      return c.json((await retrieveRecordsV1(deps.db, {
         version: 1, query, strategy: 'structured', limit, offset,
         scope: parseRecordRetrievalScope(type, recordId, recordFilters),
-      }, user));
+      }, user)));
     }
 
     if (recordId !== undefined || Object.values(recordFilters).some((value) => value !== undefined)) {
@@ -1286,8 +1338,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
 
   // ── 块原文（阶段 2）────────────────────────────────────────
   // 问答的引用点进来看到的就是这个：被引块 + 同页邻居。
-  app.get('/api/v1/chunks/:chunkId', (c) => {
-    const context = getChunkContext(deps.db, c.req.param('chunkId'));
+  app.get('/api/v1/chunks/:chunkId', async (c) => {
+    const context = (await getChunkContext(deps.db, c.req.param('chunkId')));
     if (context === null) {
       throw new AppError(
         'not_found',
@@ -1305,42 +1357,24 @@ export function createApp(deps: AppDeps): Hono<Env> {
   //   它需要 documents 上有一个"未发表"的标记，而那要等材料状态设计定下来
   //   （见 plan 决定 2）。现在的行为由约束 4 的勾选确认 + 账号体系背书：
   //   能进系统的是实验室成员，不是任意一个打开浏览器的人。
-  async function serveDocumentFile(c: Context<Env>, documentId: string, revalidate?: () => void) {
-    const doc = getDocumentFile(deps.db, documentId);
-    if (doc === null) throw new AppError('not_found', '没有这份文档。');
-    if (doc.sourcePath === null || doc.sourcePath === '') {
-      throw new AppError(
-        'not_found',
-        '这份文档没有留存原件（可能是早期入库的记录）。可以下载它的解析文本，或重新上传一次。',
-      );
-    }
-
-    const abs = resolveDocumentSource(deps.config, doc.sourcePath);
-    // 路径必须落在上传目录内。source_path 是我们自己写的相对路径，
-    // 正常不可能越界；但这条链路是「用户给的 id → 读磁盘文件」，
-    // 一旦库被手工改过就是一次任意文件读取，值得三行拦一下。
-    const root = deps.config.uploadDir;
-    if (!isInside(root, abs)) {
-      console.error(`[${c.get('requestId')}] 原件路径越界，拒绝下载：${abs}`);
-      throw new AppError('internal', '原件路径不合法，请把请求 ID 提供给管理员。');
-    }
-
-    let bytes: Buffer;
-    try {
-      bytes = await readFile(abs);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-        console.error(`[${c.get('requestId')}] 原件读取失败：`, err);
-        throw new AppError('internal', '原件服务暂时无法读取此文件，请把请求 ID 提供给管理员。');
+  async function serveDocumentFile(c: Context<Env>, documentId: string, revalidate?: () => unknown|Promise<unknown>) {
+    const expectedIndex=c.req.query('indexVersion');
+    const validate=async()=>{
+      await revalidate?.();
+      if(expectedIndex!==undefined){
+        const current=await getDocumentFile(deps.db,documentId);
+        if(!current||String(current.indexVersion)!==expectedIndex)throw new AppError('not_found','此引用的历史原件已变化，请阅读留存文本。');
       }
-      throw new AppError(
-        'not_found',
-        '原件已不在磁盘上。可能是被清理过，或这份记录是从别的机器迁移过来的。',
-        { cause: err },
-      );
+    };
+    await validate();
+    const {doc,bytes}=await readDocumentOriginal(deps.db,deps.config,documentId,validate);
+    if(c.req.query('preview')==='pdf'){
+      const pdf=await documentPreviewPdf(bytes,doc.fileName??'',deps.config.repoRoot);
+      await validate();
+      const fresh=await getDocumentFile(deps.db,documentId);
+      if(!fresh||fresh.sourcePath!==doc.sourcePath)throw new AppError('not_found','原件已变化或不可访问。');
+      return c.body(new Uint8Array(pdf),200,{'Content-Type':'application/pdf','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
     }
-
-    revalidate?.();
     const name = downloadName(doc);
     return c.body(new Uint8Array(bytes), 200, {
       'Content-Type': 'application/octet-stream',
@@ -1353,7 +1387,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     });
   }
 
-  app.get('/api/v1/documents/:id/file', (c) => serveDocumentFile(c, c.req.param('id')));
+  app.get('/api/v1/documents/:id/file', async (c) => (serveDocumentFile(c, c.req.param('id'))));
 
   // ── 问答（阶段 2）──────────────────────────────────────────
   // 这是阶段 0 就写好的 Agent 内核第一次接进 HTTP 层。
@@ -1370,25 +1404,25 @@ export function createApp(deps: AppDeps): Hono<Env> {
    * 【为什么 askedAt 由调用方给】它是**运行开始**时刻，不是落库时刻；
    *   和 ask_records.asked_at 同源，两张表才能按时间对齐。
    */
-  function suggestQuietly(record: () => boolean): void {
+  async function suggestQuietly(record: () => boolean | Promise<boolean>): Promise<void> {
     try {
-      record();
+      await record();
     } catch {
       console.warn('知识建议未能登记，原操作已完成。');
     }
   }
 
   function traceSink(user: AuthUser | null, askedAt: string) {
-    return (finalization: AskFinalization): void => {
+    return async (finalization: AskFinalization): Promise<void> => {
       try {
-        insertRunTrace(deps.db, {
+        (await insertRunTrace(deps.db, {
           finalization,
           userId: user?.id ?? null,
           askedAt,
           recordedAt: new Date().toISOString(),
-        });
+        }));
         if (user !== null && finalization.outcome === 'ok' && finalization.citationMap.length > 0) {
-          suggestQuietly(() => recordAskDiscovery(deps.db, user, finalization.runId));
+          (await suggestQuietly(async () => (await recordAskDiscovery(deps.db, user, finalization.runId))));
         }
       } catch (err) {
         console.error(
@@ -1399,7 +1433,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     };
   }
 
-  registerResearchRoutes(app, deps);
+  (await registerResearchRoutes(app, deps));
 
   app.post('/api/v1/ask/document-scope', async (c) => {
     const value = await readJsonBody(c);
@@ -1407,15 +1441,15 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const ids = body.version === 1 ? parseAskDocumentIds(body.documentIds) : undefined;
     if (ids === undefined) throw new AppError('invalid_argument', '资料选择格式无效。');
     c.header('Cache-Control', 'private, no-store');
-    return c.json({ items: resolveAskScopeDocuments(deps.db, c.get('user'), ids) });
+    return c.json({ items: (await resolveAskScopeDocuments(deps.db, c.get('user'), ids)) });
   });
 
   app.post('/api/v1/ask', async (c) => {
-    const { question, history, documentScope, conversationId, clientRequestId } = await readAskBody(c);
+    const { question, history, documentScope, conversationId, clientRequestId,ragConsent } = await readAskBody(c);
     if (conversationId !== undefined) {
       const user = c.get('user')!;
-      const { run } = admitRun(deps.db, user, conversationId, clientRequestId!, question, documentScope);
-      return c.json(await researchRuntime(deps).execute(user.id, run.id));
+      const { run } = (await admitRun(deps.db, user, conversationId, clientRequestId!, question, documentScope,ragConsent));
+      return c.json((await researchRuntime(deps)).execute(user.id, run.id));
     }
     const askedAt = new Date().toISOString();
 
@@ -1425,7 +1459,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
         question,
         history,
         ...(documentScope === undefined ? {} : { documentScope }),
-        consentConfirmed: true,
+        ...ragConsent,consentConfirmed: true,
         requestId: c.get('requestId'),
         user: c.get('user'),
       },
@@ -1449,12 +1483,12 @@ export function createApp(deps: AppDeps): Hono<Env> {
     // 请求体校验必须在进入流之前完成。一旦 streamSSE 返回，响应头就已经是
     // 200 + text/event-stream 了，那时再发现参数不对也改不了状态码 ——
     // 只能变成一个"先 200 再在流里报参数错"的怪东西。
-    const { question, history, documentScope, conversationId, clientRequestId } = await readAskBody(c);
+    const { question, history, documentScope, conversationId, clientRequestId,ragConsent } = await readAskBody(c);
 
     if (conversationId !== undefined) {
       const user = c.get('user')!;
-      const { run } = admitRun(deps.db, user, conversationId, clientRequestId!, question, documentScope);
-      const completion = researchRuntime(deps).execute(user.id, run.id);
+      const { run } = (await admitRun(deps.db, user, conversationId, clientRequestId!, question, documentScope,ragConsent));
+      const completion = ((await researchRuntime(deps)).execute(user.id, run.id));
       return streamSSE(c, async (stream) => {
         // Disconnect only releases the subscription. Explicit cancel has its own endpoint.
         try {
@@ -1469,6 +1503,10 @@ export function createApp(deps: AppDeps): Hono<Env> {
       });
     }
 
+    const thread=c.req.header('X-KnowPilot-Analysis-Thread');
+    const historyDb=deps.db instanceof PgDatabase?deps.db:null;
+    const historyTurn=thread&&historyDb?await beginAnalysisTurn(historyDb,thread,question):null;
+    let recordedRun:string|undefined;
     return streamSSE(c, async (stream) => {
       const requestId = c.get('requestId');
       // 运行开始时刻：Trace 与 ask_records 用同一个值对齐。
@@ -1505,13 +1543,17 @@ export function createApp(deps: AppDeps): Hono<Env> {
         const response = await runAsk(
           { db: deps.db, config: deps.config, models: deps.models },
           { question, history, ...(documentScope === undefined ? {} : { documentScope }),
-            consentConfirmed: true, requestId, user: c.get('user') },
+            ...ragConsent,consentConfirmed: true, requestId, user: c.get('user') },
           {
             onEvent: send,
             signal: ac.signal,
-            onFinalize: traceSink(c.get('user'), askedAt),
+            onFinalize: async finalization=>{
+              recordedRun=finalization.runId;
+              await traceSink(c.get('user'),askedAt)(finalization);
+            },
           },
         );
+        if(historyTurn&&historyDb)await finishAnalysisTurn(historyDb,historyTurn,response);
         // 终态事件由**交付状态**决定，不是"跑完了就是 done"：
         //   verified → 全部 Claim 通过规则校验；
         //   partial  → 有未通过/待核对的结论，不能冒充已验证；
@@ -1525,6 +1567,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
               : ('partial' as const);
         send({ type: terminal, response });
       } catch (err) {
+        if(historyTurn&&historyDb)await finishAnalysisTurn(historyDb,historyTurn,null,recordedRun,stream.aborted||stream.closed||err instanceof AskAbortedError);
         // 对方已经走了，写什么都送不到；AskAbortedError 也正是"对方走了"这件事本身。
         if (stream.aborted || stream.closed || err instanceof AskAbortedError) {
           await chain;
@@ -1560,12 +1603,12 @@ export function createApp(deps: AppDeps): Hono<Env> {
   //
   // 归属是唯一读路径：别人的 taskId 一律 404（与"不存在"共用答复，不确认它存在）。
   // GET 只返回状态/覆盖/检查点版本；Resume 才真正重新执行，且必须显式 POST。
-  function taskViewOf(taskId: string, ownerId: string): AgentTaskView | null {
+  async function taskViewOf(taskId: string, ownerId: string): Promise<AgentTaskView | null> {
     const now = new Date().toISOString();
-    expireStaleTasks(deps.db, now);
-    const task = getTask(deps.db, taskId);
+    (await expireStaleTasks(deps.db, now));
+    const task = (await getTask(deps.db, taskId));
     if (task === undefined || task.owner_id !== ownerId) return null;
-    const checkpoint = getLatestCheckpoint(deps.db, taskId);
+    const checkpoint = (await getLatestCheckpoint(deps.db, taskId));
     let coverage = 'unknown';
     let coverageRatio = 0;
     let evidenceCount = 0;
@@ -1575,6 +1618,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
       coverage = parsed.plan.coverage;
       coverageRatio = parsed.plan.coverageRatio;
       evidenceCount = parsed.evidence.documents.length;
+      evidenceCount += parsed.evidence.records.length+(parsed.evidence.ragEvidence?.length??parsed.evidence.sources?.length??0);
       rewriteRounds = parsed.rewriteRounds;
     }
     return {
@@ -1594,18 +1638,18 @@ export function createApp(deps: AppDeps): Hono<Env> {
     };
   }
 
-  app.get('/api/v1/agent-tasks/:taskId', (c) => {
+  app.get('/api/v1/agent-tasks/:taskId', async (c) => {
     const user = c.get('user');
     // 闸门要求 chat.use，理论上必有 user；显式判一次，免得规则日后放宽。
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
-    const durable = deps.db.prepare('SELECT id FROM research_runs WHERE id=? AND owner_id=?').get(c.req.param('taskId'),user.id);
+    const durable = (await deps.db.prepare('SELECT id FROM research_runs WHERE id=? AND owner_id=?').get(c.req.param('taskId'),user.id));
     if (durable) {
-      const run=runFor(deps.db,user.id,c.req.param('taskId'));
+      const run=(await runFor(deps.db,user.id,c.req.param('taskId')));
       return c.json({taskId:run.id,question:run.question,status:run.status==='admitted'?'paused':run.status,stopReason:run.error,
         resumeAvailable:run.status==='paused'||run.status==='running',evidenceCount:0,checkpointVersion:run.revision,coverage:'unknown',coverageRatio:0,rewriteRounds:0,
-        createdAt:run.started_at,updatedAt:run.updated_at,expiresAt:new Date(Date.parse(run.started_at)+7*86400000).toISOString(),engineVersion:topicFor(deps.db,user.id,run.topic_id).engine_version});
+        createdAt:run.started_at,updatedAt:run.updated_at,expiresAt:new Date(Date.parse(run.started_at)+7*86400000).toISOString(),engineVersion:(await topicFor(deps.db,user.id,run.topic_id)).engine_version});
     }
-    const view = taskViewOf(c.req.param('taskId'), user.id);
+    const view = (await taskViewOf(c.req.param('taskId'), user.id));
     if (view === null) throw new AppError('not_found', '没有这个任务，或它不属于当前账号。');
     return c.json(view satisfies AgentTaskView);
   });
@@ -1614,21 +1658,21 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
     const taskId = c.req.param('taskId');
-    if (deps.db.prepare('SELECT id FROM research_runs WHERE id=? AND owner_id=?').get(taskId,user.id)) {
+    if ((await deps.db.prepare('SELECT id FROM research_runs WHERE id=? AND owner_id=?').get(taskId,user.id))) {
       const raw=await readJsonObject(c);
       if(raw['consentConfirmed']!==true)throw new AppError('invalid_argument','继续前须确认云端处理。');
       return streamSSE(c,async stream=>{
-        const response=await researchRuntime(deps).execute(user.id,taskId,true);
+        const response=await (await researchRuntime(deps)).execute(user.id,taskId,true);
         if(!stream.aborted&&!stream.closed)await stream.writeSSE({event:'partial',data:JSON.stringify({type:'partial',response})});
       });
     }
     const attemptId = randomUUID();
-    const claimed = claimResume(deps.db, {
+    const claimed = (await claimResume(deps.db, {
       taskId,
       ownerId: user.id,
       attemptId,
       now: new Date().toISOString(),
-    });
+    }));
     if (!claimed.ok) {
       if (claimed.reason === 'not_found') {
         throw new AppError('not_found', '没有这个任务，或它不属于当前账号。');
@@ -1648,9 +1692,9 @@ export function createApp(deps: AppDeps): Hono<Env> {
       );
     }
 
-    const checkpoint = getLatestCheckpoint(deps.db, taskId);
+    const checkpoint = (await getLatestCheckpoint(deps.db, taskId));
     if (checkpoint === undefined) {
-      finishTask(deps.db, {
+      (await finishTask(deps.db, {
         taskId,
         attemptId,
         now: new Date().toISOString(),
@@ -1658,7 +1702,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
         attemptState: 'exception',
         stopReason: 'exception',
         cumulative: { queryCalls: 0, toolCalls: 0, tokens: 0, costUsd: 0 },
-      });
+      }));
       throw new AppError('invalid_argument', '任务没有可用检查点，不能继续。', {
         httpStatus: 409,
       });
@@ -1666,10 +1710,12 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const parsed = parseCheckpoint(checkpoint);
     const resume: AskResumeState = {
       ...(parsed.plan.documentScope === undefined ? {} : { documentScope: parsed.plan.documentScope }),
+      ...(parsed.plan.rag?{rag:parsed.plan.rag}:{}),...(parsed.evidence.ragEvidence?{ragEvidence:parsed.evidence.ragEvidence}:{}),
       coverage: parsed.plan.coverage,
       coverageRatio: parsed.plan.coverageRatio,
       subgoals: parsed.plan.subgoals,
       documents: parsed.evidence.documents,
+      sources: parsed.evidence.sources ?? [],
       records: parsed.evidence.records,
       pendingStepIds: parsed.pendingStepIds,
       queryHistory: parsed.queryHistory,
@@ -1711,6 +1757,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
             onFinalize: traceSink(user, askedAt),
           },
         );
+        if(deps.db instanceof PgDatabase)await finishResumedAnalysis(deps.db,taskId,response);
         const terminal =
           response.delivery.status === 'verified'
             ? ('verified_final' as const)
@@ -1726,7 +1773,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
         // runAsk 的 finalize 通常会收尾任务；这里兜底一次，避免"claim 成功但
         // 在 runAsk 的早期配置阶段就抛错"把任务永远留在 running。
         try {
-          finishTask(deps.db, {
+          (await finishTask(deps.db, {
             taskId,
             attemptId,
             now: new Date().toISOString(),
@@ -1734,7 +1781,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
             attemptState: 'exception',
             stopReason: 'exception',
             cumulative: resume.cumulative,
-          });
+          }));
         } catch {
           /* 任务可能已由 runAsk 收尾；忽略 */
         }
@@ -1770,73 +1817,73 @@ export function createApp(deps: AppDeps): Hono<Env> {
     return user;
   }
 
-  app.get('/api/v1/research-notes', (c) => {
+  app.get('/api/v1/research-notes', async (c) => {
     const owner = noteOwner(c);
     const query = c.req.query('q')?.trim() ?? '';
     if (query.length > 160) throw new AppError('invalid_argument', '查找词不能超过 160 字。');
     const offset = parseRetrievalNumber(c.req.query('offset'), 0, 0, 100_000);
-    return c.json(listResearchNotes(deps.db, owner.id, query, 40, offset));
+    return c.json((await listResearchNotes(deps.db, owner.id, query, 40, offset)));
   });
 
   app.post('/api/v1/research-notes', async (c) => {
     const owner = noteOwner(c);
     const input = parseCreateNote(await readJsonBody(c));
-    const note = createResearchNote(deps.db, owner.id, input);
-    suggestQuietly(() => recordDiscovery(deps.db, owner, { kind: 'note', id: note.id, revision: note.revision }));
-    return c.json(presentResearchNote(deps.db, owner, note), 201);
+    const note = (await createResearchNote(deps.db, owner.id, input));
+    (await suggestQuietly(async () => (await recordDiscovery(deps.db, owner, { kind: 'note', id: note.id, revision: note.revision }))));
+    return c.json((await presentResearchNote(deps.db, owner, note)), 201);
   });
 
-  app.get('/api/v1/research-notes/:id/export/:format', (c) =>
-    researchNoteExportResponse(deps.db, noteOwner(c), c.req.param('id'), c.req.param('format'), contentDisposition));
+  app.get('/api/v1/research-notes/:id/export/:format', async (c) =>
+    (await researchNoteExportResponse(deps.db, noteOwner(c), c.req.param('id'), c.req.param('format'), contentDisposition)));
 
-  app.get('/api/v1/research-notes/:id', (c) => {
+  app.get('/api/v1/research-notes/:id', async (c) => {
     const owner = noteOwner(c);
-    return c.json(presentResearchNote(deps.db, owner, readResearchNote(deps.db, owner.id, c.req.param('id'))));
+    return c.json((await presentResearchNote(deps.db, owner, (await readResearchNote(deps.db, owner.id, c.req.param('id'))))));
   });
 
   app.patch('/api/v1/research-notes/:id', async (c) => {
     const owner = noteOwner(c);
     const input = parseUpdateNote(await readJsonBody(c));
-    const note = updateResearchNote(deps.db, owner.id, c.req.param('id'), input);
-    suggestQuietly(() => recordDiscovery(deps.db, owner, { kind: 'note', id: note.id, revision: note.revision }));
-    return c.json(presentResearchNote(deps.db, owner, note));
+    const note = (await updateResearchNote(deps.db, owner.id, c.req.param('id'), input));
+    (await suggestQuietly(async () => (await recordDiscovery(deps.db, owner, { kind: 'note', id: note.id, revision: note.revision }))));
+    return c.json((await presentResearchNote(deps.db, owner, note)));
   });
 
-  app.get('/api/v1/research-notes/:id/runs/:runId/sources/:citationId', (c) => {
+  app.get('/api/v1/research-notes/:id/runs/:runId/sources/:citationId', async (c) => {
     const owner = noteOwner(c);
-    return c.json(readResearchNoteDocument(deps.db, owner, c.req.param('id'), c.req.param('runId'), c.req.param('citationId')));
+    return c.json((await readResearchNoteDocument(deps.db, owner, c.req.param('id'), c.req.param('runId'), c.req.param('citationId'))));
   });
 
-  app.get('/api/v1/research-notes/:id/runs/:runId/sources/:citationId/record', (c) => {
+  app.get('/api/v1/research-notes/:id/runs/:runId/sources/:citationId/record', async (c) => {
     const owner = noteOwner(c);
-    return c.json(readResearchNoteRecord(deps.db, owner, c.req.param('id'), c.req.param('runId'), c.req.param('citationId')));
+    return c.json((await readResearchNoteRecord(deps.db, owner, c.req.param('id'), c.req.param('runId'), c.req.param('citationId'))));
   });
 
-  app.get('/api/v1/research-notes/:id/runs/:runId/sources/:citationId/file', (c) => {
+  app.get('/api/v1/research-notes/:id/runs/:runId/sources/:citationId/file', async (c) => {
     const owner = noteOwner(c);
-    function authorizedDocumentId() {
-      const context = readResearchNoteDocument(deps.db, owner, c.req.param('id'), c.req.param('runId'), c.req.param('citationId'));
+    async function authorizedDocumentId() {
+      const context = (await readResearchNoteDocument(deps.db, owner, c.req.param('id'), c.req.param('runId'), c.req.param('citationId')));
       if (context.archivedIndexVersion !== undefined) throw new AppError('not_found', '此历史引用仅保留原文片段。');
       return context.document.id;
     }
-    return serveDocumentFile(c, authorizedDocumentId(), authorizedDocumentId);
+    return (serveDocumentFile(c, (await authorizedDocumentId()), authorizedDocumentId));
   });
 
-  app.delete('/api/v1/research-notes/:id', (c) => {
+  app.delete('/api/v1/research-notes/:id', async (c) => {
     const owner = noteOwner(c);
-    deleteResearchNote(deps.db, owner.id, c.req.param('id'), noteRevision(c.req.query('revision')));
+    (await deleteResearchNote(deps.db, owner.id, c.req.param('id'), noteRevision(c.req.query('revision'))));
     return c.json({ deleted: true });
   });
 
-  app.get('/api/v1/ask-records', (c) => {
+  app.get('/api/v1/ask-records', async (c) => {
     const limit = parseLimit(c.req.query('limit'), 20, 200);
     const offset = parseOffset(c.req.query('offset'));
     const keyword = (c.req.query('q') ?? '').trim().slice(0, 300);
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
-    const items = listAskRecords(deps.db, limit + 1, askRecordScope(user), offset, keyword);
+    const items = (await listAskRecords(deps.db, limit + 1, askRecordScope(user), offset, keyword));
     const result: ListAskRecordsResponse = {
-      items: withAskRecordSources(deps.db, items.slice(0, limit), user),
+      items: (await withAskRecordSources(deps.db, items.slice(0, limit), user)),
       hasMore: items.length > limit,
     };
     return c.json(result);
@@ -1846,7 +1893,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
     const runId = c.req.param('runId');
-    if (findAskRecordOwner(deps.db, runId) !== user.id) throw new AppError('not_found', '没有找到这次问答。');
+    if ((await findAskRecordOwner(deps.db, runId)) !== user.id) throw new AppError('not_found', '没有找到这次问答。');
     const raw = await readJsonObject(c);
     const answer = raw['answer'];
     if (raw['consentConfirmed'] !== true || typeof answer !== 'string' ||
@@ -1869,14 +1916,14 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
 
-    if (findAskRecordOwner(deps.db, runId) !== user.id) {
+    if ((await findAskRecordOwner(deps.db, runId)) !== user.id) {
       throw new AppError('not_found', '没有找到这次问答，或它不属于当前账号。');
     }
 
     const raw = await readJsonObject(c);
     const rating = parseFeedbackRating(raw['rating']);
     const review = rating === 'down';
-    const feedback = upsertFeedback(
+    const feedback = (await upsertFeedback(
       deps.db,
       {
         runId,
@@ -1886,7 +1933,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
         note: review ? parseFeedbackNote(raw['note']) : null,
       },
       new Date().toISOString(),
-    );
+    ));
     return c.json({ feedback } satisfies SubmitFeedbackResponse);
   });
 
@@ -1899,10 +1946,10 @@ export function createApp(deps: AppDeps): Hono<Env> {
   //
   // 所有登录角色均可读全部投稿记录；写仍是 `submission.write.own` +
   // owner-or-write.all。首页「我的动态」继续只汇总自己的记录。
-  app.get('/api/v1/submissions', (c) => {
+  app.get('/api/v1/submissions', async (c) => {
     const limit = parseLimit(c.req.query('limit'), 200, 500);
     const body: ListSubmissionsResponse = {
-      items: listSubmissions(deps.db, limit, submissionScope(c.get('user'))),
+      items: (await listSubmissions(deps.db, limit, submissionScope(c.get('user')))),
     };
     return c.json(body);
   });
@@ -1911,13 +1958,13 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const input = await readSubmissionBody(c);
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
-    if (input.submitterPersonId !== null && getPerson(deps.db, input.submitterPersonId, peopleViewer(user)) === null) {
+    if (input.submitterPersonId !== null && (await getPerson(deps.db, input.submitterPersonId, peopleViewer(user))) === null) {
       throw new AppError('invalid_argument', '关联的投稿人不存在。');
     }
     const now = new Date().toISOString();
 
     // 事务在 repo 里（找/建期刊 + 写主表 + 写时间线第一格，见 createSubmission）。
-    const { id, journalCreated } = createSubmission(
+    const { id, journalCreated } = (await createSubmission(
       deps.db,
       {
         title: input.title,
@@ -1935,9 +1982,9 @@ export function createApp(deps: AppDeps): Hono<Env> {
         userId: c.get('user')?.id ?? null,
       },
       now,
-    );
+    ));
 
-    const submission = getSubmission(deps.db, id);
+    const submission = (await getSubmission(deps.db, id));
     if (submission === null) {
       throw new AppError('internal', '投稿记录刚写入却查不到，请把请求 ID 提供给管理员。');
     }
@@ -1952,7 +1999,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
     const body = await readJsonObject(c);
     const id = c.req.param('id');
-    const before = getSubmission(deps.db, id);
+    const before = (await getSubmission(deps.db, id));
     if (before === null) throw new AppError('not_found', '没有这条投稿记录。');
     const canWriteAll = hasPermission(user.role, 'submission.write.all');
     if (!canWriteAll && before.submittedById !== user.id) {
@@ -1973,7 +2020,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     }
     if (body['submitterPersonId'] !== undefined) {
       const personId = optionalPatchText(body, 'submitterPersonId') ?? null;
-      if (personId !== null && getPerson(deps.db, personId, peopleViewer(user)) === null) {
+      if (personId !== null && (await getPerson(deps.db, personId, peopleViewer(user))) === null) {
         throw new AppError('invalid_argument', '关联的投稿人不存在。');
       }
       patch.submitterPersonId = personId;
@@ -1991,11 +2038,11 @@ export function createApp(deps: AppDeps): Hono<Env> {
     if (before.status === 'preparing' && patch.submittedOn !== undefined && patch.submittedOn !== null) {
       throw new AppError('invalid_argument', '准备中的稿件还没有投稿日期；请先改变状态。');
     }
-    const result = updateSubmissionDetails(
+    const result = (await updateSubmissionDetails(
       deps.db, id, patch, new Date().toISOString(),
       { userId: user.id, canWriteAll },
       expectedRevision,
-    );
+    ));
     if (result === null) throw new AppError('not_found', '没有这条投稿记录。');
     return c.json(result satisfies UpdateSubmissionResponse);
   });
@@ -2010,7 +2057,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const id = c.req.param('id');
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
-    const before = getSubmission(deps.db, id);
+    const before = (await getSubmission(deps.db, id));
     if (before === null) throw new AppError('not_found', '没有这条投稿记录。');
     if (!hasPermission(user.role, 'submission.write.all') && before.submittedById !== user.id) {
       throw new AppError('permission_denied', '只能编辑自己录入的投稿。');
@@ -2026,7 +2073,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     }
 
     // repo 再按 owner 或 write.all 守住写入，防止其他调用路径绕过上述校验。
-    const submission = updateSubmissionStatus(
+    const submission = (await updateSubmissionStatus(
       deps.db,
       id,
       status,
@@ -2034,20 +2081,20 @@ export function createApp(deps: AppDeps): Hono<Env> {
       note,
       new Date().toISOString(),
       { userId: user.id, canWriteAll: hasPermission(user.role, 'submission.write.all') },
-    );
+    ));
     if (submission === null) throw new AppError('not_found', '没有这条投稿记录。');
     return c.json({ submission } satisfies UpdateSubmissionStatusResponse);
   });
 
   // 一篇稿件的投稿轮次同样对所有登录用户开放读取；不存在仍返回 404。
-  app.get('/api/v1/submissions/:id/rounds', (c) => {
+  app.get('/api/v1/submissions/:id/rounds', async (c) => {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
     const id = c.req.param('id');
-    if (getSubmissionFor(deps.db, id, submissionScope(user)) === null) {
+    if ((await getSubmissionFor(deps.db, id, submissionScope(user))) === null) {
       throw new AppError('not_found', '没有这条投稿记录。');
     }
-    return c.json({ items: listSubmissionRounds(deps.db, id) } satisfies ListSubmissionRoundsResponse);
+    return c.json({ items: (await listSubmissionRounds(deps.db, id)) } satisfies ListSubmissionRoundsResponse);
   });
 
   // 拒稿后转投另一刊：在同一篇稿件上新增一轮。能看见不等于能写，
@@ -2057,7 +2104,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
     const input = await readRoundBody(c);
     const id = c.req.param('id');
-    const before = getSubmissionFor(deps.db, id, submissionScope(user));
+    const before = (await getSubmissionFor(deps.db, id, submissionScope(user)));
     if (before === null) throw new AppError('not_found', '没有这条投稿记录。');
     if (
       !hasPermission(user.role, 'submission.write.all') &&
@@ -2066,7 +2113,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
       throw new AppError('permission_denied', '只能编辑自己录入的投稿。');
     }
 
-    const { round, journalCreated } = createSubmissionRound(
+    const { round, journalCreated } = (await createSubmissionRound(
       deps.db,
       id,
       {
@@ -2074,8 +2121,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
         userId: user.id,
       },
       new Date().toISOString(),
-    );
-    const submission = getSubmission(deps.db, id);
+    ));
+    const submission = (await getSubmission(deps.db, id));
     if (submission === null) {
       throw new AppError('internal', '投稿轮次刚写入却查不到，请把请求 ID 提供给管理员。');
     }
@@ -2083,24 +2130,24 @@ export function createApp(deps: AppDeps): Hono<Env> {
   });
 
   for (const [path, kind] of [['submissions', 'submission'], ['patents', 'patent'], ['theses', 'thesis']] as const) {
-    app.delete(`/api/v1/${path}/:id`, (c) => {
+    app.delete(`/api/v1/${path}/:id`, async (c) => {
       const user = c.get('user');
       if (user === null) throw new AppError('unauthenticated', '请先登录。');
-      const deleted = deleteLedgerRecord(deps.db, kind, c.req.param('id'), user, new Date().toISOString());
+      const deleted = (await deleteLedgerRecord(deps.db, kind, c.req.param('id'), user, new Date().toISOString()));
       return c.json({ deleted });
     });
   }
 
-  app.get('/api/v1/ledger-deletions', (c) => {
+  app.get('/api/v1/ledger-deletions', async (c) => {
     const before = c.req.query('before');
-    return c.json(listLedgerDeletions(deps.db, parseLimit(c.req.query('limit'), 8, 50), before === undefined ? null : parseOffset(before)));
+    return c.json((await listLedgerDeletions(deps.db, parseLimit(c.req.query('limit'), 8, 50), before === undefined ? null : parseOffset(before))));
   });
 
-  app.post('/api/v1/ledger-deletions/:id/restore', (c) => {
+  app.post('/api/v1/ledger-deletions/:id/restore', async (c) => {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
     const restoredAt = new Date().toISOString();
-    restoreLedgerRecord(deps.db, c.req.param('id'), user.id, restoredAt);
+    (await restoreLedgerRecord(deps.db, c.req.param('id'), user.id, restoredAt));
     return c.json({ restoredAt });
   });
 
@@ -2108,29 +2155,29 @@ export function createApp(deps: AppDeps): Hono<Env> {
   //
   // 所有登录角色都持有 people.read.sensitive，可查看完整学号；repo 仍按权限
   // 过滤返回值。绑定账号只有 people.manage 才可查看和修改。
-  app.get('/api/v1/people', (c) => {
+  app.get('/api/v1/people', async (c) => {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
     const limit = parseLimit(c.req.query('limit'), 200, 500);
-    const result = listPeople(
+    const result = (await listPeople(
       deps.db,
       { keyword: c.req.query('q'), limit },
       peopleViewer(user),
-    );
+    ));
     return c.json(result satisfies ListPeopleResponse);
   });
 
-  app.get('/api/v1/people/:id/outcomes', (c) => {
+  app.get('/api/v1/people/:id/outcomes', async (c) => {
     const user = c.get('user');
     if (!user) throw new AppError('unauthenticated', '请先登录。');
-    const person = getPerson(deps.db, c.req.param('id'), peopleViewer(user));
+    const person = (await getPerson(deps.db, c.req.param('id'), peopleViewer(user)));
     if (!person) throw new AppError('not_found', '人员不存在。');
-    return c.json({ items: personOutcomes(deps.db,person,user) });
+    return c.json({ items: (await personOutcomes(deps.db,person,user)) });
   });
-  app.get('/api/v1/people/:id', (c) => {
+  app.get('/api/v1/people/:id', async (c) => {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
-    const person = getPerson(deps.db, c.req.param('id'), peopleViewer(user));
+    const person = (await getPerson(deps.db, c.req.param('id'), peopleViewer(user)));
     if (person === null) throw new AppError('not_found', '没有这条人员记录。');
     return c.json({ person } satisfies CreatePersonResponse);
   });
@@ -2147,26 +2194,26 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const note = optionalText(body['note']) ?? null;
 
     if (studentNo !== null) {
-      const holder = findPersonByStudentNo(deps.db, studentNo);
+      const holder = (await findPersonByStudentNo(deps.db, studentNo));
       if (holder !== null) {
         throw new AppError('invalid_argument', `学号「${studentNo}」已经被另一条人员记录占用。`, {
           httpStatus: 409,
         });
       }
     }
-    assertUserBindable(deps.db, userId, null);
+    (await assertUserBindable(deps.db, userId, null));
 
     let id: string;
     try {
-      id = insertPerson(
+      id = (await insertPerson(
         deps.db,
         { name, studentNo, groupId, status, userId, note, createdBy: user.id },
         new Date().toISOString(),
-      );
+      ));
     } catch (err) {
       throw personConstraintError(err);
     }
-    const person = getPerson(deps.db, id, peopleViewer(user));
+    const person = (await getPerson(deps.db, id, peopleViewer(user)));
     if (person === null) {
       throw new AppError('internal', '人员记录刚写入却查不到，请把请求 ID 提供给管理员。');
     }
@@ -2177,7 +2224,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
     const id = c.req.param('id');
-    const current = getPerson(deps.db, id, peopleViewer(user));
+    const current = (await getPerson(deps.db, id, peopleViewer(user)));
     if (current === null) throw new AppError('not_found', '没有这条人员记录。');
 
     const body = await readJsonObject(c);
@@ -2197,7 +2244,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     if (body['note'] !== undefined) patch.note = optionalText(body['note']) ?? null;
 
     if (patch.studentNo !== undefined && patch.studentNo !== null) {
-      const holder = findPersonByStudentNo(deps.db, patch.studentNo);
+      const holder = (await findPersonByStudentNo(deps.db, patch.studentNo));
       if (holder !== null && holder.id !== id) {
         throw new AppError(
           'invalid_argument',
@@ -2206,14 +2253,14 @@ export function createApp(deps: AppDeps): Hono<Env> {
         );
       }
     }
-    if (patch.userId !== undefined) assertUserBindable(deps.db, patch.userId, id);
+    if (patch.userId !== undefined) (await assertUserBindable(deps.db, patch.userId, id));
 
     try {
-      updatePerson(deps.db, id, patch, new Date().toISOString());
+      (await updatePerson(deps.db, id, patch, new Date().toISOString()));
     } catch (err) {
       throw personConstraintError(err);
     }
-    const person = getPerson(deps.db, id, peopleViewer(user));
+    const person = (await getPerson(deps.db, id, peopleViewer(user)));
     if (person === null) throw new AppError('not_found', '没有这条人员记录。');
     return c.json({ person } satisfies UpdatePersonResponse);
   });
@@ -2222,7 +2269,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   //
   // 专利向登录成员开放读取，录入人、导师和管理员可以编辑。
   // 专利号、申请人、日期都允许为空，空就是未知。
-  app.get('/api/v1/patents', (c) => {
+  app.get('/api/v1/patents', async (c) => {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
     const limit = parseLimit(c.req.query('limit'), 200, 500);
@@ -2230,16 +2277,16 @@ export function createApp(deps: AppDeps): Hono<Env> {
     if (!(PATENT_FILTERS as readonly string[]).includes(rawFilter)) {
       throw new AppError('invalid_argument', '未知的专利筛选条件。');
     }
-    return c.json(listPatentPage(deps.db, {
+    return c.json((await listPatentPage(deps.db, {
       keyword: c.req.query('q'), limit, offset: parseOffset(c.req.query('offset')),
       filter: rawFilter as PatentFilter,
-    }, patentScope(user)) satisfies ListPatentsResponse);
+    }, patentScope(user))) satisfies ListPatentsResponse);
   });
 
-  app.get('/api/v1/patents/:id', (c) => {
+  app.get('/api/v1/patents/:id', async (c) => {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
-    const patent = getPatentFor(deps.db, c.req.param('id'), patentScope(user));
+    const patent = (await getPatentFor(deps.db, c.req.param('id'), patentScope(user)));
     if (patent === null) throw new AppError('not_found', '没有这条专利记录。');
     return c.json({ patent } satisfies CreatePatentResponse);
   });
@@ -2259,14 +2306,14 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const notes = optionalText(body['notes']) ?? null;
 
     if (applicantPersonId !== null) {
-      const person = getPerson(deps.db, applicantPersonId, peopleViewer(user));
+      const person = (await getPerson(deps.db, applicantPersonId, peopleViewer(user)));
       if (person === null) throw new AppError('invalid_argument', '关联的人员记录不存在。');
       // 申请人姓名保留原表快照；没填时用人员主档姓名兜底。
       applicantName ??= person.name;
     }
     validatePatentDates(firstSubmittedOn, substantiveExamOn, publishedOn);
 
-    const id = createPatent(
+    const id = (await createPatent(
       deps.db,
       {
         name,
@@ -2282,8 +2329,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
         createdBy: user.id,
       },
       new Date().toISOString(),
-    );
-    const patent = getPatent(deps.db, id);
+    ));
+    const patent = (await getPatent(deps.db, id));
     if (patent === null) {
       throw new AppError('internal', '专利记录刚写入却查不到，请把请求 ID 提供给管理员。');
     }
@@ -2294,7 +2341,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
     const body = await readJsonObject(c);
-    const current = getPatentFor(deps.db, c.req.param('id'), patentScope(user));
+    const current = (await getPatentFor(deps.db, c.req.param('id'), patentScope(user)));
     if (current === null) throw new AppError('not_found', '没有这条专利记录。');
     if (!canWritePatent(current, writePatentActor(user))) {
       throw new AppError('permission_denied', '只能编辑自己录入的专利。');
@@ -2310,7 +2357,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     if (body['applicantPersonId'] !== undefined) {
       const personId = optionalText(body['applicantPersonId']) ?? null;
       if (personId !== null) {
-        const person = getPerson(deps.db, personId, peopleViewer(user));
+        const person = (await getPerson(deps.db, personId, peopleViewer(user)));
         if (person === null) throw new AppError('invalid_argument', '关联的人员记录不存在。');
         if (patch.applicantName === undefined) patch.applicantName = person.name;
       }
@@ -2334,7 +2381,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
       patch.publishedOn === undefined ? current.publishedOn : patch.publishedOn,
     );
 
-    const patent = updatePatent(deps.db, current.id, patch, new Date().toISOString(), user.id, expectedRevision);
+    const patent = (await updatePatent(deps.db, current.id, patch, new Date().toISOString(), user.id, expectedRevision));
     if (patent === null) throw new AppError('not_found', '没有这条专利记录。');
     return c.json({ patent } satisfies UpdatePatentResponse);
   });
@@ -2342,19 +2389,19 @@ export function createApp(deps: AppDeps): Hono<Env> {
   // ── 大论文（投稿台账信息优化 · 第三步）────────────────────
   //
   // 登录成员可查看成绩，作者本人、导师和管理员可填写成绩。
-  app.get('/api/v1/theses', (c) => {
+  app.get('/api/v1/theses', async (c) => {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
     const limit = parseLimit(c.req.query('limit'), 200, 500);
     return c.json(
-      listTheses(deps.db, { keyword: c.req.query('q'), limit, offset: parseOffset(c.req.query('offset')) }, thesisViewer(user)) satisfies ListThesesResponse,
+      (await listTheses(deps.db, { keyword: c.req.query('q'), limit, offset: parseOffset(c.req.query('offset')) }, thesisViewer(user))) satisfies ListThesesResponse,
     );
   });
 
-  app.get('/api/v1/theses/:id', (c) => {
+  app.get('/api/v1/theses/:id', async (c) => {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
-    const thesis = getThesis(deps.db, c.req.param('id'), thesisViewer(user));
+    const thesis = (await getThesis(deps.db, c.req.param('id'), thesisViewer(user)));
     if (thesis === null) throw new AppError('not_found', '没有这条大论文记录。');
     return c.json({ thesis } satisfies CreateThesisResponse);
   });
@@ -2367,7 +2414,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     let authorName = optionalText(body['authorName']) ?? null;
     let isAuthor = false;
     if (personId !== null) {
-      const person = getPerson(deps.db, personId, peopleViewer(user));
+      const person = (await getPerson(deps.db, personId, peopleViewer(user)));
       if (person === null) throw new AppError('invalid_argument', '关联的人员记录不存在。');
       authorName ??= person.name;
       isAuthor = person.isSelf;
@@ -2383,12 +2430,12 @@ export function createApp(deps: AppDeps): Hono<Env> {
     }
     const notes = optionalText(body['notes']) ?? null;
 
-    const id = insertThesis(
+    const id = (await insertThesis(
       deps.db,
       { personId, authorName, direction, title, grade, notes, createdBy: user.id },
       new Date().toISOString(),
-    );
-    const thesis = getThesis(deps.db, id, thesisViewer(user));
+    ));
+    const thesis = (await getThesis(deps.db, id, thesisViewer(user)));
     if (thesis === null) {
       throw new AppError('internal', '大论文记录刚写入却查不到，请把请求 ID 提供给管理员。');
     }
@@ -2399,7 +2446,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
     const body = await readJsonObject(c);
-    const current = getThesis(deps.db, c.req.param('id'), thesisViewer(user));
+    const current = (await getThesis(deps.db, c.req.param('id'), thesisViewer(user)));
     if (current === null) throw new AppError('not_found', '没有这条大论文记录。');
 
     const expectedRevision = readExpectedRevision(body['expectedRevision']);
@@ -2417,7 +2464,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
         if (current.grade !== null && !canManageAll) {
           throw new AppError('permission_denied', '已有成绩的论文由导师或管理员更换关联作者。');
         }
-        const person = personId === null ? null : getPerson(deps.db, personId, peopleViewer(user));
+        const person = personId === null ? null : (await getPerson(deps.db, personId, peopleViewer(user)));
         if (personId !== null && person === null) throw new AppError('invalid_argument', '关联的人员记录不存在。');
         isAuthor = person?.isSelf ?? false;
         patch.personId = personId;
@@ -2436,20 +2483,20 @@ export function createApp(deps: AppDeps): Hono<Env> {
     }
     if (body['notes'] !== undefined) patch.notes = optionalText(body['notes']) ?? null;
 
-    const thesis = updateThesis(deps.db, current.id, patch, new Date().toISOString(), user.id, expectedRevision);
+    const thesis = (await updateThesis(deps.db, current.id, patch, new Date().toISOString(), user.id, expectedRevision));
     if (thesis === null) throw new AppError('not_found', '没有这条大论文记录。');
-    return c.json({ thesis: getThesis(deps.db, current.id, thesisViewer(user)) ?? thesis } satisfies UpdateThesisResponse);
+    return c.json({ thesis: (await getThesis(deps.db, current.id, thesisViewer(user))) ?? thesis } satisfies UpdateThesisResponse);
   });
 
   // ── Excel 台账导入（投稿台账信息优化 · 第四步）────────────
   //
   // 上传只生成草稿，不写业务表；草稿只属于上传者（管理员可看全部）。
   // 闸门只要求登录，行级归属由 service 判断。
-  app.get('/api/v1/ledger-imports', (c) => {
+  app.get('/api/v1/ledger-imports', async (c) => {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
     const limit = parseLimit(c.req.query('limit'), 50, 200);
-    return c.json({ items: listLedgerBatches(deps.db, importViewer(user), limit) } satisfies ListLedgerBatchesResponse);
+    return c.json({ items: (await listLedgerBatches(deps.db, importViewer(user), limit)) } satisfies ListLedgerBatchesResponse);
   });
 
   app.post('/api/v1/ledger-imports', async (c) => {
@@ -2488,11 +2535,11 @@ export function createApp(deps: AppDeps): Hono<Env> {
     return c.json(result satisfies UploadLedgerBatchResponse, 201);
   });
 
-  app.get('/api/v1/ledger-imports/:id', (c) => {
+  app.get('/api/v1/ledger-imports/:id', async (c) => {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
     return c.json(
-      getLedgerBatch(deps.db, c.req.param('id'), importViewer(user)) satisfies LedgerBatchDetailResponse,
+      (await getLedgerBatch(deps.db, c.req.param('id'), importViewer(user))) satisfies LedgerBatchDetailResponse,
     );
   });
 
@@ -2519,36 +2566,36 @@ export function createApp(deps: AppDeps): Hono<Env> {
       throw new AppError('invalid_argument', 'skip 必须是布尔值。');
     }
     return c.json(
-      updateLedgerRow(
+      (await updateLedgerRow(
         deps.db,
         c.req.param('id'),
         c.req.param('rowId'),
         { ...(normalized === undefined ? {} : { normalized }), ...(skip === true ? { skip: true } : {}) },
         importViewer(user),
         new Date().toISOString(),
-      ) satisfies UpdateLedgerRowResponse,
+      )) satisfies UpdateLedgerRowResponse,
     );
   });
 
-  app.post('/api/v1/ledger-imports/:id/rows/:rowId/import', (c) => {
+  app.post('/api/v1/ledger-imports/:id/rows/:rowId/import', async (c) => {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
     return c.json(
-      importLedgerRow(
+      (await importLedgerRow(
         deps.db,
         c.req.param('id'),
         c.req.param('rowId'),
         importViewer(user),
         new Date().toISOString(),
-      ) satisfies ImportLedgerRowResponse,
+      )) satisfies ImportLedgerRowResponse,
     );
   });
 
-  app.post('/api/v1/ledger-imports/:id/import-ready', (c) => {
+  app.post('/api/v1/ledger-imports/:id/import-ready', async (c) => {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
     return c.json(
-      importLedgerReady(deps.db, c.req.param('id'), importViewer(user), new Date().toISOString()) satisfies ImportReadyResponse,
+      (await importLedgerReady(deps.db, c.req.param('id'), importViewer(user), new Date().toISOString())) satisfies ImportReadyResponse,
     );
   });
 
@@ -2590,27 +2637,27 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const role = user.role;
     const canReadAllPatents = hasPermission(role, 'patent.read.all');
 
-    const submissions = searchSubmissions(deps.db, {
+    const submissions = (await searchSubmissions(deps.db, {
       keyword: keyword ?? undefined,
       status: undefined,
       limit: 1000,
       scope: submissionScope(user),
-    });
-    const patents = listPatents(
+    }));
+    const patents = (await listPatents(
       deps.db,
       { keyword: keyword ?? undefined, limit: 1000 },
       { userId: user.id, canReadAll: canReadAllPatents },
-    );
-    const people = listPeople(
+    ));
+    const people = (await listPeople(
       deps.db,
       { keyword: keyword ?? undefined, limit: 1000 },
       peopleViewer(user),
-    ).items;
-    const theses = listTheses(
+    )).items;
+    const theses = (await listTheses(
       deps.db,
       { keyword: keyword ?? undefined, limit: 1000 },
       thesisViewer(user),
-    ).items;
+    )).items;
     const scopeLabel =
       role === 'admin'
         ? '管理员：全库'
@@ -2629,7 +2676,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
       targets,
     });
 
-    dbAuditExport(deps.db, user.id, scopeLabel, { keyword, targets }, built.counts, now.toISOString());
+    (await dbAuditExport(deps.db, user.id, scopeLabel, { keyword, targets }, built.counts, now.toISOString()));
 
     const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
       now.getDate(),
@@ -2653,22 +2700,22 @@ export function createApp(deps: AppDeps): Hono<Env> {
   //   读 = journal.read；新增 = journal.add（全员——补录缺失的刊本来就是
   //   用户提的需求）；订正/删除 = journal.manage（admin/mentor——动的是
   //   已经有人在依赖的公共数据）。判定在 auth/routes.ts 的声明表里，不在这里。
-  app.get('/api/v1/journals', (c) => {
+  app.get('/api/v1/journals', async (c) => {
     const keyword = optionalText(c.req.query('q'));
     const limit = parseLimit(c.req.query('limit'), 50, 200);
-    const items = searchJournals(deps.db, { keyword, limit }).map((journal) => journalDetail(deps.db, journal));
+    const items = (await Promise.all((await searchJournals(deps.db, { keyword, limit })).map(async (journal) => (await journalDetail(deps.db, journal)))));
     // total 是**全库**的刊数（不受搜索词影响），matched 是**本次搜索**命中的
     // 真实条数（不受 limit 影响）。两个数分开给：界面要说"命中 137 本、
     // 这里显示前 50"，只有 total 的话它会把被截断的列表当成全部。
     const body: ListJournalsResponse = {
       items,
-      total: countJournals(deps.db),
-      matched: countJournals(deps.db, keyword),
+      total: (await countJournals(deps.db)),
+      matched: (await countJournals(deps.db, keyword)),
     };
     return c.json(body);
   });
 
-  app.get('/api/v1/journals/:id/rankings/evidence', (c) => {
+  app.get('/api/v1/journals/:id/rankings/evidence', async (c) => {
     const journalId = c.req.param('id');
     const year = c.req.query('year') ?? '';
     const system = c.req.query('system');
@@ -2676,8 +2723,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
     if (!/^[1-9]\d{3}$/u.test(year) || !system || category === undefined) {
       throw new AppError('invalid_argument', '分区证据需要完整的年份、体系和维度。');
     }
-    const journal = getJournalById(deps.db, journalId);
-    const ranking = getRankingByPeriod(deps.db, journalId, Number(year), system, category);
+    const journal = (await getJournalById(deps.db, journalId));
+    const ranking = (await getRankingByPeriod(deps.db, journalId, Number(year), system, category));
     if (journal === null || ranking === null) throw new AppError('not_found', '没有这条分区记录。');
     c.header('Cache-Control', 'no-store');
     return c.json({
@@ -2693,7 +2740,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   // 权限是 `journal.manage`（见上面那张三档说明）。
   app.patch('/api/v1/journals/:id', async (c) => {
     const id = c.req.param('id');
-    const current = getJournalById(deps.db, id);
+    const current = (await getJournalById(deps.db, id));
     if (current === null) throw new AppError('not_found', '没有这本期刊。');
 
     const body = await readJsonObject(c);
@@ -2706,7 +2753,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const field = 'field' in body ? (optionalText(body['field']) ?? null) : current.field;
     const website = 'website' in body ? (optionalWebsite(body['website']) ?? null) : current.website;
 
-    const journal = updateJournal(deps.db, id, { abbr, issn, field, website });
+    const journal = (await updateJournal(deps.db, id, { abbr, issn, field, website }));
     if (journal === null) throw new AppError('internal', '期刊刚更新却查不到，请把请求 ID 提供给管理员。');
     return c.json({ journal } satisfies UpdateJournalResponse);
   });
@@ -2717,7 +2764,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     if (name === undefined) {
       throw new AppError('invalid_argument', '缺少 name 字段。新建期刊必须有刊名。');
     }
-    const { id, created } = upsertJournal(
+    const { id, created } = (await upsertJournal(
       deps.db,
       {
         name,
@@ -2727,8 +2774,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
         website: optionalWebsite(body['website']) ?? null,
       },
       new Date().toISOString(),
-    );
-    const journal = getJournalById(deps.db, id);
+    ));
+    const journal = (await getJournalById(deps.db, id));
     if (journal === null) {
       throw new AppError('internal', '期刊刚写入却查不到，请把请求 ID 提供给管理员。');
     }
@@ -2739,21 +2786,21 @@ export function createApp(deps: AppDeps): Hono<Env> {
   app.put('/api/v1/journals/:id/rankings/:rankingId/level', async (c) => {
     const {level} = await readJsonObject(c);
     if (level !== 'major' && level !== 'minor' && level !== 'unknown') throw new AppError('invalid_argument','学科层级无效。');
-    const duplicate = deps.db.prepare(`SELECT 1 FROM journal_rankings old JOIN journal_rankings other
+    const duplicate = (await deps.db.prepare(`SELECT 1 FROM journal_rankings old JOIN journal_rankings other
         ON old.journal_id=other.journal_id AND old.year=other.year AND old.system=other.system AND old.id<>other.id
       WHERE old.id=? AND old.journal_id=? AND other.category=(? || old.category)`)
-      .get(c.req.param('rankingId'),c.req.param('id'),level === 'major' ? '大类：' : level === 'minor' ? '小类：' : '');
+      .get(c.req.param('rankingId'),c.req.param('id'),level === 'major' ? '大类：' : level === 'minor' ? '小类：' : ''));
     if (duplicate) throw new AppError('invalid_argument','同一年已存在同名同层级学科。',{httpStatus:409});
-    const result = deps.db.prepare(`UPDATE journal_rankings SET category_level=? WHERE journal_id=? AND id=?
+    const result = (await deps.db.prepare(`UPDATE journal_rankings SET category_level=? WHERE journal_id=? AND id=?
       AND system='中科院' AND category <> '' AND category NOT LIKE '大类：%' AND category NOT LIKE '小类：%'`)
-      .run(level,c.req.param('id'),c.req.param('rankingId'));
+      .run(level,c.req.param('id'),c.req.param('rankingId')));
     if (!result.changes) throw new AppError('not_found','没有可单独标注层级的历史学科记录。');
     return c.json({level});
   });
 
   app.put('/api/v1/journals/:id/impact-factors/:year', async (c) => {
     const id = c.req.param('id');
-    if (!getJournalById(deps.db, id)) throw new AppError('not_found', '没有这本期刊。');
+    if (!(await getJournalById(deps.db, id))) throw new AppError('not_found', '没有这本期刊。');
     const year = parseRankingYear(Number(c.req.param('year')));
     const {value, origin, reference} = await readJsonObject(c);
     if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 ||
@@ -2762,13 +2809,13 @@ export function createApp(deps: AppDeps): Hono<Env> {
       throw new AppError('invalid_argument', '请填写有效的影响因子、来源类型及出处。');
     }
     const metric = {year, value, origin, reference: reference.trim()} as const;
-    saveImpactFactor(deps.db, id, metric);
+    (await saveImpactFactor(deps.db, id, metric));
     return c.json({metric});
   });
 
   app.post('/api/v1/journals/:id/rankings', async (c) => {
     const journalId = c.req.param('id');
-    if (getJournalById(deps.db, journalId) === null) {
+    if ((await getJournalById(deps.db, journalId)) === null) {
       throw new AppError('not_found', '没有这本期刊。');
     }
 
@@ -2780,13 +2827,13 @@ export function createApp(deps: AppDeps): Hono<Env> {
       throw new AppError('invalid_argument', '缺少 rank 字段。分区必须有档位，例如「1区」「Q1」。');
     }
 
-    const {category} = resolveRankingCategory(deps.db, journalId, year, system, body['category'], body['categoryLevel']);
+    const {category} = (await resolveRankingCategory(deps.db, journalId, year, system, body['category'], body['categoryLevel']));
     const actor = c.get('user');
-    if (getRankingByPeriod(deps.db, journalId, year, system, category) &&
+    if ((await getRankingByPeriod(deps.db, journalId, year, system, category)) &&
         (!actor || !hasPermission(actor.role, 'journal.manage'))) {
       throw new AppError('permission_denied', '订正已有分区需要期刊管理权限。');
     }
-    const ranking = insertManualRanking(
+    const ranking = (await insertManualRanking(
       deps.db,
       {
         journalId,
@@ -2800,18 +2847,18 @@ export function createApp(deps: AppDeps): Hono<Env> {
         sourceUrl: optionalText(body['sourceUrl']) ?? null,
       },
       new Date().toISOString(),
-    );
+    ));
     return c.json({ ranking } satisfies AddRankingResponse, 201);
   });
 
-  app.delete('/api/v1/journals/:id/rankings/:rankingId', (c) => {
+  app.delete('/api/v1/journals/:id/rankings/:rankingId', async (c) => {
     const journalId = c.req.param('id');
-    if (getJournalById(deps.db, journalId) === null) {
+    if ((await getJournalById(deps.db, journalId)) === null) {
       throw new AppError('not_found', '没有这本期刊。');
     }
     // repo 里只删 source='manual' 的行：导入的那份靠重新导入订正、
     // 联网抓的靠重新抓。放开删除的话，这个按钮会变成"把权威数据删掉"。
-    if (!deleteManualRanking(deps.db, journalId, c.req.param('rankingId'))) {
+    if (!(await deleteManualRanking(deps.db, journalId, c.req.param('rankingId')))) {
       throw new AppError(
         'not_found',
         '没有这条分区记录，或者它不是人工录入的 —— 导入与联网得到的分区不能在这里删。',
@@ -2825,7 +2872,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   // "传了 null 是清空还是不改"这种要解释的输入。
   app.patch('/api/v1/journals/:id/rankings/:rankingId', async (c) => {
     const journalId = c.req.param('id');
-    if (getJournalById(deps.db, journalId) === null) {
+    if ((await getJournalById(deps.db, journalId)) === null) {
       throw new AppError('not_found', '没有这本期刊。');
     }
 
@@ -2837,21 +2884,21 @@ export function createApp(deps: AppDeps): Hono<Env> {
       throw new AppError('invalid_argument', '缺少 rank 字段。分区必须有档位，例如「1区」「Q1」。');
     }
 
-    const result = updateManualRanking(
+    const result = (await updateManualRanking(
       deps.db,
       journalId,
       c.req.param('rankingId'),
       {
         year,
         system,
-        ...resolveRankingCategory(deps.db, journalId, year, system, body['category'], body['categoryLevel']),
+        ...(await resolveRankingCategory(deps.db, journalId, year, system, body['category'], body['categoryLevel'])),
         rank,
         top: body['top'] === true,
         note: optionalText(body['note']) ?? null,
         sourceUrl: optionalText(body['sourceUrl']) ?? null,
       },
       new Date().toISOString(),
-    );
+    ));
 
     if (result.outcome === 'not_found') {
       throw new AppError(
@@ -2885,8 +2932,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
   //
   // 读权限已收口（阶段 4 欠账 5 的读侧）：需要 `code.read`。
   //
-  app.get('/api/v1/code-assets/:id/evidence', (c) => {
-    const evidence = getCodeAssetEvidence(deps.db, c.req.param('id'));
+  app.get('/api/v1/code-assets/:id/evidence', async (c) => {
+    const evidence = (await getCodeAssetEvidence(deps.db, c.req.param('id')));
     if (evidence === null) throw new AppError('not_found', '没有这条数据集记录。');
     c.header('Cache-Control', 'no-store');
     return c.json(evidence);
@@ -2909,8 +2956,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
    * 不改动的写操作**不要**调它：核对（check）只更新 last_check_result，
    * 那是任何人点一下都能刷新的客观探测结果，不是谁的编辑内容。
    */
-  function assertCanWriteAsset(id: string, user: AuthUser | null): void {
-    const owner = getCodeAssetOwner(deps.db, id);
+  async function assertCanWriteAsset(id: string, user: AuthUser | null): Promise<void> {
+    const owner = (await getCodeAssetOwner(deps.db, id));
     if (owner === null) throw new AppError('not_found', '没有这条记录。');
     if (user !== null && user.role === 'admin') return;
     if (user !== null && owner.createdBy !== null && owner.createdBy === user.id) return;
@@ -2920,10 +2967,10 @@ export function createApp(deps: AppDeps): Hono<Env> {
     throw new AppError('not_found', '没有这条记录。');
   }
 
-  app.get('/api/v1/code-assets', (c) => {
+  app.get('/api/v1/code-assets', async (c) => {
     const limit = parseLimit(c.req.query('limit'), 500, 1000);
     const body: ListCodeAssetsResponse = {
-      items: listCodeAssets(deps.db, limit),
+      items: (await listCodeAssets(deps.db, limit)),
       // 根目录的可见性是**现探**的，不入库：它是"这台机器此刻"的属性，
       // 存下来必然过期，而过期的"看不到"会让用户去修一个不存在的问题。
       // 把探出来的结果一并返回，是为了让一屏"无法核对"当场就能被解释。
@@ -2935,7 +2982,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   app.post('/api/v1/code-assets', async (c) => {
     const input = await readCodeAssetBody(c);
     if (input.documentationId && (!hasPermission(c.get('user')!.role, 'knowledge.read')
-      || getDocumentSummary(deps.db, input.documentationId, model) === null)) {
+      || (await getDocumentSummary(deps.db, input.documentationId, model)) === null)) {
       throw new AppError('invalid_argument', '关联的说明文档不存在或不可见。');
     }
 
@@ -2943,7 +2990,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     // 结果是四态之一，所以"看不到"也照样能登记成功 —— 它是信息，不是失败。
     const probe = checkAsset(input.location, input.host, probeRoots(deps.config.codeRoots));
     const now = new Date().toISOString();
-    const id = insertCodeAsset(
+    const id = (await insertCodeAsset(
       deps.db,
       {
         ...input,
@@ -2953,9 +3000,9 @@ export function createApp(deps: AppDeps): Hono<Env> {
         createdBy: c.get('user')?.id ?? null,
       },
       now,
-    );
+    ));
 
-    const asset = getCodeAsset(deps.db, id);
+    const asset = (await getCodeAsset(deps.db, id));
     if (asset === null) {
       throw new AppError('internal', '记录刚写入却查不到，请把请求 ID 提供给管理员。');
     }
@@ -2966,9 +3013,9 @@ export function createApp(deps: AppDeps): Hono<Env> {
   // 但「全部核对」必须写在前面：先写 :id 那条的话，将来若有人再加一条
   // 两段的 POST 路由就会与它撞车，而那种冲突出错时表现为"调错了接口"，
   // 从错误信息里看不出来。
-  app.post('/api/v1/code-assets/check', (c) => {
+  app.post('/api/v1/code-assets/check', async (c) => {
     const roots = probeRoots(deps.config.codeRoots);
-    const assets = listCodeAssets(deps.db, 1000);
+    const assets = (await listCodeAssets(deps.db, 1000));
 
     const probes = assets.map((asset) => ({
       id: asset.id,
@@ -2984,13 +3031,13 @@ export function createApp(deps: AppDeps): Hono<Env> {
     for (const p of probes) summary[p.result] += 1;
 
     const now = new Date().toISOString();
-    saveCheckResults(deps.db, probes, now);
+    (await saveCheckResults(deps.db, probes, now));
 
     // 写回之后**重新读一遍**，而不是拿上面那份 asset 拼上结果直接返回：
     // 界面显示的必须是库里真实的样子。拼的话，"界面上已更新、库里其实没写进去"
     // 这种分叉要等到下次打开页面才暴露，而那时已经没人记得是哪一次核对出的问题。
     const reasons = new Map(probes.map((p) => [p.id, p.reason]));
-    const items = listCodeAssets(deps.db, 1000).map((asset) => ({
+    const items = (await listCodeAssets(deps.db, 1000)).map((asset) => ({
       asset,
       reason: reasons.get(asset.id) ?? '（本次核对没有覆盖到这条记录，请再点一次）',
     }));
@@ -2998,16 +3045,16 @@ export function createApp(deps: AppDeps): Hono<Env> {
     return c.json({ summary, items } satisfies CheckCodeAssetsResponse);
   });
 
-  app.post('/api/v1/code-assets/:id/check', (c) => {
+  app.post('/api/v1/code-assets/:id/check', async (c) => {
     const id = c.req.param('id');
-    const before = getCodeAsset(deps.db, id);
+    const before = (await getCodeAsset(deps.db, id));
     if (before === null) throw new AppError('not_found', '没有这条记录。');
 
     const probe = checkAsset(before.location, before.host, probeRoots(deps.config.codeRoots));
     const now = new Date().toISOString();
-    saveCheckResults(deps.db, [{ id, result: probe.result }], now);
+    (await saveCheckResults(deps.db, [{ id, result: probe.result }], now));
 
-    const asset = getCodeAsset(deps.db, id);
+    const asset = (await getCodeAsset(deps.db, id));
     if (asset === null) {
       throw new AppError('internal', '核对结果刚写回却查不到这条记录，请把请求 ID 提供给管理员。');
     }
@@ -3024,17 +3071,17 @@ export function createApp(deps: AppDeps): Hono<Env> {
    */
   app.patch('/api/v1/code-assets/:id', async (c) => {
     const id = c.req.param('id');
-    const before = getCodeAsset(deps.db, id);
+    const before = (await getCodeAsset(deps.db, id));
     if (before === null) throw new AppError('not_found', '没有这条记录。');
-    assertCanWriteAsset(id, c.get('user'));
+    (await assertCanWriteAsset(id, c.get('user')));
 
     const patch = await readCodeAssetPatch(c);
     if (patch.documentationId && (!hasPermission(c.get('user')!.role, 'knowledge.read')
-      || getDocumentSummary(deps.db, patch.documentationId, model) === null)) {
+      || (await getDocumentSummary(deps.db, patch.documentationId, model)) === null)) {
       throw new AppError('invalid_argument', '关联的说明文档不存在或不可见。');
     }
     const now = new Date().toISOString();
-    updateCodeAsset(deps.db, id, patch, now);
+    (await updateCodeAsset(deps.db, id, patch, now));
 
     // 「有没有动过位置」要拿**改之后**的值和**改之前**的值比，而不是看请求里
     // 有没有 location —— 把路径原样回传（编辑表单就是这么做的）不该触发重核。
@@ -3049,11 +3096,11 @@ export function createApp(deps: AppDeps): Hono<Env> {
         patch.host !== undefined ? patch.host : before.host,
         probeRoots(deps.config.codeRoots),
       );
-      saveCheckResults(deps.db, [{ id, result: probe.result }], now);
+      (await saveCheckResults(deps.db, [{ id, result: probe.result }], now));
       reason = probe.reason;
     }
 
-    const asset = getCodeAsset(deps.db, id);
+    const asset = (await getCodeAsset(deps.db, id));
     if (asset === null) {
       throw new AppError('internal', '记录刚改完却查不到，请把请求 ID 提供给管理员。');
     }
@@ -3068,12 +3115,12 @@ export function createApp(deps: AppDeps): Hono<Env> {
    * ⚠️ 权限已收口（阶段 4 欠账 5）：`code.write` + owner-or-admin。
    *   交互上的二次确认属于界面（那是对人的护栏，不是权限）。
    */
-  app.delete('/api/v1/code-assets/:id', (c) => {
+  app.delete('/api/v1/code-assets/:id', async (c) => {
     const id = c.req.param('id');
-    const before = getCodeAsset(deps.db, id);
+    const before = (await getCodeAsset(deps.db, id));
     if (before === null) throw new AppError('not_found', '没有这条记录。');
-    assertCanWriteAsset(id, c.get('user'));
-    deleteCodeAsset(deps.db, id);
+    (await assertCanWriteAsset(id, c.get('user')));
+    (await deleteCodeAsset(deps.db, id));
     return c.json({
       deleted: { id: before.id, name: before.name, location: before.location },
     } satisfies DeleteCodeAssetResponse);
@@ -3095,13 +3142,13 @@ export function createApp(deps: AppDeps): Hono<Env> {
   // 从此填的是真正的人 —— 这条路径会真移文件，是本项目风险最高的写动作。
 
   /** 四条路由共用的前置校验：这条记录存在、归我管、在本机、目录真的在。 */
-  function resolveDataset(
+  async function resolveDataset(
     id: string,
     user: AuthUser | null,
-  ): { id: string; name: string; dir: string } {
-    const asset = getCodeAsset(deps.db, id);
+  ): Promise<{ id: string; name: string; dir: string }> {
+    const asset = (await getCodeAsset(deps.db, id));
     if (asset === null) throw new AppError('not_found', '没有这条数据集记录。');
-    assertCanWriteAsset(id, user);
+    (await assertCanWriteAsset(id, user));
     if (asset.host !== null && asset.host.trim() !== '') {
       throw new AppError(
         'invalid_argument',
@@ -3119,7 +3166,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   }
 
   app.post('/api/v1/code-assets/:id/organize', async (c) => {
-    const dataset = resolveDataset(c.req.param('id'), c.get('user'));
+    const dataset = (await resolveDataset(c.req.param('id'), c.get('user')));
     const body = await readJsonObject(c);
 
     // 与提问入口同一条闸门：内容会发往云端模型，必须显式确认。
@@ -3146,7 +3193,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   });
 
   app.post('/api/v1/code-assets/:id/organize/preview', async (c) => {
-    const dataset = resolveDataset(c.req.param('id'), c.get('user'));
+    const dataset = (await resolveDataset(c.req.param('id'), c.get('user')));
     const body = await readJsonObject(c);
     const plan = parseOrganizePlan(body['plan']);
     const { preview } = expandRules(dataset.dir, plan);
@@ -3154,7 +3201,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   });
 
   app.post('/api/v1/code-assets/:id/organize/execute', async (c) => {
-    const dataset = resolveDataset(c.req.param('id'), c.get('user'));
+    const dataset = (await resolveDataset(c.req.param('id'), c.get('user')));
     const body = await readJsonObject(c);
 
     if (body['confirmed'] !== true) {
@@ -3167,7 +3214,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const plan = parseOrganizePlan(body['plan']);
     const expectedMoves = parseExpectedMoves(body['expectedMoves']);
 
-    const out = executePlan(deps.db, {
+    const out = (await executePlan(deps.db, {
       assetId: dataset.id,
       datasetDir: dataset.dir,
       plan,
@@ -3175,16 +3222,16 @@ export function createApp(deps: AppDeps): Hono<Env> {
       // 计划行是**执行时**落库的（生成阶段只跑模型，不写库），
       // 所以这里记下来的就是"真正动手的那个人"。
       createdBy: c.get('user')?.id ?? null,
-    });
+    }));
     return c.json(out satisfies OrganizeExecuteResponse);
   });
 
-  app.get('/api/v1/code-assets/:id/organize-plans', (c) => {
+  app.get('/api/v1/code-assets/:id/organize-plans', async (c) => {
     const id = c.req.param('id');
-    const asset = getCodeAsset(deps.db, id);
+    const asset = (await getCodeAsset(deps.db, id));
     if (asset === null) throw new AppError('not_found', '没有这条数据集记录。');
     const limit = parseLimit(c.req.query('limit'), 20, 200);
-    return c.json({ items: listPlans(deps.db, id, limit) } satisfies ListOrganizePlansResponse);
+    return c.json({ items: (await listPlans(deps.db, id, limit)) } satisfies ListOrganizePlansResponse);
   });
 
   /**
@@ -3198,7 +3245,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
    *   "冻结目录是否仍等于当前目录"由 undoPlan 判。
    */
   app.post('/api/v1/code-assets/:id/organize-plans/:planId/undo', async (c) => {
-    const dataset = resolveDataset(c.req.param('id'), c.get('user'));
+    const dataset = (await resolveDataset(c.req.param('id'), c.get('user')));
     const body = await readJsonObject(c);
     if (body['confirmed'] !== true) {
       throw new AppError(
@@ -3206,12 +3253,12 @@ export function createApp(deps: AppDeps): Hono<Env> {
         '撤销整理会移动数据集里的文件，需要先确认。请在请求体里带上 "confirmed": true。',
       );
     }
-    const out = undoPlan(deps.db, {
+    const out = (await undoPlan(deps.db, {
       assetId: dataset.id,
       planId: c.req.param('planId'),
       currentDatasetDir: dataset.dir,
       undoneBy: c.get('user')?.id ?? null,
-    });
+    }));
     return c.json(out satisfies OrganizeUndoResponse);
   });
 
@@ -3261,9 +3308,9 @@ export function createApp(deps: AppDeps): Hono<Env> {
    * 文件已经在数据集目录里、也在「数据集管理」里查得到；把它混进这个列表，
    * 界面就得再解释一遍"哪些是还能接着传的"，而那正是这个接口要回答的唯一问题。
    */
-  app.get('/api/v1/uploads', (c) => {
+  app.get('/api/v1/uploads', async (c) => {
     const limit = parseLimit(c.req.query('limit'), 50, 200);
-    const items = listSessions(deps.db, 'pending', limit, uploadScope(c.get('user'))).map((row) => {
+    const items = (await listSessions(deps.db, 'pending', limit, uploadScope(c.get('user')))).map((row) => {
       const { received, receivedBytes } = listReceived(deps.config, row);
       return toSession(row, received, receivedBytes);
     });
@@ -3301,7 +3348,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     });
 
     const now = new Date().toISOString();
-    let row = getSession(deps.db, id);
+    let row = (await getSession(deps.db, id));
     let created = false;
 
     // 别人的会话不能接管。id 是算出来的，所以这里不是"猜中了一个秘密"，
@@ -3320,7 +3367,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     }
 
     if (row === null) {
-      insertSession(deps.db, {
+      (await insertSession(deps.db, {
         id,
         targetDir,
         fileName,
@@ -3330,14 +3377,14 @@ export function createApp(deps: AppDeps): Hono<Env> {
         createdBy: c.get('user')?.id ?? null,
         createdAt: now,
         updatedAt: now,
-      });
-      row = getSession(deps.db, id);
+      }));
+      row = (await getSession(deps.db, id));
       if (row === null) throw new AppError('internal', '上传会话刚写入却查不到，请把请求 ID 提供给管理员。');
       created = true;
     } else if (row.status === 'aborted') {
       // 上一次放弃了（或被启动时的清理回收了），同一个文件重传一遍即可。
-      reopenSession(deps.db, id, now);
-      row = getSession(deps.db, id) ?? row;
+      (await reopenSession(deps.db, id, now));
+      row = (await getSession(deps.db, id)) ?? row;
     }
     // status === 'completed'：文件已经在这个位置了。什么都不做，把会话原样
     // 返回 —— session.status 与 storedPath 就是答案，前端据此显示"已经传过"。
@@ -3362,8 +3409,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
   // 查一个会话的进度。**刷新页面之后靠这个接口接着传** ——
   // 会话 id 是文件特征算出来的，客户端只要还记得那个文件（哪怕是重新拖进来的
   // 同一个文件），就能算出同一个 id 并问到这里已经收到了哪些片。
-  app.get('/api/v1/uploads/:id', (c) => {
-    const row = getSession(deps.db, c.req.param('id'));
+  app.get('/api/v1/uploads/:id', async (c) => {
+    const row = (await getSession(deps.db, c.req.param('id')));
     // "不是你的"与"不存在"共用同一个答复，理由同 assertCanWriteAsset：
     // 403 等于确认"这个会话存在，只是不归你"，而那本身就是一次信息泄露。
     if (row === null || !canUseSession(row, c.get('user'))) {
@@ -3385,7 +3432,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
    */
   app.put('/api/v1/uploads/:id/chunks/:index', async (c) => {
     const id = c.req.param('id');
-    const row = getSession(deps.db, id);
+    const row = (await getSession(deps.db, id));
     if (row === null || !canUseSession(row, c.get('user'))) {
       throw new AppError('not_found', '没有这个上传会话。');
     }
@@ -3425,7 +3472,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     // 实际长度再校验一次：Content-Length 可以缺省（分块传输），也可以撒谎。
     putChunk(deps.config, row, index, bytes);
 
-    touchSession(deps.db, id, new Date().toISOString());
+    (await touchSession(deps.db, id, new Date().toISOString()));
     const { received, receivedBytes } = listReceived(deps.config, row);
     return c.json({ received, receivedBytes } satisfies PutChunkResponse);
   });
@@ -3438,7 +3485,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
    */
   app.post('/api/v1/uploads/:id/complete', async (c) => {
     const id = c.req.param('id');
-    const row = getSession(deps.db, id);
+    const row = (await getSession(deps.db, id));
     if (row === null || !canUseSession(row, c.get('user'))) {
       throw new AppError('not_found', '没有这个上传会话。');
     }
@@ -3466,11 +3513,11 @@ export function createApp(deps: AppDeps): Hono<Env> {
       storedRel = placed.storedPath;
       sha256 = placed.sha256;
 
-      if (!markCompleted(deps.db, id, storedRel, sha256, new Date().toISOString())) {
+      if (!(await markCompleted(deps.db, id, storedRel, sha256, new Date().toISOString()))) {
         // 另一个 complete 抢先落库了（同一个文件被同时提交了两次）。
         // 以**先写进库的那一份**为准：先落库的才是它记下来的事实。
         // 我们刚放下的那份会成为重复文件，如实记一条日志，不悄悄吞掉。
-        const winner = getSession(deps.db, id);
+        const winner = (await getSession(deps.db, id));
         console.error(
           `[${c.get('requestId')}] 同一会话并发完成 id=${id}，` +
             `以先落库的为准 ${winner?.storedPath ?? '(读不到)'}`,
@@ -3491,7 +3538,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     if (register) {
       // 登记的是**目标目录**，不是那个压缩包：计划的下一步很可能就是把包解开、
       // 文件散进这个目录，而压缩包本身删不删由用户决定。目录才是数据集。
-      const existing = findCodeAssetByLocation(deps.db, dir);
+      const existing = (await findCodeAssetByLocation(deps.db, dir));
       if (existing !== null) {
         // 同一个目录传第二个文件是常规操作，不该堆出第二条记录。
         // 这里**不重新核对**：位置没变，沿用上一次的结论 —— 与 PATCH 的
@@ -3500,7 +3547,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
       } else {
         const probe = checkAsset(dir, null, probeRoots(deps.config.codeRoots));
         const now = new Date().toISOString();
-        const assetId = insertCodeAsset(
+        const assetId = (await insertCodeAsset(
           deps.db,
           {
             name: lastSegment(row.targetDir),
@@ -3516,14 +3563,14 @@ export function createApp(deps: AppDeps): Hono<Env> {
             createdBy: c.get('user')?.id ?? null,
           },
           now,
-        );
-        asset = getCodeAsset(deps.db, assetId);
+        ));
+        asset = (await getCodeAsset(deps.db, assetId));
         reason = probe.reason;
         assetCreated = true;
       }
     }
 
-    const fresh = getSession(deps.db, id) ?? row;
+    const fresh = (await getSession(deps.db, id)) ?? row;
     const { received, receivedBytes } = listReceived(deps.config, fresh);
 
     return c.json({
@@ -3544,9 +3591,9 @@ export function createApp(deps: AppDeps): Hono<Env> {
    *   而"删数据集"不在这个工具的能力范围内（见 code/repo.ts 的 deleteCodeAsset）。
    *   一个叫 abort 的接口顺手把几十 GB 的数据删了，是那种"点错了才发现"的事故。
    */
-  app.delete('/api/v1/uploads/:id', (c) => {
+  app.delete('/api/v1/uploads/:id', async (c) => {
     const id = c.req.param('id');
-    const row = getSession(deps.db, id);
+    const row = (await getSession(deps.db, id));
     if (row === null || !canUseSession(row, c.get('user'))) {
       throw new AppError('not_found', '没有这个上传会话。');
     }
@@ -3560,7 +3607,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     }
 
     const discarded = discardChunks(deps.config, id);
-    markAborted(deps.db, id, new Date().toISOString());
+    (await markAborted(deps.db, id, new Date().toISOString()));
     return c.json({
       aborted: { id, fileName: row.fileName, discardedChunks: discarded },
     } satisfies AbortUploadResponse);
@@ -3579,18 +3626,18 @@ export function createApp(deps: AppDeps): Hono<Env> {
     return user;
   }
 
-  app.get('/api/v1/knowledge/discovery', (c) => c.json(listDiscoveries(deps.db, discoveryUser(c))));
+  app.get('/api/v1/knowledge/discovery', async (c) => c.json((await listDiscoveries(deps.db, discoveryUser(c)))));
 
   app.patch('/api/v1/knowledge/discovery', async (c) => {
     const user = discoveryUser(c);
     const { enabled } = await readJsonObject(c);
     if (typeof enabled !== 'boolean') throw new AppError('invalid_argument', '请选择是否启用主动建议。');
-    setDiscoveryEnabled(deps.db, user.id, enabled);
-    return c.json(listDiscoveries(deps.db, user));
+    (await setDiscoveryEnabled(deps.db, user.id, enabled));
+    return c.json((await listDiscoveries(deps.db, user)));
   });
 
-  app.post('/api/v1/knowledge/discovery/:id/ignore', (c) => {
-    ignoreDiscovery(deps.db, discoveryUser(c).id, c.req.param('id'));
+  app.post('/api/v1/knowledge/discovery/:id/ignore', async (c) => {
+    (await ignoreDiscovery(deps.db, discoveryUser(c).id, c.req.param('id')));
     return c.json({ ignored: true });
   });
 
@@ -3602,11 +3649,11 @@ export function createApp(deps: AppDeps): Hono<Env> {
     return c.json(result, 201);
   });
 
-  app.get('/api/v1/knowledge/:id/draft/evidence', (c) => {
+  app.get('/api/v1/knowledge/:id/draft/evidence', async (c) => {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
     c.header('Cache-Control', 'private, no-store');
-    return c.json(readDraftEvidence(deps.db,user,c.req.param('id'),c.req.query('revision')));
+    return c.json((await readDraftEvidence(deps.db,user,c.req.param('id'),c.req.query('revision'))));
   });
 
   app.patch('/api/v1/knowledge/:id/draft', async (c) => {
@@ -3614,11 +3661,11 @@ export function createApp(deps: AppDeps): Hono<Env> {
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
     c.header('Cache-Control', 'private, no-store');
     const body = await readJsonObject(c);
-    const entry = editKnowledgeDraft(deps.db, user, c.req.param('id'), body);
+    const entry = (await editKnowledgeDraft(deps.db, user, c.req.param('id'), body));
     return c.json({ entry });
   });
 
-  app.get('/api/v1/knowledge', (c) => {
+  app.get('/api/v1/knowledge', async (c) => {
     c.header('Cache-Control', 'private, no-store');
     const limit = parseLimit(c.req.query('limit'), 50, 200);
     const status = parseKnowledgeStatus(c.req.query('status'));
@@ -3627,8 +3674,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
     // （见 listVisible 的说明）。它不影响 knowledgeScope 那层"能读全部"的判据。
     const canReview = user !== null && hasPermission(user.role, 'knowledge.review');
     return c.json({
-      items: listVisible(deps.db, limit, knowledgeScope(user), status, canReview)
-        .map((entry) => presentKnowledgeEntry(entry, user, deps.db)),
+      items: (await Promise.all((await listVisible(deps.db, limit, knowledgeScope(user), status, canReview))
+        .map(async (entry) => (await presentKnowledgeEntry(entry, user, deps.db))))),
     } satisfies ListKnowledgeEntriesResponse);
   });
 
@@ -3656,7 +3703,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
       throw new AppError('invalid_argument', '请选择有效的草稿版本。');
     }
     const canReview = hasPermission(user.role, 'knowledge.review');
-    const all = listByGroup(deps.db, groupId);
+    const all = (await listByGroup(deps.db, groupId));
 
     // 【为什么不是"自己的条目筛出来、其他人的跳过"】那样做的话，一个成员对别人的
     //   groupId 会收到 200 + 一串 skipped，等于**确认了这个批次号存在**。
@@ -3672,7 +3719,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     for (const candidate of visible) {
       try {
         await withKnowledgeDraftMutation(deps.db, candidate.id, async () => {
-          const saved = findEntry(deps.db, candidate.id);
+          const saved = (await findEntry(deps.db, candidate.id));
           if (saved === null || saved.status !== 'proposed') {
             const message = saved === null ? '这条草稿已不存在。'
               : `这条已经是「${KNOWLEDGE_STATUS_LABELS[saved.status]}」，不用再确认。`;
@@ -3683,25 +3730,21 @@ export function createApp(deps: AppDeps): Hono<Env> {
             results.push({ entryId: saved.id, outcome: 'skipped', message: '草稿已更新，请核对最新内容后重新确认。' });
             return;
           }
-          assertKnowledgeDraftReady(deps.db, saved);
-          const entry = attachDraftDocumentContext(deps.db, saved);
+          (await assertKnowledgeDraftReady(deps.db, saved));
+          const entry = (await attachDraftDocumentContext(deps.db, saved));
           const { check, lifecycle, vectorRevision } = await checkDraftPublication(deps.db, deps.config, user, entry);
-          assertKnowledgeDraftReady(deps.db, entry);
+          (await assertKnowledgeDraftReady(deps.db, entry));
           if (check.kind === 'conflict') {
             const note = { ...entry.note, conflict: check.conflict,
               ...(lifecycle === undefined ? {} : { lifecycle }) };
             if (entry.note?.draftSource === undefined) {
-              markConflicted(deps.db, entry.id, note);
+              (await markConflicted(deps.db, entry.id, note));
             } else {
-              deps.db.exec('BEGIN IMMEDIATE');
-              try {
-                assertKnowledgeDraftReady(deps.db, entry);
-                markConflicted(deps.db, entry.id, note);
-                deps.db.exec('COMMIT');
-              } catch (error) {
-                deps.db.exec('ROLLBACK');
-                throw error;
-              }
+              await withWriteTransaction(deps.db, async () => {
+                (await assertKnowledgeDraftReady(deps.db, entry));
+                (await markConflicted(deps.db, entry.id, note));
+
+              });
             }
             results.push({
               entryId: entry.id,
@@ -3718,7 +3761,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
             actor: { id: user.id },
             note,
             ...(entry.note?.draftSource === undefined ? {} : {
-              revalidate: () => assertStillDirectPublication(deps.db, user, entry, vectorRevision),
+              revalidate: async () => (await assertStillDirectPublication(deps.db, user, entry, vectorRevision)),
             }),
           });
           results.push({
@@ -3749,50 +3792,50 @@ export function createApp(deps: AppDeps): Hono<Env> {
 
   // 审核队列只显示主动提交的冲突条目。响应带上当前阈值 ——
   // 界面必须说清"≥ 多少会挂起"，否则用户不知道一条为什么被拦下。
-  app.get('/api/v1/knowledge/review', (c) => {
+  app.get('/api/v1/knowledge/review', async (c) => {
     c.header('Cache-Control', 'private, no-store');
     const limit = parseLimit(c.req.query('limit'), 100, 500);
     const user = c.get('user');
-    const queued = listReviewQueue(deps.db, limit);
+    const queued = (await listReviewQueue(deps.db, limit));
     const ids = new Set(queued.flatMap((entry) => entry.neighbor === null ? [] : [entry.neighbor.entryId]));
-    const targets = [...ids].flatMap((id) => {
-      const target = findEntry(deps.db, id);
+    const targets = (await Promise.all([...ids].map(async (id) => {
+      const target = (await findEntry(deps.db, id));
       return target?.status === 'active' ? [target] : [];
-    });
-    const present = (entry: KnowledgeEntry) => presentKnowledgeEntry(entry, user, deps.db);
-    const sources = user === null ? {} : Object.fromEntries([...queued, ...targets].flatMap((entry) => {
-      const source = inspectReviewSource(deps.db, user, entry);
+    }))).flat();
+    const present = async (entry: KnowledgeEntry) => (await presentKnowledgeEntry(entry, user, deps.db));
+    const sources = user === null ? {} : Object.fromEntries((await Promise.all([...queued, ...targets].map(async (entry) => {
+      const source = (await inspectReviewSource(deps.db, user, entry));
       return source === undefined ? [] : [[entry.id, source.summary]];
-    }));
-    return c.json({ items: queued.map(present), neighbors: targets.map(present), sources,
+    }))).flat());
+    return c.json({ items: (await Promise.all(queued.map(present))), neighbors: (await Promise.all(targets.map(present))), sources,
       threshold: deps.config.knowledgeConflictThreshold } satisfies KnowledgeReviewQueueResponse);
   });
 
-  function requireReviewDocument(c: Context<Env>, id: string): ChunkContextResponse {
+  async function requireReviewDocument(c: Context<Env>, id: string): Promise<ChunkContextResponse> {
     c.header('Cache-Control', 'private, no-store');
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
-    const currentViewer = findUserById(deps.db, user.id);
+    const currentViewer = (await findUserById(deps.db, user.id));
     if (currentViewer?.status !== 'active' || !hasPermission(currentViewer.role, 'knowledge.review')) {
       throw new AppError('permission_denied', '当前账号已不能审核知识。');
     }
-    const entry = findEntry(deps.db, id);
-    const context = entry === null ? undefined : inspectReviewSource(deps.db, toAuthUser(currentViewer), entry)?.context;
+    const entry = (await findEntry(deps.db, id));
+    const context = entry === null ? undefined : (await inspectReviewSource(deps.db, toAuthUser(currentViewer), entry))?.context;
     if (context === undefined) throw new AppError('not_found', '当前无法核对此资料来源。');
     return context;
   }
 
-  app.get('/api/v1/knowledge/review/:id/source', (c) => c.json(requireReviewDocument(c, c.req.param('id'))));
-  app.get('/api/v1/knowledge/review/:id/source/file', (c) => {
+  app.get('/api/v1/knowledge/review/:id/source', async (c) => c.json((await requireReviewDocument(c, c.req.param('id')))));
+  app.get('/api/v1/knowledge/review/:id/source/file', async (c) => {
     const id = c.req.param('id');
-    const source = requireReviewDocument(c, id);
-    return serveDocumentFile(c, source.document.id, () => {
-      const current = requireReviewDocument(c, id);
+    const source = (await requireReviewDocument(c, id));
+    return (await serveDocumentFile(c, source.document.id, async () => {
+      const current = (await requireReviewDocument(c, id));
       if (current.document.id !== source.document.id || current.chunk.id !== source.chunk.id ||
           current.sourceVersion !== source.sourceVersion) {
         throw new AppError('not_found', '当前无法核对此资料来源。');
       }
-    });
+    }));
   });
 
   // 驳回单条草案。**终态、保留行**（见 shared/knowledge.ts 的状态机说明）：
@@ -3803,12 +3846,12 @@ export function createApp(deps: AppDeps): Hono<Env> {
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
 
     const id = c.req.param('id');
-    const entry = findEntry(deps.db, id);
+    const entry = (await findEntry(deps.db, id));
     const canReview = hasPermission(user.role, 'knowledge.review');
     if (entry === null || (entry.createdById !== user.id && (!canReview || entry.note?.draftSource !== undefined))) {
       throw new AppError('not_found', '没有这条知识条目。');
     }
-    return withKnowledgeDraftMutation(deps.db, id, async () => {
+    return (withKnowledgeDraftMutation(deps.db, id, async () => {
       if (entry.status !== 'proposed') {
         throw new AppError(
           'invalid_argument',
@@ -3817,13 +3860,13 @@ export function createApp(deps: AppDeps): Hono<Env> {
       }
 
       const reason = readOptionalReason(body['reason'], '驳回原因');
-      if (!markRejected(deps.db, id, reason === null ? entry.note : { ...entry.note, reason }, 'proposed')) {
+      if (!(await markRejected(deps.db, id, reason === null ? entry.note : { ...entry.note, reason }, 'proposed'))) {
         throw new AppError('invalid_argument', '草稿状态已经变化，请刷新。', { httpStatus: 409 });
       }
-      const after = findEntry(deps.db, id);
+      const after = (await findEntry(deps.db, id));
       if (after === null) throw new AppError('internal', '驳回后回读失败。');
-      return c.json({ entry: presentKnowledgeEntry(after, user, deps.db) } satisfies RejectKnowledgeResponse);
-    });
+      return c.json({ entry: (await presentKnowledgeEntry(after, user, deps.db)) } satisfies RejectKnowledgeResponse);
+    }));
   });
 
   // 重新提交：把一条已驳回 / 已撤回的知识，作为一条**新草案**提回来。
@@ -3835,7 +3878,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
 
-    const source = findEntry(deps.db, c.req.param('id'));
+    const source = (await findEntry(deps.db, c.req.param('id')));
     const canReview = hasPermission(user.role, 'knowledge.review');
     // 不存在与不可见回同一个 404（同驳回）：不让人拿状态码探"这条存不存在"。
     if (source === null || (source.createdById !== user.id && (!canReview || source.note?.draftSource !== undefined))) {
@@ -3849,9 +3892,9 @@ export function createApp(deps: AppDeps): Hono<Env> {
       );
     }
 
-    assertKnowledgeDraftSource(deps.db, source);
+    (await assertKnowledgeDraftSource(deps.db, source));
     const id = randomUUID();
-    insertResubmission(deps.db, {
+    (await insertResubmission(deps.db, {
       id,
       kind: source.kind,
       content: source.content,
@@ -3860,10 +3903,10 @@ export function createApp(deps: AppDeps): Hono<Env> {
       createdBy: user.id,
       sourceEntryId: source.id,
       source,
-    });
-    const after = findEntry(deps.db, id);
+    }));
+    const after = (await findEntry(deps.db, id));
     if (after === null) throw new AppError('internal', '重新提交后回读失败。');
-    return c.json({ entry: presentKnowledgeEntry(after, user, deps.db) } satisfies ResubmitKnowledgeResponse);
+    return c.json({ entry: (await presentKnowledgeEntry(after, user, deps.db)) } satisfies ResubmitKnowledgeResponse);
   });
 
   // 撤回一条已生效的知识：把它从索引里撤下。**不可撤销**（要恢复只能重新提交）。
@@ -3876,7 +3919,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
 
     const id = c.req.param('id');
-    const entry = findEntry(deps.db, id);
+    const entry = (await findEntry(deps.db, id));
     const canReview = hasPermission(user.role, 'knowledge.review');
     if (entry === null || (entry.createdById !== user.id &&
         (!canReview || (entry.note?.draftSource !== undefined && entry.note.draftSubmitted !== true)))) {
@@ -3895,14 +3938,14 @@ export function createApp(deps: AppDeps): Hono<Env> {
     // 这条已撤回，但相同内容还被另一条已生效的知识引用，索引没有撤下。
     const documentRemoved =
       entry.documentId !== null &&
-      withdrawDocumentIfUnreferenced(deps.db, entry.documentId, entry.id) > 0;
-    markWithdrawn(deps.db, id, {
+      (await withdrawDocumentIfUnreferenced(deps.db, entry.documentId, entry.id)) > 0;
+    (await markWithdrawn(deps.db, id, {
       ...(entry.note ?? {}),
       withdrawn: { by: user.id, at: now, ...(reason === null ? {} : { reason }) },
-    });
-    const after = findEntry(deps.db, id);
+    }));
+    const after = (await findEntry(deps.db, id));
     if (after === null) throw new AppError('internal', '撤回后回读失败。');
-    return c.json({ entry: presentKnowledgeEntry(after, user, deps.db), documentRemoved } satisfies WithdrawKnowledgeResponse);
+    return c.json({ entry: (await presentKnowledgeEntry(after, user, deps.db)), documentRemoved } satisfies WithdrawKnowledgeResponse);
   });
 
   // 裁决冲突。三种选择，见 shared 的 KNOWLEDGE_RESOLUTION_LABELS。
@@ -3916,12 +3959,12 @@ export function createApp(deps: AppDeps): Hono<Env> {
 
     const id = c.req.param('id');
     const resolution = readResolution(body['resolution']);
-    const entry = findEntry(deps.db, id);
+    const entry = (await findEntry(deps.db, id));
     if (entry === null || (entry.note?.draftSource !== undefined && entry.note.draftSubmitted !== true &&
         entry.createdById !== user.id)) {
       throw new AppError('not_found', '没有这条知识条目。');
     }
-    return withKnowledgeDraftMutation(deps.db, id, async () => {
+    return (await withKnowledgeDraftMutation(deps.db, id, async () => {
       if (entry.status !== 'conflicted') {
         throw new AppError(
           'invalid_argument',
@@ -3935,24 +3978,24 @@ export function createApp(deps: AppDeps): Hono<Env> {
 
       // ── 驳回本条：最省事的一条。新条落终态，旧条一个字节都不动。 ──
       if (resolution === 'reject') {
-        if (!markRejected(deps.db, id, {
+        if (!(await markRejected(deps.db, id, {
           ...(entry.note ?? {}),
           resolution: { kind: 'reject', by: user.id, at: now },
           ...(lifecycle === undefined ? {} : { lifecycle: { ...lifecycle, mode: 'reject' } }),
-        }, 'conflicted')) {
+        }, 'conflicted'))) {
           throw new AppError('invalid_argument', '草稿刚被其他人处理，请刷新审核队列。', { httpStatus: 409 });
         }
-        const after = findEntry(deps.db, id);
+        const after = (await findEntry(deps.db, id));
         if (after === null) throw new AppError('internal', '裁决后回读失败。');
-        return c.json({ entry: presentKnowledgeEntry(after, user, deps.db), supersededEntryId: null } satisfies ResolveKnowledgeResponse);
+        return c.json({ entry: (await presentKnowledgeEntry(after, user, deps.db)), supersededEntryId: null } satisfies ResolveKnowledgeResponse);
       }
 
       if (lifecycle !== undefined) {
         const supersededEntryId = await resolveLifecycle(deps.db, deps.config, user, entry, lifecycle,
           resolution, body['mergedContent'], now);
-        const accepted = findEntry(deps.db, id);
+        const accepted = (await findEntry(deps.db, id));
         if (accepted === null) throw new AppError('internal', '裁决后回读失败。');
-        return c.json({ entry: presentKnowledgeEntry(accepted, user, deps.db), supersededEntryId } satisfies ResolveKnowledgeResponse);
+        return c.json({ entry: (await presentKnowledgeEntry(accepted, user, deps.db)), supersededEntryId } satisfies ResolveKnowledgeResponse);
       }
       if (entry.note?.lifecycleVersion === 1) {
         throw new AppError('invalid_argument', '审核项目缺少对照版本。请驳回后由作者重新提交。', { httpStatus: 409 });
@@ -3980,17 +4023,17 @@ export function createApp(deps: AppDeps): Hono<Env> {
         },
       };
 
-      assertKnowledgeDraftReady(deps.db, entry);
+      (await assertKnowledgeDraftReady(deps.db, entry));
       const admitted = await admitEntry(deps.db, deps.config, {
         entry,
         actor: { id: user.id },
         note,
-        ...(entry.note?.draftSource === undefined ? {} : { revalidate: () => assertKnowledgeDraftReady(deps.db, entry) }),
+        ...(entry.note?.draftSource === undefined ? {} : { revalidate: async () => (await assertKnowledgeDraftReady(deps.db, entry)) }),
       });
 
       let supersededEntryId: string | null = null;
       if (resolution === 'supersede' && conflict !== undefined) {
-        const neighbor = findEntry(deps.db, conflict.neighborEntryId);
+        const neighbor = (await findEntry(deps.db, conflict.neighborEntryId));
         if (neighbor !== null) {
           supersededEntryId = neighbor.id;
           // 【顺序很关键：先撤索引，再标状态】
@@ -4000,7 +4043,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
           //   同一份文档（uploadDocument 的 content_hash 去重）；"新条与邻居同文档"
           //   只是它的一种情形，守卫一并覆盖，不再单独判断 admitted.documentId。
           if (neighbor.documentId !== null) {
-            const removed = withdrawDocumentIfUnreferenced(deps.db, neighbor.documentId, neighbor.id);
+            const removed = (await withdrawDocumentIfUnreferenced(deps.db, neighbor.documentId, neighbor.id));
             if (removed === 0) {
               // 两种可能：文档已不在表里（异常），或仍有别的已生效条目指着它（正常）。
               // 不再为后者报警 —— 共用文档是预期内的情形，不是故障。
@@ -4010,17 +4053,17 @@ export function createApp(deps: AppDeps): Hono<Env> {
               );
             }
           }
-          markSuperseded(deps.db, neighbor.id, {
+          (await markSuperseded(deps.db, neighbor.id, {
             ...(neighbor.note ?? {}),
             resolution: { kind: 'supersede', by: user.id, at: now, supersededEntryId: neighbor.id },
-          });
+          }));
         }
       }
 
-      const after = findEntry(deps.db, id);
+      const after = (await findEntry(deps.db, id));
       if (after === null) throw new AppError('internal', '裁决后回读失败。');
-      return c.json({ entry: presentKnowledgeEntry(after, user, deps.db), supersededEntryId } satisfies ResolveKnowledgeResponse);
-    });
+      return c.json({ entry: (await presentKnowledgeEntry(after, user, deps.db)), supersededEntryId } satisfies ResolveKnowledgeResponse);
+    }));
   });
 
   // ── 巡检（阶段 6）──────────────────────────────────────────
@@ -4034,8 +4077,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
   //   否则只看严格属于自己的），所以这里登记最弱的 authenticated 即可 ——
   //   与 /me/* 同一条思路：行级过滤已经保证了边界，再叠一个权限点只会多一个
   //   要跟着同步的地方。
-  app.get('/api/v1/patrol/rules', (c) => {
-    return c.json({ rules: listRules(deps.db) } satisfies PatrolRulesResponse);
+  app.get('/api/v1/patrol/rules', async (c) => {
+    return c.json({ rules: (await listRules(deps.db)) } satisfies PatrolRulesResponse);
   });
 
   // 改规则。PATCH 语义：只传要改的项，不出现的键一律不动。
@@ -4051,36 +4094,32 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const now = new Date().toISOString();
     // 多条改动一个事务：一次 PATCH 要么全生效、要么一条都不动。半生效的规则集
     // 会让"我明明把外审改成 45 天了"变成一桩谁都说不清的悬案。
-    deps.db.exec('BEGIN');
-    try {
+    await withWriteTransaction(deps.db, async () => {
       for (const u of updates) {
         const patch: { thresholdDays?: number; enabled?: boolean } = {};
         if (u.thresholdDays !== undefined) patch.thresholdDays = u.thresholdDays;
         if (u.enabled !== undefined) patch.enabled = u.enabled;
-        const updated = updateRule(deps.db, u.status, patch, actor.id, now);
+        const updated = (await updateRule(deps.db, u.status, patch, actor.id, now));
         if (updated === null) {
           throw new AppError('invalid_argument', `巡检规则里没有「${u.status}」这一档。`);
         }
       }
-      deps.db.exec('COMMIT');
-    } catch (err) {
-      deps.db.exec('ROLLBACK');
-      throw err;
-    }
-    return c.json({ rules: listRules(deps.db) } satisfies PatrolRulesResponse);
+
+    });
+    return c.json({ rules: (await listRules(deps.db)) } satisfies PatrolRulesResponse);
   });
 
   // 立即巡检一次。与定时巡检走的是**同一个** `reconcile` ——
   // 手工触发不是另一套逻辑，否则"手动跑出来的结论和自动的不一样"会没法解释。
-  app.post('/api/v1/patrol/run', (c) => {
-    return c.json(reconcile(deps.db, new Date()) satisfies PatrolRunSummary);
+  app.post('/api/v1/patrol/run', async (c) => {
+    return c.json((await reconcile(deps.db, new Date())) satisfies PatrolRunSummary);
   });
 
-  app.get('/api/v1/patrol/tasks', (c) => {
+  app.get('/api/v1/patrol/tasks', async (c) => {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
     const limit = parseLimit(c.req.query('limit'), 200, 500);
-    return c.json({ items: listTasks(deps.db, limit, patrolViewer(user)) } satisfies PatrolTasksResponse);
+    return c.json({ items: (await listTasks(deps.db, limit, patrolViewer(user))) } satisfies PatrolTasksResponse);
   });
 
   // 忽略一条待办。记下忽略人与时间；**只对这一版投稿生效** ——
@@ -4096,13 +4135,13 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
 
-    const task = dismissTask(
+    const task = (await dismissTask(
       deps.db,
       c.req.param('id'),
       patrolViewer(user),
       reason,
       new Date().toISOString(),
-    );
+    ));
     // 看不见 / 不存在 / 已消解，对外都是同一个 404 —— 不泄露"这条存在但不是你的"
     //（与 submissions 的 404 口径一致）。
     if (task === null) throw new AppError('not_found', '没有这条待办。');
@@ -4118,9 +4157,9 @@ export function createApp(deps: AppDeps): Hono<Env> {
   //
   // 【since 收的是绝对时刻，不是"最近 N 天"】省得服务端再猜一次时区。
   //   缺省 = 全部历史，并把 null 如实带回，让界面能写清统计范围。
-  app.get('/api/v1/admin/usage', (c) => {
+  app.get('/api/v1/admin/usage', async (c) => {
     const since = parseSince(c.req.query('since'));
-    const byUser = sumUsageByUser(deps.db, since ?? undefined).map((row) => ({
+    const byUser = (await sumUsageByUser(deps.db, since ?? undefined)).map((row) => ({
       key: row.userId ?? 'unattributed',
       label: row.userId === null ? '未记录归属（阶段 1–3）' : (row.displayName ?? row.userId),
       totals: toMyUsageTotals(row.totals),
@@ -4128,19 +4167,19 @@ export function createApp(deps: AppDeps): Hono<Env> {
       // 而不是混进"按人"里当成一个叫"未记录"的人。
       ...(row.userId === null ? { isUnattributed: true } : {}),
     }));
-    const byDay = listUsageByLocalDay(deps.db, since ?? undefined).map((row) => ({
+    const byDay = (await listUsageByLocalDay(deps.db, since ?? undefined)).map((row) => ({
       key: row.day,
       label: row.day,
       totals: toMyUsageTotals(row.totals),
     }));
     const body: AdminUsageResponse = {
-      total: toMyUsageTotals(sumUsageTotal(deps.db, since ?? undefined)),
+      total: toMyUsageTotals((await sumUsageTotal(deps.db, since ?? undefined))),
       since,
       byUser,
       byDay,
       // 本阶段只读展示配额：配了行就是"已配置"，但**不阻断任何请求**
       // （03 号 §7 的 A 类成本边界）。没配就如实说"未设"，不显示 0。
-      quota: { configured: countUserQuotas(deps.db) > 0 },
+      quota: { configured: (await countUserQuotas(deps.db)) > 0 },
     };
     return c.json(body);
   });
@@ -4152,7 +4191,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   //
   // 【为什么默认不筛】进入页面先看到全部反馈，再点"只看踩"。默认只给踩的话，
   //   那些"赞"永远没人看，而它们恰恰是判断"这套问答到底有没有用"的正样本。
-  app.get('/api/v1/admin/feedback', (c) => {
+  app.get('/api/v1/admin/feedback', async (c) => {
     const raw = c.req.query('rating');
     let rating: FeedbackRating | null = null;
     if (raw === 'up' || raw === 'down') {
@@ -4163,9 +4202,9 @@ export function createApp(deps: AppDeps): Hono<Env> {
     }
 
     const body: ListAdminFeedbackResponse = {
-      items: listAdminFeedback(deps.db, rating, parseLimit(c.req.query('limit'), 200, 500), c.req.query('status') === 'pending', parseOffset(c.req.query('offset'))),
-      pendingTotal: countPendingFeedback(deps.db),
-      counts: feedbackCounts(deps.db),
+      items: (await listAdminFeedback(deps.db, rating, parseLimit(c.req.query('limit'), 200, 500), c.req.query('status') === 'pending', parseOffset(c.req.query('offset')))),
+      pendingTotal: (await countPendingFeedback(deps.db)),
+      counts: (await feedbackCounts(deps.db)),
     };
     return c.json(body);
   });
@@ -4182,29 +4221,29 @@ export function createApp(deps: AppDeps): Hono<Env> {
   app.post('/api/v1/admin/feedback/:runId/review', async (c) => {
     const body = await c.req.json().catch(() => null);
     if (typeof body?.updatedAt !== 'string') throw new AppError('invalid_argument','缺少反馈版本。');
-    const done = deps.db.prepare(`INSERT INTO feedback_reviews(run_id,feedback_updated_at,reviewed_by,reviewed_at)
+    const done = (await deps.db.prepare(`INSERT INTO feedback_reviews(run_id,feedback_updated_at,reviewed_by,reviewed_at)
       SELECT run_id,updated_at,?,? FROM answer_feedback WHERE run_id=? AND rating='down' AND updated_at=?
       ON CONFLICT(run_id) DO UPDATE SET feedback_updated_at=excluded.feedback_updated_at,reviewed_by=excluded.reviewed_by,reviewed_at=excluded.reviewed_at`)
-      .run(c.get('user')!.id,new Date().toISOString(),c.req.param('runId'),body.updatedAt);
+      .run(c.get('user')!.id,new Date().toISOString(),c.req.param('runId'),body.updatedAt));
     if (!done.changes) throw new AppError('invalid_argument','反馈已变化，请刷新后再处理。',{httpStatus:409});
     return c.json({reviewed:true});
   });
-  app.post('/api/v1/admin/feedback/:runId/export', (c) => {
+  app.post('/api/v1/admin/feedback/:runId/export', async (c) => {
     const user = c.get('user');
     if (user === null) throw new AppError('unauthenticated', '请先登录。');
 
     const runId = c.req.param('runId');
-    const item = getAdminFeedback(deps.db, runId);
+    const item = (await getAdminFeedback(deps.db, runId));
     if (item === null) throw new AppError('not_found', '没有找到这条反馈。');
 
     const generatedAt = new Date().toISOString();
-    insertFeedbackExport(deps.db, {
+    (await insertFeedbackExport(deps.db, {
       id: randomUUID(),
       runId,
       rating: item.rating,
       exportedBy: user.id,
       exportedAt: generatedAt,
-    });
+    }));
 
     const question = item.question ?? '（原问答记录已不存在）';
     const caseId = `FB-${runId.slice(0, 8).toUpperCase()}`;
@@ -4263,7 +4302,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   // 【筛选缺省 = 不筛】与反馈页同一条判断：进入页面先看到全部，再按结果/人/ID
   //   收窄。拼错的 outcome 不能静默退化成"全部"—— 那会让一次笔误看起来像
   //   "这一档一条都没有"。
-  app.get('/api/v1/admin/traces', (c) => {
+  app.get('/api/v1/admin/traces', async (c) => {
     const rawOutcome = c.req.query('outcome');
     let outcome: AskOutcome | undefined;
     if (rawOutcome !== undefined && rawOutcome !== '' && rawOutcome !== 'all') {
@@ -4278,17 +4317,17 @@ export function createApp(deps: AppDeps): Hono<Env> {
 
     const runId = (c.req.query('runId') ?? '').trim();
     const userId = (c.req.query('userId') ?? '').trim();
-    const body: ListAdminTracesResponse = listRunTraces(deps.db, {
+    const body: ListAdminTracesResponse = (await listRunTraces(deps.db, {
       ...(runId === '' ? {} : { runId }),
       ...(userId === '' ? {} : { userId }),
       ...(outcome === undefined ? {} : { outcome }),
       limit: parseLimit(c.req.query('limit'), 100, 500),
-    });
+    }));
     return c.json(body);
   });
 
-  app.get('/api/v1/admin/traces/:runId', (c) => {
-    const item = getRunTrace(deps.db, c.req.param('runId'));
+  app.get('/api/v1/admin/traces/:runId', async (c) => {
+    const item = (await getRunTrace(deps.db, c.req.param('runId')));
     if (item === null) throw new AppError('not_found', '没有找到这次运行的 Trace。');
     return c.json(item satisfies AdminTraceDetail);
   });
@@ -4339,43 +4378,43 @@ export function createApp(deps: AppDeps): Hono<Env> {
     return owner;
   };
   const feedbackScope=(c:Context<Env>)=>({occ:c.req.param('occ')!,owner:c.req.param('owner')!,version:c.req.param('version')!,actor:c.get('user')!.id});
-  app.get('/api/v1/meetings/:occ/feedback/:owner/:version',c=>{
+  app.get('/api/v1/meetings/:occ/feedback/:owner/:version',async c=>{
     c.header('Cache-Control','private, no-store');
-    return c.json(feedbackView(deps,feedbackScope(c)));
+    return c.json((await feedbackView(deps,feedbackScope(c))));
   });
   app.post('/api/v1/meetings/:occ/feedback/:owner/:version',async c=>
-    c.json(decideFeedback(deps,feedbackScope(c),await readJsonObject(c))));
+    c.json((await decideFeedback(deps,feedbackScope(c),await readJsonObject(c)))));
   app.post('/api/v1/meetings/:occ/feedback/:owner/:version/extract',async c=>
     c.json(await extractFeedback(deps,feedbackScope(c),await readJsonObject(c))));
-  app.get('/api/v1/meetings/:occ/confirmed-record/:owner', c => {
+  app.get('/api/v1/meetings/:occ/confirmed-record/:owner', async c => {
     c.header('Cache-Control','private, no-store');
-    return c.json(confirmedView(deps.db,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id));
+    return c.json((await confirmedView(deps.db,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id)));
   });
   app.post('/api/v1/meetings/:occ/confirmed-record/:owner', async c =>
-    c.json(confirmRecord(deps.db,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id,await readJsonObject(c))));
+    c.json((await confirmRecord(deps.db,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id,await readJsonObject(c)))));
   app.post('/api/v1/meetings/:occ/confirmed-record/:owner/withdraw', async c =>
-    c.json(revokeRecord(deps.db,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id,await readJsonObject(c))));
-  app.get('/api/v1/meetings/:occ/record-draft', c => {
+    c.json((await revokeRecord(deps.db,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id,await readJsonObject(c)))));
+  app.get('/api/v1/meetings/:occ/record-draft', async c => {
     c.header('Cache-Control','private, no-store');
-    return c.json(draftView(deps,c.req.param('occ'),c.get('user')!.id));
+    return c.json((await draftView(deps,c.req.param('occ'),c.get('user')!.id)));
   });
   app.put('/api/v1/meetings/:occ/record-draft', async c =>
-    c.json(saveManual(deps,c.req.param('occ'),c.get('user')!.id,await readJsonObject(c))));
+    c.json((await saveManual(deps,c.req.param('occ'),c.get('user')!.id,await readJsonObject(c)))));
   app.post('/api/v1/meetings/:occ/record-draft/generate', async c =>
     c.json(await generateRecord(deps,c.req.param('occ'),c.get('user')!.id,await readJsonObject(c))));
-  app.get('/api/v1/meeting-submissions', c => {
+  app.get('/api/v1/meeting-submissions', async c => {
     c.header('Cache-Control','private, no-store');
-    return c.json({items:visibleSubmissionLinks(deps.db,c.get('user')!.id)});
+    return c.json({items:(await visibleSubmissionLinks(deps.db,c.get('user')!.id))});
   });
-  app.get('/api/v1/meetings/:occ/submissions/:owner', c => {
+  app.get('/api/v1/meetings/:occ/submissions/:owner', async c => {
     c.header('Cache-Control','private, no-store');
-    return c.json(readSubmission(deps.db,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id));
+    return c.json((await readSubmission(deps.db,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id)));
   });
-  app.put('/api/v1/meetings/:occ/submissions/:owner',async c=>c.json(saveSubmission(deps.db,c.req.param('occ'),ownSubmission(c,c.req.param('owner')),await readJsonObject(c))));
+  app.put('/api/v1/meetings/:occ/submissions/:owner',async c=>c.json((await saveSubmission(deps.db,c.req.param('occ'),ownSubmission(c,c.req.param('owner')),await readJsonObject(c)))));
   app.post('/api/v1/meetings/:occ/submissions/:owner/materials',bodyLimit({maxSize:PRIVATE_MATERIAL_MAX_BYTES+65536,onError:()=>{throw new AppError('invalid_argument','单个上传限 10 MiB。',{httpStatus:413});}}),async c=>{
     const owner=ownSubmission(c,c.req.param('owner'));
     const occ=c.req.param('occ');
-    assertSubmissionOpen(deps.db,occ,owner);
+    (await assertSubmissionOpen(deps.db,occ,owner));
     const form=await c.req.formData();
     const file=form.get('file'), revision=form.get('revision'), replace=form.get('replace');
     if(!(file instanceof File)||typeof revision!=='string'||!/^\d+$/.test(revision)|| (replace!==null&&typeof replace!=='string'))throw new AppError('invalid_argument','请选择文件并提供当前修订。');
@@ -4384,29 +4423,29 @@ export function createApp(deps: AppDeps): Hono<Env> {
   app.post('/api/v1/meetings/:occ/submissions/:owner/materials/:mid',async c=>{
     const owner=ownSubmission(c,c.req.param('owner'));
     const data=await readJsonObject(c);
-    return c.json(changeMaterial(deps.db,c.req.param('occ'),owner,c.req.param('mid'),data.revision,data.action));
+    return c.json((await changeMaterial(deps.db,c.req.param('occ'),owner,c.req.param('mid'),data.revision,data.action)));
   });
-  app.get('/api/v1/meetings/:occ/submissions/:owner/materials/:mid/file', c=>{
-    const file=downloadMaterial(deps.db,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id,c.req.param('mid'));
+  app.get('/api/v1/meetings/:occ/submissions/:owner/materials/:mid/file', async c=>{
+    const file=(await downloadMaterial(deps.db,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id,c.req.param('mid')));
     return new Response(new Uint8Array(file.bytes),{headers:{'Content-Type':'application/octet-stream','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(file.name).replaceAll("'","%27")}});
   });
 
-  app.get('/api/v1/meeting-groups/:id/configuration', c => {
+  app.get('/api/v1/meeting-groups/:id/configuration', async c => {
     const group=c.req.param('id');
-    if (!deps.db.prepare('SELECT 1 FROM meeting_groups WHERE id=?').get(group)) throw new AppError('not_found','组会小组不存在。');
-    const users=deps.db.prepare(`SELECT u.id,u.display_name name,u.role,coalesce(m.active,0) member,coalesce(m.can_create_series,0) creator
-      FROM users u LEFT JOIN meeting_memberships m ON m.user_id=u.id AND m.group_id=? WHERE u.status='active' ORDER BY name,u.id`).all(group);
-    const series=deps.db.prepare('SELECT s.id,s.title FROM meeting_series s JOIN meeting_series_scopes c ON c.id=s.id WHERE c.group_id=? ORDER BY title').all(group);
-    const mentors=deps.db.prepare('SELECT mentor_id mentor,student_id student FROM meeting_mentor_assignments WHERE group_id=?').all(group);
-    const managers=deps.db.prepare('SELECT series_id series,user_id user FROM meeting_series_managers WHERE group_id=?').all(group);
+    if (!(await deps.db.prepare('SELECT 1 FROM meeting_groups WHERE id=?').get(group))) throw new AppError('not_found','组会小组不存在。');
+    const users=(await deps.db.prepare(`SELECT u.id,u.display_name name,u.role,coalesce(m.active,0) member,coalesce(m.can_create_series,0) creator
+      FROM users u LEFT JOIN meeting_memberships m ON m.user_id=u.id AND m.group_id=? WHERE u.status='active' ORDER BY name,u.id`).all(group));
+    const series=(await deps.db.prepare('SELECT s.id,s.title FROM meeting_series s JOIN meeting_series_scopes c ON c.id=s.id WHERE c.group_id=? ORDER BY title').all(group));
+    const mentors=(await deps.db.prepare('SELECT mentor_id mentor,student_id student FROM meeting_mentor_assignments WHERE group_id=?').all(group));
+    const managers=(await deps.db.prepare('SELECT series_id series,user_id user FROM meeting_series_managers WHERE group_id=?').all(group));
     return c.json({users,series,mentors,managers});
   });
-  app.get('/api/v1/meetings', c => c.json({ items: listInstances(deps.db,c.get('user')!.id) }));
-  app.get('/api/v1/meetings/:id', c => c.json(instanceDetail(deps.db,c.req.param('id'),c.get('user')!.id)));
-  app.patch('/api/v1/meetings/:id', async c => c.json(editInstance(deps.db,c.req.param('id'),c.get('user')!.id,await readJsonObject(c))));
-  app.get('/api/v1/meeting-groups/:group/series', c => c.json({items:managedSchedules(deps.db,c.req.param('group'),c.get('user')!.id)}));
+  app.get('/api/v1/meetings', async c => c.json({ items: (await listInstances(deps.db,c.get('user')!.id)) }));
+  app.get('/api/v1/meetings/:id', async c => c.json((await instanceDetail(deps.db,c.req.param('id'),c.get('user')!.id))));
+  app.patch('/api/v1/meetings/:id', async c => c.json((await editInstance(deps.db,c.req.param('id'),c.get('user')!.id,await readJsonObject(c)))));
+  app.get('/api/v1/meeting-groups/:group/series', async c => c.json({items:(await managedSchedules(deps.db,c.req.param('group'),c.get('user')!.id))}));
   registerChannelRoutes(app, deps.db, readJsonObject);
-  app.get('/api/v1/meetings/:occ/preparation/:owner',c=>{c.header('Cache-Control','private, no-store');return c.json(preparationView(deps,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id));});
+  app.get('/api/v1/meetings/:occ/preparation/:owner',async c=>{c.header('Cache-Control','private, no-store');return c.json((await preparationView(deps,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id)));});
   app.post('/api/v1/meetings/:occ/preparation/:owner',async c=>c.json(await updatePreparation(deps,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id,await readJsonObject(c))));
   registerAdviceRoutes(app,deps,readJsonObject);
   registerGrowthRoutes(app,deps,readJsonObject);
@@ -4414,18 +4453,18 @@ export function createApp(deps: AppDeps): Hono<Env> {
   registerMentorWorkspaceRoutes(app, deps.db);
   registerTaskRoutes(app, deps.db, readJsonObject);
   registerProgressRoutes(app,deps,availableResearchTasks,readJsonObject);
-  app.get('/api/v1/student-workspace',c=>{c.header('Cache-Control','private, no-store');return c.json(studentWorkspace(deps.db,c.get('user')!.id));});
+  app.get('/api/v1/student-workspace',async c=>{c.header('Cache-Control','private, no-store');return c.json((await studentWorkspace(deps.db,c.get('user')!.id)));});
   registerMeetingNotificationRoutes(app,deps.db,readJsonObject);
-  app.post('/api/v1/meeting-groups/:group/series', async c => c.json(createMeetingSeries(deps.db,c.req.param('group'),c.get('user')!.id,await readJsonObject(c)),201));
-  app.get('/api/v1/meeting-groups/:group/series/:series', c => c.json(readSchedule(deps.db,c.req.param('group'),c.req.param('series'),c.get('user')!.id)));
-  app.patch('/api/v1/meeting-groups/:group/series/:series/rule', async c => c.json(changeRule(deps.db,c.req.param('group'),c.req.param('series'),c.get('user')!.id,await readJsonObject(c))));
-  app.patch('/api/v1/meeting-groups/:group/series/:series/occurrences/:occurrence', async c => c.json(changeOccurrence(deps.db,c.req.param('group'),c.req.param('series'),c.req.param('occurrence'),c.get('user')!.id,await readJsonObject(c))));
+  app.post('/api/v1/meeting-groups/:group/series', async c => c.json((await createMeetingSeries(deps.db,c.req.param('group'),c.get('user')!.id,await readJsonObject(c))),201));
+  app.get('/api/v1/meeting-groups/:group/series/:series', async c => c.json((await readSchedule(deps.db,c.req.param('group'),c.req.param('series'),c.get('user')!.id))));
+  app.patch('/api/v1/meeting-groups/:group/series/:series/rule', async c => c.json((await changeRule(deps.db,c.req.param('group'),c.req.param('series'),c.get('user')!.id,await readJsonObject(c)))));
+  app.patch('/api/v1/meeting-groups/:group/series/:series/occurrences/:occurrence', async c => c.json((await changeOccurrence(deps.db,c.req.param('group'),c.req.param('series'),c.req.param('occurrence'),c.get('user')!.id,await readJsonObject(c)))));
 
-  app.get('/api/v1/meeting-groups', c => c.json({ items: listMeetingGroups(deps.db, c.get('user')!) }));
-  app.get('/api/v1/meeting-groups/:id/subjects', c => c.json({ items: listMeetingSubjects(deps.db, c.get('user')!.id, c.req.param('id')) }));
-  app.post('/api/v1/meeting-groups', async c => c.json(createMeetingGroup(deps.db, c.get('user')!.id, (await readJsonObject(c)).name), 201));
+  app.get('/api/v1/meeting-groups', async c => c.json({ items: (await listMeetingGroups(deps.db, c.get('user')!)) }));
+  app.get('/api/v1/meeting-groups/:id/subjects', async c => c.json({ items: (await listMeetingSubjects(deps.db, c.get('user')!.id, c.req.param('id'))) }));
+  app.post('/api/v1/meeting-groups', async c => c.json((await createMeetingGroup(deps.db, c.get('user')!.id, (await readJsonObject(c)).name)), 201));
   app.put('/api/v1/meeting-groups/:id/access', async c => {
-    changeMeetingAccess(deps.db, c.get('user')!.id, c.req.param('id'), await readJsonObject(c));
+    (await changeMeetingAccess(deps.db, c.get('user')!.id, c.req.param('id'), await readJsonObject(c)));
     return c.json({ ok: true });
   });
 
@@ -4617,6 +4656,7 @@ async function readAskBody(c: Context<Env>): Promise<{
   documentScope?: AskDocumentScopeV1;
   conversationId?: string;
   clientRequestId?: string;
+  ragConsent:RagConsent;
 }> {
   const raw = await readJsonBody(c);
 
@@ -4652,7 +4692,7 @@ async function readAskBody(c: Context<Env>): Promise<{
       typeof clientRequestId !== 'string' || clientRequestId.length < 1 || clientRequestId.length > 128)) {
     throw new AppError('invalid_argument', '科研主题或请求标识无效。');
   }
-  return { question, history: parseAskHistory(body['history']),
+  return { question,ragConsent:parseRagConsent(body), history: parseAskHistory(body['history']),
     ...(typeof conversationId === 'string' && typeof clientRequestId === 'string' ? { conversationId, clientRequestId } : {}),
     ...(documentScope === undefined ? {} : { documentScope }) };
 }
@@ -5370,7 +5410,7 @@ function optionalText(raw: unknown): string | undefined {
   return trimmed === '' ? undefined : trimmed;
 }
 
-function resolveRankingCategory(db: Db, journalId: string, year: number, system: string, raw: unknown, level: unknown) {
+async function resolveRankingCategory(db: Db, journalId: string, year: number, system: string, raw: unknown, level: unknown) {
   const name = optionalText(raw) ?? '';
   if (level === undefined) return {category: name};
   if (level === 'unknown' || (system === 'JCR' && level === 'jcr')) {
@@ -5380,8 +5420,8 @@ function resolveRankingCategory(db: Db, journalId: string, year: number, system:
     throw new AppError('invalid_argument', '分区体系和学科层级不匹配，或未填写学科名。');
   }
   // 标注过层级的旧行仍用原学科名作证据键，后续订正沿用同一条记录。
-  const legacy = db.prepare(`SELECT 1 FROM journal_rankings WHERE journal_id = ? AND year = ?
-    AND system = ? AND category = ? AND category_level = ?`).get(journalId, year, system, name, level);
+  const legacy = (await db.prepare(`SELECT 1 FROM journal_rankings WHERE journal_id = ? AND year = ?
+    AND system = ? AND category = ? AND category_level = ?`).get(journalId, year, system, name, level));
   const categoryLevel: 'major' | 'minor' = level;
   return {category: legacy ? name : (level === 'major' ? '大类：' : '小类：') + name, categoryLevel};
 }
@@ -5525,12 +5565,12 @@ function readPersonStatus(raw: unknown): PersonStatus {
  * 账号绑定必须由管理员确认，且一个账号最多绑一条人员记录。
  * 不按姓名自动匹配 —— 同名的人可能不止一个。
  */
-function assertUserBindable(db: Db, userId: string | null, exceptPersonId: string | null): void {
+async function assertUserBindable(db: Db, userId: string | null, exceptPersonId: string | null): Promise<void> {
   if (userId === null) return;
-  if (findUserById(db, userId) === undefined) {
+  if ((await findUserById(db, userId)) === undefined) {
     throw new AppError('invalid_argument', '要绑定的账号不存在。');
   }
-  const holder = findPersonByUserId(db, userId);
+  const holder = (await findPersonByUserId(db, userId));
   if (holder !== null && holder.id !== exceptPersonId) {
     throw new AppError('invalid_argument', '这个账号已经绑定了另一条人员记录。', { httpStatus: 409 });
   }
@@ -5751,15 +5791,15 @@ function xlsxResponse(c: Context<Env>, buffer: Buffer, name: string) {
 }
 
 /** 真实导出审计：只记范围/条件/行数，不存导出内容。 */
-function dbAuditExport(
+async function dbAuditExport(
   db: Db,
   userId: string,
   scopeLabel: string,
   filters: { keyword: string | null; targets: readonly string[] },
   counts: Record<string, number>,
   now: string,
-): void {
-  db.prepare(
+): Promise<void> {
+  (await db.prepare(
     `INSERT INTO ledger_export_audits
        (id, exported_by, scope_json, filters_json, row_counts_json, created_at)
      VALUES (?, ?, ?, ?, ?, ?)`,
@@ -5770,7 +5810,7 @@ function dbAuditExport(
     JSON.stringify(filters),
     JSON.stringify(counts),
     now,
-  );
+  ));
 }
 
 function contentDisposition(name: string): string {

@@ -26,9 +26,13 @@ import {
   type SearchHit,
   type SearchMode,
   type SearchResponse,
+  type RagDiagnostics,
 } from '@knowpilot/shared';
 import { embeddingModelKey, type AppConfig } from '../config.ts';
 import type { Db } from '../db/index.ts';
+import { PgDatabase } from '../db/pg-database.ts';
+import { keywordDocumentIndex } from '../retrieval/document-index.ts';
+import {retrieveUnified,readSourceRef} from '../retrieval/unified.ts';
 import { isModelReady } from './embed.ts';
 import { scorePassagesQueued } from './rerank.ts';
 import { parseSectionPath } from './repo.ts';
@@ -132,16 +136,16 @@ interface NeighborRow {
  *
  * 返回值按命中块分组；同一块被多个命中共享时只保留一次（由调用方按顺序渲染）。
  */
-export function loadNeighborChunks(
+export async function loadNeighborChunks(
   db: Db,
   hits: readonly Pick<SearchHit, 'chunkId' | 'documentId'>[],
-): Map<string, NeighborContext[]> {
+): Promise<Map<string, NeighborContext[]>> {
   const out = new Map<string, NeighborContext[]>();
   if (hits.length === 0) return out;
 
   const docIds = [...new Set(hits.map((h) => h.documentId))];
   const placeholders = docIds.map(() => '?').join(', ');
-  const rows = db
+  const rows = (await db
     .prepare(
       `SELECT c.id, c.doc_id, d.title AS doc_title, c.ordinal, c.text, c.page, c.section_path
          FROM doc_chunks c
@@ -149,7 +153,7 @@ export function loadNeighborChunks(
         WHERE c.doc_id IN (${placeholders})
         ORDER BY c.doc_id, c.ordinal`,
     )
-    .all(...docIds) as unknown as NeighborRow[];
+    .all(...docIds)) as unknown as NeighborRow[];
 
   const byDoc = new Map<string, NeighborRow[]>();
   for (const row of rows) {
@@ -200,18 +204,18 @@ export function loadNeighborChunks(
 }
 
 /** Expand relevant adjacent passages as separately citable evidence, with original ids and pages. */
-export function expandSectionEvidence(
+export async function expandSectionEvidence(
   db: Db,
   hits: readonly SearchHit[],
   query: string,
   maxExtra: number = 4,
-): SearchHit[] {
+): Promise<SearchHit[]> {
   if (hits.length === 0 || maxExtra <= 0 || !/[?？]|什么|怎么|如何|多少|要求|多久|权重|流程|方法|查重/u.test(query)) return [...hits];
   const docIds = [...new Set(hits.map((h) => h.documentId))];
-  const rows = db.prepare(`SELECT c.id,c.doc_id,c.ordinal,c.text,c.page,c.section_path,
+  const rows = (await db.prepare(`SELECT c.id,c.doc_id,c.ordinal,c.text,c.page,c.section_path,
        d.title AS doc_title,d.material FROM doc_chunks c JOIN documents d ON d.id=c.doc_id
        WHERE c.doc_id IN (${docIds.map(() => '?').join(',')}) ORDER BY c.doc_id,c.ordinal`)
-    .all(...docIds) as unknown as (NeighborRow & { material: string })[];
+    .all(...docIds)) as unknown as (NeighborRow & { material: string })[];
   const byId = new Map(rows.map((row,i) => [row.id,i]));
   const seen = new Set(hits.map((h) => h.chunkId));
   const terms = searchTerms(query).filter((term) => !['论文','主要','最终','选择','要求'].includes(term));
@@ -312,10 +316,27 @@ export async function searchDocumentCandidates(
     return { result: respond(query, input.mode, [], []), diagnostics };
   }
 
+  if(db instanceof PgDatabase){
+    let ids=input.documentIds===undefined?(input.documentId?[input.documentId]:undefined):input.documentIds.filter(id=>!input.documentId||id===input.documentId);
+    if(input.material){ids=(await db.postgres.query<{id:string}>("SELECT id FROM documents WHERE material=$1 AND status='ready' AND ($2::text[] IS NULL OR id=ANY($2::text[]))",[input.material,ids??null])).map(d=>d.id);}
+    let telemetry:RagDiagnostics|undefined;
+    const result=await retrieveUnified(db,cfg,{version:2,workspaceId:db.postgres.identity()!.workspaceId,query,limit,sourceKinds:['document'],requestedStrategy:input.mode},
+      {...(ids===undefined?{}:{authorizedSourceIds:ids}),onDiagnostics:value=>{telemetry=value;}});
+    const hits:SearchHit[]=[];
+    for(const hit of result.hits){if(hit.source.kind!=='document')continue;const source=await readSourceRef(db,hit.source),doc=(await db.postgres.query<{material:string}>('SELECT material FROM documents WHERE id=$1',[hit.source.sourceId]))[0];if(!doc)continue;
+      hits.push(toHit({chunk_id:hit.source.locator.chunkId,doc_id:hit.source.sourceId,doc_title:source.title,material:doc.material,page:hit.source.locator.page,section_path:JSON.stringify(hit.source.locator.sectionPath),text:source.body},hit.score,query));
+    }
+    const mapped:RetrievalDiagnostic[]=result.diagnostics.map(d=>d==='vector_unavailable'?'vector_query_failed':d==='bm25_unavailable'?'index_unavailable':d==='source_changed'?'index_stale':d);
+    const mode=result.actualStrategy==='structured'||result.actualStrategy===null?input.mode:result.actualStrategy;
+    const response=respond(query,mode,hits,result.state==='unavailable'?['检索服务暂不可用，请稍后重试。']:result.state==='partial'?['本次检索已降级，或部分资料范围尚未遍历；详情可查看实际策略。']:[]);
+    if(telemetry)response.ranking={mode:telemetry.actualRanking==='cross_encoder'?'rerank':'rrf',candidates:telemetry.rerankedCandidates,...(telemetry.rankingReason?{fallbackReason:telemetry.rankingReason}:{}),...(telemetry.timings['rerank']===undefined?{}:{ms:telemetry.timings['rerank']})};
+    return {result:response,diagnostics:mapped};
+  }
+
   const model = embeddingModelKey(cfg);
-  const policy = createRetrievalPolicy(db, query, input.material, input.documentId, input.documentIds);
-  const keywordCandidates = (): SearchHit[] => {
-    const main = keywordHits(db, query, RRF_DEPTH, input.material, policy.scope);
+  const policy = (await createRetrievalPolicy(db, query, input.material, input.documentId, input.documentIds));
+  const keywordCandidates = async (): Promise<SearchHit[]> => {
+    const main = (await keywordHits(db, cfg, query, RRF_DEPTH, input.material, policy.scope));
     if (main.length === 0 && policy.preferredDocuments.length > 0 && policy.bodyQuery.replace(/[\s\p{P}\p{S}]/gu,'') === '') {
       return [...policy.scope].map((id) => policy.rows.get(id)).filter((row) => row !== undefined)
         .slice(0,RRF_DEPTH).map((row) => toHit({chunk_id:row.id,doc_id:row.doc_id,doc_title:row.title,
@@ -323,27 +344,27 @@ export async function searchDocumentCandidates(
     }
     if (policy.preferredDocuments.length === 0 || !/方法|模型|结构|架构|增加|改进|method|architecture/iu.test(policy.bodyQuery)) return main;
     // A bounded lexical expansion inside an unambiguous paper: methods can be headed "Model".
-    const extra = keywordHits(db,'方法 模型 架构 method model architecture',RRF_DEPTH,input.material,policy.scope,1);
+    const extra = (await keywordHits(db,cfg,'方法 模型 架构 method model architecture',RRF_DEPTH,input.material,policy.scope,1));
     const seen = new Set(main.map((h) => h.chunkId));
     return [...main,...extra.filter((h) => !seen.has(h.chunkId))];
   };
-  const orderKeyword = (): SearchHit[] => keywordCandidates()
+  const orderKeyword = async (): Promise<SearchHit[]> => (await keywordCandidates())
     .map((hit) => ({ ...hit, score: hit.score * policy.weight(hit.chunkId) }))
     .sort((a,b) => b.score - a.score).slice(0,limit);
 
   // 模型文件不在，语义这条路根本走不通。退化成关键词检索，
   // 但必须把"退化了"这件事说出来 —— 否则用户以为自己在用语义检索。
   if (input.mode === 'keyword') {
-    return { result: respond(query, 'keyword', orderKeyword(), []), diagnostics };
+    return { result: respond(query, 'keyword', (await orderKeyword()), []), diagnostics };
   }
 
-  const fallback = (reason: 'vector_model_unavailable' | 'vector_query_failed', notice: string): SearchExecution => {
-    return { result: respond(query, 'keyword', orderKeyword(), [notice]), diagnostics: [reason] };
+  const fallback = async (reason: 'vector_model_unavailable' | 'vector_query_failed', notice: string): Promise<SearchExecution> => {
+    return { result: respond(query, 'keyword', (await orderKeyword()), [notice]), diagnostics: [reason] };
   };
   if (!isModelReady(cfg)) {
-    return fallback('vector_model_unavailable',
+    return (await fallback('vector_model_unavailable',
       '语义检索不可用：本地模型尚未下载，已自动改用关键词检索。' +
-      '运行 npm run fetch-model -w @knowpilot/server 下载模型后即可启用。');
+      '运行 npm run fetch-model -w @knowpilot/server 下载模型后即可启用。'));
   }
 
   const scope = policy.scope;
@@ -351,12 +372,11 @@ export async function searchDocumentCandidates(
   const selectedDocuments = input.documentIds?.filter((id) => scopedDocument === undefined || scopedDocument === id)
     ?? (scopedDocument === undefined ? undefined : [scopedDocument]);
   const selected = selectedDocuments === undefined ? undefined : JSON.stringify(selectedDocuments);
-  const totalChunks = selected === undefined ? countAllChunks(db, input.material)
-    : (db.prepare(`SELECT COUNT(*) AS n FROM doc_chunks c JOIN documents d ON d.id = c.doc_id
-                   WHERE c.doc_id IN (SELECT value FROM json_each(?)) AND (? IS NULL OR d.material = ?)`)
-      .get(selected, input.material ?? null, input.material ?? null) as { n: number }).n;
-  const embedded = selectedDocuments === undefined ? countEmbeddings(db, model, input.material)
-    : totalChunks === 0 ? 0 : selectedDocuments.reduce((sum, id) => sum + countEmbeddingsOfDoc(db, model, id), 0);
+  const totalChunks = selected === undefined ? (await countAllChunks(db, input.material))
+    : ((await db.prepare("SELECT COUNT(*) AS n FROM doc_chunks c JOIN documents d ON d.id = c.doc_id\n                   WHERE c.doc_id IN (SELECT value FROM json_each(?)) AND (CAST(? AS TEXT) IS NULL OR d.material = ?)")
+      .get(selected, input.material ?? null, input.material ?? null)) as { n: number }).n;
+  const embedded = selectedDocuments === undefined ? (await countEmbeddings(db, model, input.material))
+    : totalChunks === 0 ? 0 : (await Promise.all(selectedDocuments.map(async id => (await countEmbeddingsOfDoc(db, model, id))))).reduce((sum, count) => sum + count, 0);
   if (embedded === 0 && totalChunks > 0) diagnostics.push('vector_missing');
   if (embedded > 0 && embedded < totalChunks) diagnostics.push('vector_partial');
 
@@ -366,7 +386,7 @@ export async function searchDocumentCandidates(
       const rank = deps.rankChunks ?? rankChunks;
       rawRanked = (await rank(db, cfg, query, RRF_DEPTH, scope)).filter((hit) => scope.has(hit.chunkId));
     } catch {
-      return fallback('vector_query_failed', '语义检索不可用：查询向量化或排序失败，已自动改用关键词检索。');
+      return (await fallback('vector_query_failed', '语义检索不可用：查询向量化或排序失败，已自动改用关键词检索。'));
     }
   }
   const coverageLabel = selected === undefined ? input.material : 'document';
@@ -381,12 +401,12 @@ export async function searchDocumentCandidates(
     const ranked = rawRanked
       .map((hit) => ({ ...hit, score: hit.score >= 0 ? hit.score * policy.weight(hit.chunkId) : hit.score - (1-policy.weight(hit.chunkId)) }))
       .sort((a,b) => b.score - a.score).slice(0,limit);
-    const hits = hydrate(
+    const hits = (await hydrate(
       db,
       ranked.map((r) => r.chunkId),
       input.material,
       new Map(ranked.map((r) => [r.chunkId, r.score])),
-    );
+    ));
     if (hits.length > 0 && lowRelevance) diagnostics.push('low_relevance');
     return { result: respond(query, 'semantic', hits, [
       ...coverageNotices(embedded, totalChunks, coverageLabel), semanticWeakness,
@@ -394,8 +414,8 @@ export async function searchDocumentCandidates(
   }
 
   // ── 混合：两路各取 RRF_DEPTH 条，按名次融合 ──────────────────
-  const keywordList = keywordCandidates();
-  const semanticIds = hydratedIds(db, rawRanked.map((r) => r.chunkId), input.material);
+  const keywordList = (await keywordCandidates());
+  const semanticIds = (await hydratedIds(db, rawRanked.map((r) => r.chunkId), input.material));
 
   const fused = fuse(keywordList.map((h) => h.chunkId), semanticIds);
   for (const [id,entry] of fused) entry.score *= policy.weight(id);
@@ -422,7 +442,7 @@ export async function searchDocumentCandidates(
     const candidateIds = ordered.slice(0, depth).map(([id]) => id);
     const startedAt = Date.now();
 
-    const texts = loadChunkTexts(db, candidateIds);
+    const texts = (await loadChunkTexts(db, candidateIds));
     const usable = candidateIds.filter((id) => texts.has(id));
     if (usable.length === 0) {
       ranking = { mode: 'rrf', candidates: 0 };
@@ -465,7 +485,7 @@ export async function searchDocumentCandidates(
     }
   }
 
-  const hits = hydrate(db, topIds, input.material, scores).map((hit) => {
+  const hits = (await hydrate(db, topIds, input.material, scores)).map((hit) => {
     const sources = fused.get(hit.chunkId)?.sources ?? [];
     return { ...hit, matchedBy: [...sources] as MatchSource[] };
   });
@@ -539,14 +559,16 @@ function fuse(
 }
 
 /** 关键词检索，返回已排好序的命中。 */
-function keywordHits(
+async function keywordHits(
   db: Db,
+  cfg: AppConfig,
   query: string,
   limit: number,
   material?: Material,
   scope?: ReadonlySet<string>,
   minimumTerms: number = 2,
-): (SearchHit & { chunkId: string })[] {
+): Promise<(SearchHit & { chunkId: string })[]> {
+  if(db instanceof PgDatabase)return (await keywordDocumentIndex(db,cfg,query,limit,material,scope)).map(row=>toHit(row,row.score,query));
   // 完整短语优先；长问题若未占满结果，再用实词 OR 补召回。
   // 查询仍由 shared/text.ts 转义，不能把用户输入直接拼进 MATCH。
   const match = buildMatchQuery(query);
@@ -570,12 +592,12 @@ function keywordHits(
      ORDER BY bm25(doc_chunks_fts)
      LIMIT ?`;
 
-  const run = (expression: string, depth: number): (ChunkRow & { score: number })[] => {
+  const run = async (expression: string, depth: number): Promise<(ChunkRow & { score: number })[]> => {
     const params: (string | number)[] =
       [expression, ...(material !== undefined ? [material] : []), ...scopeIds, depth];
-    return db.prepare(sql).all(...params) as unknown as (ChunkRow & { score: number })[];
+    return (await db.prepare(sql).all(...params)) as unknown as (ChunkRow & { score: number })[];
   };
-  const exact = run(match, limit);
+  const exact = (await run(match, limit));
   if (exact.length >= limit) return exact.map((row) => toHit(row, row.score, query));
 
   const terms = searchTerms(query);
@@ -587,7 +609,7 @@ function keywordHits(
   }
   const relaxedMatch = buildRelaxedMatchQuery(terms);
   const seen = new Set(exact.map((row) => row.chunk_id));
-  const relaxed = run(relaxedMatch, Math.min(300, Math.max(limit * 3, 60)))
+  const relaxed = (await run(relaxedMatch, Math.min(300, Math.max(limit * 3, 60))))
     .filter((row) => !seen.has(row.chunk_id))
     .map((row) => {
       const lower = row.text.toLowerCase();
@@ -620,12 +642,12 @@ function allowRelaxedQuery(query: string): boolean {
  * 为什么不在取向量时就 JOIN 出全部字段：向量检索只需要 id 和分数，
  * 让它顺带查文本是无谓的开销。真正的原文只在最后确定要展示谁时才取。
  */
-function hydrate(
+async function hydrate(
   db: Db,
   ids: readonly string[],
   material: Material | undefined,
   scores: Map<string, number>,
-): SearchHit[] {
+): Promise<SearchHit[]> {
   if (ids.length === 0) return [];
 
   const placeholders = ids.map(() => '?').join(', ');
@@ -639,7 +661,7 @@ function hydrate(
 
   const params: (string | number)[] =
     material !== undefined ? [...ids, material] : [...ids];
-  const rows = db.prepare(sql).all(...params) as unknown as ChunkRow[];
+  const rows = (await db.prepare(sql).all(...params)) as unknown as ChunkRow[];
 
   const byId = new Map(rows.map((r) => [r.chunk_id, r]));
   const out: SearchHit[] = [];
@@ -659,19 +681,19 @@ function hydrate(
  * 不复用 hydrate 的返回值：那里只给摘要分段，重排需要完整原文 ——
  * 摘要按命中词截过，拿它打分等于让模型评价一句被裁剪过的句子。
  */
-function loadChunkTexts(db: Db, ids: readonly string[]): Map<string, string> {
+async function loadChunkTexts(db: Db, ids: readonly string[]): Promise<Map<string, string>> {
   if (ids.length === 0) return new Map();
   const placeholders = ids.map(() => '?').join(', ');
-  const rows = db
+  const rows = (await db
     .prepare(`SELECT c.id, c.text, c.section_path, d.title
                 FROM doc_chunks c JOIN documents d ON d.id = c.doc_id
                WHERE c.id IN (${placeholders})`)
-    .all(...ids) as unknown as { id: string; text: string; section_path: string | null; title: string }[];
+    .all(...ids)) as unknown as { id: string; text: string; section_path: string | null; title: string }[];
   return new Map(rows.map((r) => [r.id, rankingText(r.title, parseSectionPath(r.section_path), r.text)]));
 }
 
 /** 语义候选过一遍材料过滤与存在性检查，返回仍有效的 id（保持顺序）。 */
-function hydratedIds(db: Db, ids: readonly string[], material: Material | undefined): string[] {
+async function hydratedIds(db: Db, ids: readonly string[], material: Material | undefined): Promise<string[]> {
   if (ids.length === 0) return [];
   const placeholders = ids.map(() => '?').join(', ');
   const sql = `
@@ -681,7 +703,7 @@ function hydratedIds(db: Db, ids: readonly string[], material: Material | undefi
      WHERE c.id IN (${placeholders})
        ${material !== undefined ? 'AND d.material = ?' : ''}`;
   const params: (string | number)[] = material !== undefined ? [...ids, material] : [...ids];
-  const rows = db.prepare(sql).all(...params) as unknown as { chunk_id: string }[];
+  const rows = (await db.prepare(sql).all(...params)) as unknown as { chunk_id: string }[];
   const alive = new Set(rows.map((r) => r.chunk_id));
   return ids.filter((id) => alive.has(id));
 }
@@ -700,13 +722,13 @@ function toHit(row: ChunkRow, score: number, query: string): SearchHit {
   };
 }
 
-function countAllChunks(db: Db, material?: Material): number {
+async function countAllChunks(db: Db, material?: Material): Promise<number> {
   const sql =
     material !== undefined
       ? 'SELECT COUNT(*) AS n FROM doc_chunks c JOIN documents d ON d.id = c.doc_id WHERE d.material = ?'
       : 'SELECT COUNT(*) AS n FROM doc_chunks';
   const params: (string | number)[] = material !== undefined ? [material] : [];
-  const row = db.prepare(sql).get(...params) as unknown as { n: number };
+  const row = (await db.prepare(sql).get(...params)) as unknown as { n: number };
   return row.n;
 }
 

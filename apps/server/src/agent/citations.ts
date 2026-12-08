@@ -19,6 +19,7 @@ import {
   type QuoteCheckSummary,
 } from '@knowpilot/shared';
 import { renderRecordBody, type Evidence } from './evidence.ts';
+import {bundleQuoteReference} from '../retrieval/quote-reference.ts';
 import { MIN_QUOTE_CHARS, NO_EVIDENCE_PHRASE } from './prompt.ts';
 
 export interface VerifiedAnswer {
@@ -73,6 +74,7 @@ export function quoteMatchesEvidence(quote: string, evidenceText: string): boole
   if (q.length < MIN_QUOTE_CHARS) return false;
   return squashWhitespace(evidenceText).includes(q);
 }
+function matchesStoredEvidence(quote:string,ev:Exclude<Evidence,{kind:'record'}>):boolean{return ev.kind==='knowledge'&&ev.bundle?bundleQuoteReference(ev.bundle,quote).matched:quoteMatchesEvidence(quote,ev.text);}
 
 /** 提交前只检查正文实际引用的文档；记录类证据由服务端生成，不要求模型摘录。 */
 export function findQuoteIssues(
@@ -83,9 +85,9 @@ export function findQuoteIssues(
   const issues: { evidenceId: string; reason: 'missing' | 'mismatch' }[] = [];
   for (const id of extractEvidenceIds(text)) {
     const ev = pool.get(id);
-    if (ev?.kind !== 'document') continue;
+    if (ev === undefined || ev.kind === 'record') continue;
     const candidates = quotes.filter((q) => q.evidenceId === id);
-    if (candidates.some((q) => quoteMatchesEvidence(q.quote, ev.text))) continue;
+    if (candidates.some((q) => matchesStoredEvidence(q.quote, ev))) continue;
     issues.push({ evidenceId: id, reason: candidates.length === 0 ? 'missing' : 'mismatch' });
   }
   return issues;
@@ -111,6 +113,13 @@ export const FABRICATED_EVIDENCE_MARK = '不存在的证据';
  * 而漏抄的字段在类型上往往看不出来。
  */
 function toCitation(ev: Evidence, verifiedQuote?: string): Citation {
+  if (ev.kind === 'knowledge') return {
+    id: ev.id, sourceType: 'knowledge', source: ev.source, title: ev.title,
+    excerpt: ev.text, originalChars: ev.originalChars, sourceVersion: ev.sourceVersion, score: ev.score,
+    ...(ev.material ? { material: ev.material } : {}),
+    ...(verifiedQuote ? { quote: verifiedQuote } : {}),
+    ...(ev.bundle&&verifiedQuote?{evidenceReference:bundleQuoteReference(ev.bundle,verifiedQuote).reference,coverage:ev.bundle.coverage}:{}),
+  };
   if (ev.kind === 'record') {
     return {
       id: ev.id,
@@ -180,10 +189,10 @@ export function verifyAnswer(
     for (const id of known) {
       const ev = pool.get(id);
       // 台账 / 数据集 / 分区由服务端填内容，只核对编号 —— 与 O2 规格一致。
-      if (ev === undefined || ev.kind !== 'document') continue;
+      if (ev === undefined || ev.kind === 'record') continue;
       quoteChecks.checked += 1;
       const candidates = quotesById.get(id) ?? [];
-      const matched = candidates.find((q) => quoteMatchesEvidence(q, ev.text));
+      const matched = candidates.find((q) => matchesStoredEvidence(q, ev));
       if (matched !== undefined) {
         quoteChecks.passed += 1;
         verifiedQuoteById.set(id, matched);

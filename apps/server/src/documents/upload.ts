@@ -18,8 +18,7 @@ import { embeddingModelKey, type AppConfig } from '../config.ts';
 import { withWriteTransaction, type Db } from '../db/index.ts';
 import { findByContentHash } from './repo.ts';
 
-/** 允许的扩展名。`.doc` 单独处理，见下。 */
-const ALLOWED_EXTENSIONS = new Set(['.pdf', '.docx', '.md', '.txt']);
+const ALLOWED_EXTENSIONS = new Set(['.pdf', '.doc', '.docx', '.ppt', '.pptx', '.md', '.txt']);
 
 /** 单文件上限。论文 PDF 通常几 MB，扫描件可能到几十 MB。 */
 const MAX_BYTES = 50 * 1024 * 1024;
@@ -73,7 +72,7 @@ export interface PreparedDocumentUpload {
   contentHash: string;
   storeOriginal: () => void;
   stageOriginal: () => StagedDocumentOriginal;
-  insert: (db: Db, stagedSourcePath?: string) => void;
+  insert: (db: Db, stagedSourcePath?: string) => Promise<void>;
 }
 
 /** Prepare an original without publishing a document row. */
@@ -91,14 +90,6 @@ export async function prepareDocumentUpload(cfg: AppConfig, input: UploadInput):
   const fileName = input.file.name;
   const ext = extname(fileName).toLowerCase();
 
-  // .doc 单独拦：它是 Word 97-2003 的老二进制格式，Node 生态里没有可靠的解析库。
-  // 不单独处理的话，用户会在"上传成功"之后才在解析环节失败，白等一场。
-  if (ext === '.doc') {
-    throw new AppError(
-      'invalid_argument',
-      '.doc 是 Word 97-2003 的老二进制格式，暂不支持。请用 Word 打开后「另存为」.docx 再上传。',
-    );
-  }
   if (!ALLOWED_EXTENSIONS.has(ext)) {
     throw new AppError(
       'invalid_argument',
@@ -165,15 +156,15 @@ export async function prepareDocumentUpload(cfg: AppConfig, input: UploadInput):
     }
   }
   const title = input.title?.trim() || fileName;
-  function insert(db: Db, stagedSourcePath = sourcePath) {
+  async function insert(db: Db, stagedSourcePath = sourcePath) {
     const now = new Date().toISOString();
-    db.prepare(
+    (await db.prepare(
       `INSERT INTO documents
          (id, material, title, file_name, byte_size, source_path, content_hash,
           group_id, uploaded_by, status, created_at, consent_confirmed_by, consent_confirmed_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, 'uploaded', ?, ?, ?)`,
     ).run(id, validatedMaterial, title, fileName, buf.byteLength, stagedSourcePath, contentHash,
-      input.uploadedBy, now, input.consentConfirmedBy, input.consentConfirmedBy === null ? null : now);
+      input.uploadedBy, now, input.consentConfirmedBy, input.consentConfirmedBy === null ? null : now));
   }
   return { id, material, title, fileName, sourcePath, contentHash, storeOriginal, stageOriginal, insert };
 }
@@ -181,12 +172,12 @@ export async function prepareDocumentUpload(cfg: AppConfig, input: UploadInput):
 export async function uploadDocument(db: Db, cfg: AppConfig, input: UploadInput): Promise<UploadResult> {
   const prepared = await prepareDocumentUpload(cfg, input);
   // Serialize publication of a content-addressed original with removal of its last reference.
-  return withWriteTransaction(db, () => {
-    const existing = findByContentHash(db, prepared.contentHash, embeddingModelKey(cfg));
+  return (await withWriteTransaction(db, async () => {
+    const existing = (await findByContentHash(db, prepared.contentHash, embeddingModelKey(cfg)));
     if (existing === undefined) {
       prepared.storeOriginal();
-      prepared.insert(db);
+      await prepared.insert(db);
     }
     return { documentId: existing?.id ?? prepared.id, duplicated: existing !== undefined };
-  });
+  }));
 }

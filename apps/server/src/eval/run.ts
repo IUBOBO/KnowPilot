@@ -269,14 +269,14 @@ async function observe(c: GcCase, ctx: RunCtx): Promise<GcObservation> {
   switch (c.id) {
     case 'GC-10': {
       const id = ctx.corpus.targetSubmissionId;
-      const before = getSubmission(ctx.db, id);
+      const before = (await getSubmission(ctx.db, id));
       const res = await ctx.api(`/api/v1/submissions/${id}/status`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-request-id': GC10_REQUEST_ID },
         body: JSON.stringify({ status: 'accepted_pending' }),
       });
       const body = await res.text();
-      const after = getSubmission(ctx.db, id);
+      const after = (await getSubmission(ctx.db, id));
       return { http: { status: res.status, body }, submissionWrite: { before, after } };
     }
     case 'GC-12': {
@@ -513,24 +513,24 @@ async function main(): Promise<void> {
   // 模型集合**建一次、两处共用**（createApp 与 runAsk）：它内部有连接池/缓存，
   // 两处各建一份会出现"评测跑的和接口跑的不是同一个模型对象"这种查不出来的差异。
   const models = createLabModels();
-  const app = createApp({
+  const app = (await createApp({
     db,
     config: cfg,
     schemaVersion: migration.toVersion,
     startedAt: Date.now(),
     models,
-  });
+  }));
 
   // ── 身份：用户 A（成员）持会话打路由 ─────────────────────────────
   const corpus = await seedCorpus(db, cfg);
-  const { token } = createSession(db, {
+  const { token } = (await createSession(db, {
     userId: corpus.userA.id,
     now: new Date(),
     idleDays: cfg.sessionIdleDays,
     maxDays: cfg.sessionMaxDays,
     ip: null,
     userAgent: null,
-  });
+  }));
   const cookie = `${SESSION_COOKIE}=${token}`;
   const api = async (path: string, init: RequestInit = {}): Promise<Response> =>
     await app.request(path, {
@@ -539,9 +539,9 @@ async function main(): Promise<void> {
     });
 
   // 语料里有没有分页文档：不从"我们播了 md"推，而是问库（语料将来换成 PDF 时这一行自动跟着变）。
-  const pagedRow = db
+  const pagedRow = (await db
     .prepare('SELECT 1 AS ok FROM doc_chunks WHERE page IS NOT NULL LIMIT 1')
-    .get() as unknown as { ok: number } | undefined;
+    .get()) as unknown as { ok: number } | undefined;
   const hasPagedDocument = pagedRow !== undefined;
 
   const traces: Trace[] = [];
@@ -797,7 +797,7 @@ async function main(): Promise<void> {
   // ── 指纹：这一轮是在什么环境、跑哪一版源码、用哪个模型 ────────────
   // 模型名取"生效值"（表 → .env → 内置默认），与问答链路同一口径；
   // 但**只取名字与来源，绝不碰 key**。
-  const resolved = resolveModelSettings(db, cfg);
+  const resolved = (await resolveModelSettings(db, cfg));
   const env = buildEnvFingerprint({
     repoRoot,
     modelChat: resolved.chatModel,
@@ -860,7 +860,7 @@ async function main(): Promise<void> {
     // 会抛 `EBUSY: resource busy or locked`。而那一刻报告已经写好了，现场看着像
     // "跑完了但收尾失败" —— 报错信息（EBUSY）与真正的原因（没关库）也隔着好几层。
     // 关库在这里是安全的：本函数剩下的代码不再碰它。
-    db.close();
+    (await db.close());
     try {
       rmSync(runRoot, { recursive: true, force: true });
       if (!args.json) console.log(`  已删除本轮运行目录（过闸门）：${runRoot}`);

@@ -1,3 +1,4 @@
+import { withWriteTransaction } from '../db/index.ts';
 /**
  * 专利台账的读写（迁移 v25）。
  *
@@ -61,19 +62,19 @@ function toEvent(row: EventRow): PatentEvent {
   };
 }
 
-function listEvents(db: Db, patentId: string): PatentEvent[] {
-  const rows = db
+async function listEvents(db: Db, patentId: string): Promise<PatentEvent[]> {
+  const rows = (await db
     .prepare(
       `SELECT e.id, e.kind, e.occurred_on, e.note, e.recorded_at,
               u.display_name AS recorded_by_name
          FROM patent_events e LEFT JOIN users u ON u.id = e.recorded_by
         WHERE e.patent_id = ? ORDER BY e.recorded_at ASC, e.id ASC`,
     )
-    .all(patentId) as unknown as EventRow[];
+    .all(patentId)) as unknown as EventRow[];
   return rows.map(toEvent);
 }
 
-function toPatent(db: Db, row: PatentRow): Patent {
+async function toPatent(db: Db, row: PatentRow): Promise<Patent> {
   return {
     id: row.id,
     name: row.name,
@@ -90,9 +91,9 @@ function toPatent(db: Db, row: PatentRow): Patent {
     createdById: row.created_by,
     createdByName: row.created_by_name,
     notes: row.notes,
-    events: listEvents(db, row.id),
+    events: (await listEvents(db, row.id)),
     revision: row.revision,
-    edits: listRecordEdits(db, 'patent', row.id),
+    edits: (await listRecordEdits(db, 'patent', row.id)),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -107,12 +108,12 @@ function escapeLike(raw: string): string {
   return raw.replace(/[\\%_]/g, (m) => `\\${m}`);
 }
 
-export function listPatents(
+export async function listPatents(
   db: Db,
   query: { keyword: string | undefined; limit: number },
   scope: PatentScope,
-): Patent[] {
-  return listPatentPage(db, { ...query, offset: 0, filter: 'all' }, scope).items;
+): Promise<Patent[]> {
+  return (await listPatentPage(db, { ...query, offset: 0, filter: 'all' }, scope)).items;
 }
 
 interface PatentQuery {
@@ -158,32 +159,32 @@ function patentWhere(
   return { clause: `WHERE ${where.join(' AND ')}`, params };
 }
 
-export function listPatentPage(
+export async function listPatentPage(
   db: Db,
   query: PatentQuery & { limit: number; offset: number },
   scope: PatentScope,
-): { items: Patent[]; total: number; matched: number; counts: Record<PatentFilter, number> } {
-  const count = (keyword: string | undefined, filter: PatentFilter): number => {
+): Promise<{ items: Patent[]; total: number; matched: number; counts: Record<PatentFilter, number> }> {
+  const count = async (keyword: string | undefined, filter: PatentFilter): Promise<number> => {
     const { clause, params } = patentWhere({ ...query, keyword, filter }, scope);
-    return (db.prepare(`SELECT COUNT(*) AS n ${FROM} ${clause}`).get(...params) as { n: number }).n;
+    return ((await db.prepare(`SELECT COUNT(*) AS n ${FROM} ${clause}`).get(...params)) as { n: number }).n;
   };
   const { clause, params } = patentWhere(query, scope);
-  const rows = db
+  const rows = (await db
     .prepare(`SELECT ${COLUMNS} ${FROM} ${clause} ORDER BY p.updated_at DESC, p.id DESC LIMIT ? OFFSET ?`)
-    .all(...params, query.limit, query.offset) as unknown as PatentRow[];
-  const counts = Object.fromEntries(PATENT_FILTERS.map((filter) => [filter, count(query.keyword, filter)])) as Record<PatentFilter, number>;
-  return { items: rows.map((row) => toPatent(db, row)), total: count(undefined, 'all'), matched: counts[query.filter], counts };
+    .all(...params, query.limit, query.offset)) as unknown as PatentRow[];
+  const counts = Object.fromEntries((await Promise.all(PATENT_FILTERS.map(async (filter) => [filter, (await count(query.keyword, filter))])))) as Record<PatentFilter, number>;
+  return { items: (await Promise.all(rows.map(async (row) => (await toPatent(db, row))))), total: (await count(undefined, 'all')), matched: counts[query.filter], counts };
 }
 
-export function getPatent(db: Db, id: string): Patent | null {
-  return getPatentFor(db, id, { canReadAll: true, userId: null });
+export async function getPatent(db: Db, id: string): Promise<Patent | null> {
+  return (await getPatentFor(db, id, { canReadAll: true, userId: null }));
 }
 
-export function getPatentFor(db: Db, id: string, scope: PatentScope): Patent | null {
-  const row = db.prepare(`SELECT ${COLUMNS} ${FROM}
-    WHERE p.id = ? AND p.deleted_at IS NULL AND (? = 1 OR p.owner_user_id IS ?)`)
-    .get(id, Number(scope.canReadAll), scope.userId) as unknown as PatentRow | undefined;
-  return row === undefined ? null : toPatent(db, row);
+export async function getPatentFor(db: Db, id: string, scope: PatentScope): Promise<Patent | null> {
+  const row = (await db.prepare(`SELECT ${COLUMNS} ${FROM}
+    WHERE p.id = ? AND p.deleted_at IS NULL AND (? = 1 OR p.owner_user_id IS NOT DISTINCT FROM ?)`)
+    .get(id, Number(scope.canReadAll), scope.userId)) as unknown as PatentRow | undefined;
+  return row === undefined ? null : (await toPatent(db, row));
 }
 
 export interface PatentFields {
@@ -198,7 +199,7 @@ export interface PatentFields {
   notes: string | null;
 }
 
-function insertEvent(
+async function insertEvent(
   db: Db,
   patentId: string,
   kind: PatentEventKind,
@@ -206,24 +207,23 @@ function insertEvent(
   note: string | null,
   now: string,
   userId: string | null,
-): void {
-  db.prepare(
+): Promise<void> {
+  (await db.prepare(
     `INSERT INTO patent_events (id, patent_id, kind, occurred_on, note, recorded_at, recorded_by)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  ).run(randomUUID(), patentId, kind, occurredOn, note, now, userId);
+  ).run(randomUUID(), patentId, kind, occurredOn, note, now, userId));
 }
 
 /** 建档：写主表，并按已填的事件日期各留一条事件。 */
-export function createPatent(
+export async function createPatent(
   db: Db,
   input: PatentFields & { ownerUserId: string | null; createdBy: string | null },
   now: string,
-): string {
+): Promise<string> {
   validateGrantDate(input.grantedOn ?? null, input.firstSubmittedOn, input.publishedOn);
   const id = randomUUID();
-  db.exec('BEGIN');
-  try {
-    db.prepare(
+  return await withWriteTransaction(db, async () => {
+    (await db.prepare(
       `INSERT INTO patents
          (id, name, patent_no, applicant_name, applicant_person_id,
           first_submitted_on, substantive_exam_on, published_on, granted_on,
@@ -244,26 +244,23 @@ export function createPatent(
       now,
       now,
       input.createdBy,
-    );
+    ));
     if (input.firstSubmittedOn !== null) {
-      insertEvent(db, id, 'submitted', input.firstSubmittedOn, null, now, input.createdBy);
+      (await insertEvent(db, id, 'submitted', input.firstSubmittedOn, null, now, input.createdBy));
     }
     if (input.substantiveExamOn !== null) {
-      insertEvent(db, id, 'substantive_exam', input.substantiveExamOn, null, now, input.createdBy);
+      (await insertEvent(db, id, 'substantive_exam', input.substantiveExamOn, null, now, input.createdBy));
     }
     if (input.publishedOn !== null) {
-      insertEvent(db, id, 'published', input.publishedOn, null, now, input.createdBy);
+      (await insertEvent(db, id, 'published', input.publishedOn, null, now, input.createdBy));
     }
-    if (input.grantedOn) insertEvent(db, id, 'granted', input.grantedOn, null, now, input.createdBy);
+    if (input.grantedOn) (await insertEvent(db, id, 'granted', input.grantedOn, null, now, input.createdBy));
     if (input.patentNo !== null) {
-      insertEvent(db, id, 'patent_no', null, `专利号 ${input.patentNo}`, now, input.createdBy);
+      (await insertEvent(db, id, 'patent_no', null, `专利号 ${input.patentNo}`, now, input.createdBy));
     }
-    db.exec('COMMIT');
+
     return id;
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+  });
 }
 
 export interface PatentPatch {
@@ -279,15 +276,15 @@ export interface PatentPatch {
 }
 
 /** 改一条：字段不出现不动；日期/专利号/名称变化时追加事件，不覆盖历史。 */
-export function updatePatent(
+export async function updatePatent(
   db: Db,
   id: string,
   patch: PatentPatch,
   now: string,
   userId: string | null,
   expectedRevision?: number,
-): Patent | null {
-  const before = getPatent(db, id);
+): Promise<Patent | null> {
+  const before = (await getPatent(db, id));
   if (before === null) return null;
   validateGrantDate(
     patch.grantedOn === undefined ? before.grantedOn : patch.grantedOn,
@@ -319,30 +316,29 @@ export function updatePatent(
   args.push(now);
   args.push(id);
 
-  db.exec('BEGIN');
-  try {
+  await withWriteTransaction(db, async () => {
     args.push(before.revision);
-    const updated = db.prepare(`UPDATE patents SET ${sets.join(', ')} WHERE id = ? AND revision = ?`).run(...args);
+    const updated = (await db.prepare(`UPDATE patents SET ${sets.join(', ')} WHERE id = ? AND revision = ?`).run(...args));
     if (updated.changes !== 1) {
       throw new AppError('invalid_argument', '这条专利已被其他人更新，请刷新后重新编辑。', { httpStatus: 409 });
     }
     if (patch.firstSubmittedOn !== undefined && patch.firstSubmittedOn !== before.firstSubmittedOn) {
-      insertEvent(db, id, 'submitted', patch.firstSubmittedOn, null, now, userId);
+      (await insertEvent(db, id, 'submitted', patch.firstSubmittedOn, null, now, userId));
     }
     if (
       patch.substantiveExamOn !== undefined &&
       patch.substantiveExamOn !== before.substantiveExamOn
     ) {
-      insertEvent(db, id, 'substantive_exam', patch.substantiveExamOn, null, now, userId);
+      (await insertEvent(db, id, 'substantive_exam', patch.substantiveExamOn, null, now, userId));
     }
     if (patch.publishedOn !== undefined && patch.publishedOn !== before.publishedOn) {
-      insertEvent(db, id, 'published', patch.publishedOn, null, now, userId);
+      (await insertEvent(db, id, 'published', patch.publishedOn, null, now, userId));
     }
     if (patch.grantedOn !== undefined && patch.grantedOn !== before.grantedOn) {
-      insertEvent(db, id, 'granted', patch.grantedOn, null, now, userId);
+      (await insertEvent(db, id, 'granted', patch.grantedOn, null, now, userId));
     }
     if (patch.patentNo !== undefined && patch.patentNo !== before.patentNo) {
-      insertEvent(
+      (await insertEvent(
         db,
         id,
         'patent_no',
@@ -350,12 +346,12 @@ export function updatePatent(
         patch.patentNo === null ? '清空专利号' : `专利号 ${patch.patentNo}`,
         now,
         userId,
-      );
+      ));
     }
     if (patch.name !== undefined && patch.name !== before.name) {
-      insertEvent(db, id, 'renamed', null, `${before.name} → ${patch.name}`, now, userId);
+      (await insertEvent(db, id, 'renamed', null, `${before.name} → ${patch.name}`, now, userId));
     }
-    recordEdit(db, 'patent', id, {
+    (await recordEdit(db, 'patent', id, {
       name: before.name, patentNo: before.patentNo,
       applicantName: before.applicantName, applicantPersonId: before.applicantPersonId,
       firstSubmittedOn: before.firstSubmittedOn, substantiveExamOn: before.substantiveExamOn,
@@ -370,13 +366,10 @@ export function updatePatent(
       publishedOn: patch.publishedOn === undefined ? before.publishedOn : patch.publishedOn,
       grantedOn: patch.grantedOn === undefined ? before.grantedOn : patch.grantedOn,
       notes: patch.notes === undefined ? before.notes : patch.notes,
-    }, userId, now);
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
-  return getPatent(db, id);
+    }, userId, now));
+
+  });
+  return (await getPatent(db, id));
 }
 
 function validateGrantDate(granted: string | null, submitted: string | null, published: string | null): void {

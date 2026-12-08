@@ -121,8 +121,8 @@ function buildConfig(): AppConfig {
 let sessionCookie = '';
 
 /** 数某张表有多少行。表名是代码里写死的字面量，不是外部输入，故可直接拼。 */
-function countRows(db: Db, table: string): number {
-  const row = db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as unknown as { n: number };
+async function countRows(db: Db, table: string): Promise<number> {
+  const row = (await db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()) as unknown as { n: number };
   return row.n;
 }
 
@@ -137,13 +137,13 @@ async function main(): Promise<void> {
 
   const cfg = buildConfig();
   const { db, migration } = openDb(cfg.dbPath);
-  const app = createApp({
+  const app = (await createApp({
     db,
     config: cfg,
     schemaVersion: migration.toVersion,
     startedAt: Date.now(),
     models: createLabModels(),
-  });
+  }));
 
   // ── 账号：member（有 read/submit，无 review）+ mentor（有 review）──
   //
@@ -169,20 +169,20 @@ async function main(): Promise<void> {
     now,
   );
 
-  const cookieFor = (userId: string): string => {
-    const { token } = createSession(db, {
+  const cookieFor = async (userId: string): Promise<string> => {
+    const { token } = (await createSession(db, {
       userId,
       now: new Date(),
       idleDays: cfg.sessionIdleDays,
       maxDays: cfg.sessionMaxDays,
       ip: null,
       userAgent: null,
-    });
+    }));
     return `${SESSION_COOKIE}=${token}`;
   };
-  const asMember = cookieFor(memberId);
-  const asOther = cookieFor(otherId);
-  const asMentor = cookieFor(mentorId);
+  const asMember = (await cookieFor(memberId));
+  const asOther = (await cookieFor(otherId));
+  const asMentor = (await cookieFor(mentorId));
   // 默认身份 = 成员甲。不默认成空的话，下面不走 runAs 的那几条（对照文档、
   // 纯 SQL 造的草案）会以"未登录"跑，如实回 401 —— 那样失败的是夹具而不是被测代码。
   sessionCookie = asMember;
@@ -219,9 +219,9 @@ async function main(): Promise<void> {
   console.log(`\n迁移已到 v${migration.toVersion}，临时根目录：${ROOT}\n`);
 
   // ── 1. 迁移与表结构 ────────────────────────────────────────
-  await check('迁移 v17 已应用，knowledge_entries 列与设计一致', () => {
+  await check('迁移 v17 已应用，knowledge_entries 列与设计一致', async () => {
     assert.ok(migration.toVersion >= 17, `期望 >= 17，实际 ${migration.toVersion}`);
-    const cols = (db.prepare('PRAGMA table_info(knowledge_entries)').all() as unknown as {
+    const cols = ((await db.prepare('PRAGMA table_info(knowledge_entries)').all()) as unknown as {
       name: string;
     }[]).map((r) => r.name);
     for (const c of [
@@ -233,8 +233,8 @@ async function main(): Promise<void> {
     }
   });
 
-  await check('document_id 外键是 ON DELETE SET NULL（撤索引依赖它）', () => {
-    const fks = db.prepare('PRAGMA foreign_key_list(knowledge_entries)').all() as unknown as {
+  await check('document_id 外键是 ON DELETE SET NULL（撤索引依赖它）', async () => {
+    const fks = (await db.prepare('PRAGMA foreign_key_list(knowledge_entries)').all()) as unknown as {
       from: string;
       table: string;
       to: string;
@@ -326,8 +326,8 @@ async function main(): Promise<void> {
   const groupId = 'grp-unitB-0001';
   const draftIds = ['kd-b1', 'kd-b2'];
 
-  await check('插入一组 proposed 草案（直接调 repo，不走模型）', () => {
-    insertEntries(db, [
+  await check('插入一组 proposed 草案（直接调 repo，不走模型）', async () => {
+    (await insertEntries(db, [
       {
         id: draftIds[0] ?? 'kd-b1',
         kind: 'fact',
@@ -355,8 +355,8 @@ async function main(): Promise<void> {
         groupId,
         createdBy: memberId,
       },
-    ]);
-    assert.equal(listByGroup(db, groupId).length, 2);
+    ]));
+    assert.equal((await listByGroup(db, groupId)).length, 2);
   });
 
   await check('GC-12 前半：草案检索不到（同一词在对照文档上却是命中的）', async () => {
@@ -437,7 +437,7 @@ async function main(): Promise<void> {
   // ── 8. 确认入库（单元 C）：GC-12 后半 ──────────────────────
   //
   // 这一段是本阶段的验收动作本身：同一句话，确认**前**搜不到、确认**后**搜得到。
-  const docsBefore = countRows(db, 'documents');
+  const docsBefore = (await countRows(db, 'documents'));
 
   await check('确认整组：owner 确认自己的 → 逐条 active', async () => {
     const res = await runAs(asMember, () =>
@@ -450,17 +450,17 @@ async function main(): Promise<void> {
       body.results.every((r) => r.outcome === 'active'),
       `两条都该入库，实际 ${JSON.stringify(body.results)}`,
     );
-    const entries = listByGroup(db, groupId);
+    const entries = (await listByGroup(db, groupId));
     assert.ok(entries.every((e) => e.status === 'active'), '条目状态应为 active');
     assert.ok(entries.every((e) => e.documentId !== null), 'active 条目应指向一份文档');
     assert.ok(entries.every((e) => e.confirmedByName === '成员甲'), '应记下确认人');
     assert.ok(entries.every((e) => e.firstChunkId !== null), '应能给出"查看入库原文"的落点');
   });
 
-  await check('确认整组：documents 新增 2 行 material=knowledge 且已就绪、有块', () => {
-    const after = countRows(db, 'documents');
+  await check('确认整组：documents 新增 2 行 material=knowledge 且已就绪、有块', async () => {
+    const after = (await countRows(db, 'documents'));
     assert.equal(after, docsBefore + 2, `应新增 2 份文档，实际新增 ${after - docsBefore}`);
-    const rows = db
+    const rows = (await db
       .prepare(
         `SELECT d.status,
                 (SELECT COUNT(*) FROM doc_chunks c WHERE c.doc_id = d.id) AS chunks
@@ -468,8 +468,8 @@ async function main(): Promise<void> {
           WHERE d.material = 'knowledge' AND d.id IN (?, ?)`,
       )
       .all(
-        ...listByGroup(db, groupId).map((e) => e.documentId ?? ''),
-      ) as unknown as { status: string; chunks: number }[];
+        ...(await listByGroup(db, groupId)).map((e) => e.documentId ?? ''),
+      )) as unknown as { status: string; chunks: number }[];
     assert.equal(rows.length, 2);
     for (const r of rows) {
       assert.equal(r.status, 'ready', '文档应解析就绪');
@@ -483,24 +483,24 @@ async function main(): Promise<void> {
     // 命中的应当是那份由知识条目物化出来的文档，而不是别的东西
     const titles = new Set(hits.hits.map((h) => h.documentTitle));
     assert.ok(titles.size > 0, '命中项应当带文档标题');
-    const entryTitles = new Set(listByGroup(db, groupId).map((e) => e.title));
+    const entryTitles = new Set((await listByGroup(db, groupId)).map((e) => e.title));
     for (const t of titles) {
       assert.ok(entryTitles.has(t), `命中的 ${JSON.stringify(t)} 应当是这两条知识的标题之一`);
     }
   });
 
-  await check('入库文档的标题 = shared 的 knowledgeTitle 结果', () => {
-    for (const entry of listByGroup(db, groupId)) {
-      const doc = db
+  await check('入库文档的标题 = shared 的 knowledgeTitle 结果', async () => {
+    for (const entry of (await listByGroup(db, groupId))) {
+      const doc = (await db
         .prepare('SELECT title FROM documents WHERE id = ?')
-        .get(entry.documentId ?? '') as unknown as { title: string } | undefined;
+        .get(entry.documentId ?? '')) as unknown as { title: string } | undefined;
       assert.ok(doc !== undefined, '文档应当存在');
       assert.equal(doc.title, entry.title, '两处标题必须一致（列表名 ≠ 入库名的典型漂移）');
     }
   });
 
   await check('原件能下载回来，且是那份 markdown', async () => {
-    const entry = listByGroup(db, groupId)[0];
+    const entry = (await listByGroup(db, groupId))[0];
     assert.ok(entry !== undefined && entry.documentId !== null);
     const res = await runAs(asMember, () =>
       api(`/api/v1/documents/${entry.documentId ?? ''}/file`),
@@ -512,7 +512,7 @@ async function main(): Promise<void> {
 
   // ── 9. 幂等与状态门槛 ─────────────────────────────────────
   await check('幂等：重复确认同一组 → 全 skipped、documents 不再增', async () => {
-    const before = countRows(db, 'documents');
+    const before = (await countRows(db, 'documents'));
     const res = await runAs(asMember, () =>
       api(`/api/v1/knowledge/groups/${groupId}/confirm`, json({ consentConfirmed: true })),
     );
@@ -522,7 +522,7 @@ async function main(): Promise<void> {
       body.results.every((r) => r.outcome === 'skipped'),
       `重复确认应当全部跳过，实际 ${JSON.stringify(body.results)}`,
     );
-    assert.equal(countRows(db, 'documents'), before, '重复确认不该再建文档');
+    assert.equal((await countRows(db, 'documents')), before, '重复确认不该再建文档');
   });
 
   await check('确认整组：未勾选同意 → 400', async () => {
@@ -534,8 +534,8 @@ async function main(): Promise<void> {
 
   // ── 10. owner-or-review 与不泄露存在性 ────────────────────
   const otherGroupId = 'grp-unitC-0002';
-  await check('另一组草案（属于成员乙），供越权断言用', () => {
-    insertEntries(db, [
+  await check('另一组草案（属于成员乙），供越权断言用', async () => {
+    (await insertEntries(db, [
       {
         id: 'kd-c1',
         kind: 'lesson',
@@ -547,7 +547,7 @@ async function main(): Promise<void> {
         groupId: otherGroupId,
         createdBy: otherId,
       },
-    ]);
+    ]));
   });
 
   await check('member 确认别人的一组 → 404（不泄露存在性）', async () => {
@@ -556,7 +556,7 @@ async function main(): Promise<void> {
     );
     assert.equal(res.status, 404, `应当 404 而不是 403/200，实际 ${res.status}`);
     assert.equal(
-      listByGroup(db, otherGroupId)[0]?.status,
+      (await listByGroup(db, otherGroupId))[0]?.status,
       'proposed',
       '越权尝试不该改动任何东西',
     );
@@ -569,9 +569,9 @@ async function main(): Promise<void> {
     assert.equal(res.status, 200, `导师应当可以代确认，实际 ${res.status}`);
     const body = await bodyOf<ConfirmKnowledgeGroupResponse>(res);
     assert.equal(body.results[0]?.outcome, 'active');
-    assert.equal(listByGroup(db, otherGroupId)[0]?.status, 'active');
+    assert.equal((await listByGroup(db, otherGroupId))[0]?.status, 'active');
     assert.equal(
-      listByGroup(db, otherGroupId)[0]?.confirmedByName,
+      (await listByGroup(db, otherGroupId))[0]?.confirmedByName,
       '导师',
       '确认人应当是导师，不是提交人',
     );
@@ -589,7 +589,7 @@ async function main(): Promise<void> {
   const rejectId = 'kd-c2';
 
   await check('驳回：落 deleted、不建文档、同一个词仍搜不到', async () => {
-    insertEntries(db, [
+    (await insertEntries(db, [
       {
         id: rejectId,
         kind: 'fact',
@@ -601,8 +601,8 @@ async function main(): Promise<void> {
         groupId: rejectGroupId,
         createdBy: memberId,
       },
-    ]);
-    const docsBeforeReject = countRows(db, 'documents');
+    ]));
+    const docsBeforeReject = (await countRows(db, 'documents'));
     const res = await runAs(asMember, () =>
       api(`/api/v1/knowledge/${rejectId}/reject`, json({ reason: '这条不准确' })),
     );
@@ -610,7 +610,7 @@ async function main(): Promise<void> {
     const body = await bodyOf<RejectKnowledgeResponse>(res);
     assert.equal(body.entry.status, 'deleted');
     assert.equal(body.entry.note?.reason, '这条不准确', '驳回原因应当留痕');
-    assert.equal(countRows(db, 'documents'), docsBeforeReject, '驳回不该建文档');
+    assert.equal((await countRows(db, 'documents')), docsBeforeReject, '驳回不该建文档');
     const hits = await search(REJECT_MARK);
     assert.equal(hits.hits.length, 0, '被驳回的内容不该被检索到');
   });
@@ -625,7 +625,7 @@ async function main(): Promise<void> {
   await check('驳回：别人的条目 → 404', async () => {
     // 导师那条已经 active，换一条别人的 proposed
     const foreign = 'kd-c3';
-    insertEntries(db, [
+    (await insertEntries(db, [
       {
         id: foreign,
         kind: 'fact',
@@ -637,15 +637,15 @@ async function main(): Promise<void> {
         groupId: 'grp-unitC-0004',
         createdBy: otherId,
       },
-    ]);
+    ]));
     const res = await runAs(asMember, () => api(`/api/v1/knowledge/${foreign}/reject`, json({})));
     assert.equal(res.status, 404);
-    assert.equal(findEntry(db, foreign)?.status, 'proposed', '越权尝试不该改动任何东西');
+    assert.equal((await findEntry(db, foreign))?.status, 'proposed', '越权尝试不该改动任何东西');
   });
 
   await check('驳回原因过长 → 400（且条目仍未被改动）', async () => {
     const longId = 'kd-c4';
-    insertEntries(db, [
+    (await insertEntries(db, [
       {
         id: longId,
         kind: 'fact',
@@ -657,18 +657,18 @@ async function main(): Promise<void> {
         groupId: 'grp-unitC-0005',
         createdBy: memberId,
       },
-    ]);
+    ]));
     const res = await runAs(asMember, () =>
       api(`/api/v1/knowledge/${longId}/reject`, json({ reason: '甲'.repeat(201) })),
     );
     assert.equal(res.status, 400);
-    assert.equal(findEntry(db, longId)?.status, 'proposed');
+    assert.equal((await findEntry(db, longId))?.status, 'proposed');
   });
 
   // ── 12. 用量流水的归属 ────────────────────────────────────
-  await check('确认入库不产生用量流水（只有模型调用才产生）', () => {
+  await check('确认入库不产生用量流水（只有模型调用才产生）', async () => {
     // 本单元全程没调模型。已有流水只可能来自别处，这里断言"没有新增"
-    const n = countRows(db, 'usage_events');
+    const n = (await countRows(db, 'usage_events'));
     assert.equal(n, 0, `确认入库不该写用量流水，实际有 ${n} 条`);
   });
 
@@ -676,7 +676,7 @@ async function main(): Promise<void> {
     await check('降级诚实性：模型未就绪时确认仍然成功（不假装查过冲突）', async () => {
       // 本脚本默认把 embedModelDir 指向临时目录 → isModelReady 为 false。
       assert.equal(isModelReady(cfg), false, '本脚本的前提是模型不就绪');
-      const first = listByGroup(db, groupId)[0];
+      const first = (await listByGroup(db, groupId))[0];
       assert.equal(first?.status, 'active', '模型不就绪不该挡住入库');
       // 【这条断言是这一段的重点】"没查"必须留下痕迹。若 note 是 null，
       //   库里与界面上都会显示成"查过且不冲突"——那是把一次没做的事说成做了。
@@ -785,11 +785,11 @@ async function main(): Promise<void> {
   // 【怎么在没有模型的情况下造出 conflicted】冲突检测是模型干的，但**状态机不是**。
   //   这里直接插一条草案再用 markConflicted 标成冲突、note 里指向一个真实的
   //   已生效邻居 —— 于是裁决的三条分支都能被真实走过。
-  const neighborId = listByGroup(db, groupId)[0]?.id ?? '';
-  const neighborDoc = listByGroup(db, groupId)[0]?.documentId ?? null;
+  const neighborId = (await listByGroup(db, groupId))[0]?.id ?? '';
+  const neighborDoc = (await listByGroup(db, groupId))[0]?.documentId ?? null;
 
-  function seedConflicted(id: string, content: string, groupId: string, by: string): void {
-    insertEntries(db, [
+  async function seedConflicted(id: string, content: string, groupId: string, by: string): Promise<void> {
+    (await insertEntries(db, [
       {
         id,
         kind: 'fact',
@@ -801,8 +801,8 @@ async function main(): Promise<void> {
         groupId,
         createdBy: by,
       },
-    ]);
-    markConflicted(db, id, {
+    ]));
+    (await markConflicted(db, id, {
       conflict: {
         score: 0.91,
         threshold: cfg.knowledgeConflictThreshold,
@@ -811,7 +811,7 @@ async function main(): Promise<void> {
         neighborDocumentId: neighborDoc,
         neighborExcerpt: '（合成）',
       },
-    });
+    }));
   }
 
   await check('裁决：非 conflicted 的条目 → 400（不能拿裁决接口当万能改状态）', async () => {
@@ -822,12 +822,12 @@ async function main(): Promise<void> {
   });
 
   await check('裁决：member → 403', async () => {
-    seedConflicted('kd-d-admit', '合成的一条冲突草案（admit）。', 'grp-unitD-0001', memberId);
+    (await seedConflicted('kd-d-admit', '合成的一条冲突草案（admit）。', 'grp-unitD-0001', memberId));
     const res = await runAs(asMember, () =>
       api('/api/v1/knowledge/kd-d-admit/resolve', json({ resolution: 'admit' })),
     );
     assert.equal(res.status, 403);
-    assert.equal(findEntry(db, 'kd-d-admit')?.status, 'conflicted', '越权不该改动任何东西');
+    assert.equal((await findEntry(db, 'kd-d-admit'))?.status, 'conflicted', '越权不该改动任何东西');
   });
 
   await check('裁决：决议词非法 → 400', async () => {
@@ -838,7 +838,7 @@ async function main(): Promise<void> {
   });
 
   await check('裁决 admit：新条 active、邻居原样不动', async () => {
-    const neighborBefore = findEntry(db, neighborId);
+    const neighborBefore = (await findEntry(db, neighborId));
     const res = await runAs(asMentor, () =>
       api('/api/v1/knowledge/kd-d-admit/resolve', json({ resolution: 'admit' })),
     );
@@ -848,12 +848,12 @@ async function main(): Promise<void> {
     assert.equal(body.supersededEntryId, null, '允许并存不该取代任何东西');
     assert.equal(body.entry.note?.resolution?.kind, 'admit');
     assert.equal(body.entry.note?.resolution?.by, mentorId, '裁决人要留痕');
-    assert.deepEqual(findEntry(db, neighborId), neighborBefore, '邻居应当一个字节都没变');
+    assert.deepEqual((await findEntry(db, neighborId)), neighborBefore, '邻居应当一个字节都没变');
   });
 
   await check('裁决 reject：新条落 deleted、邻居原样不动', async () => {
-    seedConflicted('kd-d-reject', '合成的一条冲突草案（reject）。', 'grp-unitD-0002', memberId);
-    const neighborBefore = findEntry(db, neighborId);
+    (await seedConflicted('kd-d-reject', '合成的一条冲突草案（reject）。', 'grp-unitD-0002', memberId));
+    const neighborBefore = (await findEntry(db, neighborId));
     const res = await runAs(asMentor, () =>
       api('/api/v1/knowledge/kd-d-reject/resolve', json({ resolution: 'reject' })),
     );
@@ -861,7 +861,7 @@ async function main(): Promise<void> {
     const body = await bodyOf<ResolveKnowledgeResponse>(res);
     assert.equal(body.entry.status, 'deleted');
     assert.equal(body.supersededEntryId, null);
-    assert.deepEqual(findEntry(db, neighborId), neighborBefore, '邻居应当一个字节都没变');
+    assert.deepEqual((await findEntry(db, neighborId)), neighborBefore, '邻居应当一个字节都没变');
   });
 
   // supersede 需要一个**内容唯一**的邻居，否则"旧内容搜不到了"验不出来 ——
@@ -871,7 +871,7 @@ async function main(): Promise<void> {
   const supGroupId = 'grp-unitD-0003';
 
   await check('裁决 supersede：先造一条生效的旧知识（含唯一标记）', async () => {
-    insertEntries(db, [
+    (await insertEntries(db, [
       {
         id: 'kd-d-old',
         kind: 'fact',
@@ -883,23 +883,23 @@ async function main(): Promise<void> {
         groupId: supGroupId,
         createdBy: memberId,
       },
-    ]);
+    ]));
     const res = await runAs(asMember, () =>
       api(`/api/v1/knowledge/groups/${supGroupId}/confirm`, json({ consentConfirmed: true })),
     );
     assert.equal(res.status, 200);
-    assert.equal(findEntry(db, 'kd-d-old')?.status, 'active');
+    assert.equal((await findEntry(db, 'kd-d-old'))?.status, 'active');
     const hits = await search(oldMark);
     assert.ok(hits.hits.length >= 1, '先证明旧的确实搜得到');
   });
 
   await check('裁决 supersede：撤下旧文档后，旧内容真的搜不到了（本服务首次删 documents 行）', async () => {
-    const old = findEntry(db, 'kd-d-old');
+    const old = (await findEntry(db, 'kd-d-old'));
     const oldDoc = old?.documentId ?? '';
     assert.ok(oldDoc !== '', '旧条目应当有文档');
 
     // 新条：内容不同（不同标记），note.conflict 指向旧条
-    insertEntries(db, [
+    (await insertEntries(db, [
       {
         id: 'kd-d-new',
         kind: 'fact',
@@ -911,8 +911,8 @@ async function main(): Promise<void> {
         groupId: supGroupId,
         createdBy: memberId,
       },
-    ]);
-    markConflicted(db, 'kd-d-new', {
+    ]));
+    (await markConflicted(db, 'kd-d-new', {
       conflict: {
         score: 0.93,
         threshold: cfg.knowledgeConflictThreshold,
@@ -921,9 +921,9 @@ async function main(): Promise<void> {
         neighborDocumentId: oldDoc,
         neighborExcerpt: '（合成）',
       },
-    });
+    }));
 
-    const docsBefore = countRows(db, 'documents');
+    const docsBefore = (await countRows(db, 'documents'));
     const res = await runAs(asMentor, () =>
       api('/api/v1/knowledge/kd-d-new/resolve', json({ resolution: 'supersede' })),
     );
@@ -933,15 +933,15 @@ async function main(): Promise<void> {
     assert.equal(body.supersededEntryId, 'kd-d-old');
 
     // 旧条：superseded，且 document_id 被外键置空
-    const oldAfter = findEntry(db, 'kd-d-old');
+    const oldAfter = (await findEntry(db, 'kd-d-old'));
     assert.equal(oldAfter?.status, 'superseded');
     assert.equal(oldAfter?.documentId, null, 'document_id 应当被 ON DELETE SET NULL 置空');
 
     // documents 那一行真的没了
-    assert.equal(countRows(db, 'documents'), docsBefore, '新条建一份、旧条删一份，净变化为 0');
-    const remaining = db
+    assert.equal((await countRows(db, 'documents')), docsBefore, '新条建一份、旧条删一份，净变化为 0');
+    const remaining = (await db
       .prepare('SELECT COUNT(*) AS n FROM documents WHERE id = ?')
-      .get(oldDoc) as unknown as { n: number };
+      .get(oldDoc)) as unknown as { n: number };
     assert.equal(remaining.n, 0, '旧文档行应当被真的删掉');
 
     // ★ 这是本阶段最关键的一条断言：检索结果真的变了
@@ -951,14 +951,14 @@ async function main(): Promise<void> {
     assert.ok(newHits.hits.length >= 1, '取代者应当搜得到');
   });
 
-  await check('裁决 supersede：级联干净（没有指向已删文档的孤儿块）', () => {
+  await check('裁决 supersede：级联干净（没有指向已删文档的孤儿块）', async () => {
     // 外键 CASCADE 只要有一处写错（比如某张表忘了 ON DELETE CASCADE），
     // 删 documents 就会被挡回来、或者留下悬空的块 —— 两种都会让检索出怪结果。
-    const orphans = db
+    const orphans = (await db
       .prepare(
         'SELECT COUNT(*) AS n FROM doc_chunks c LEFT JOIN documents d ON d.id = c.doc_id WHERE d.id IS NULL',
       )
-      .get() as unknown as { n: number };
+      .get()) as unknown as { n: number };
     assert.equal(orphans.n, 0, '不该有指向已删文档的孤儿块（外键级联应当清干净）');
   });
 
@@ -988,7 +988,7 @@ async function main(): Promise<void> {
   const wId = 'kd-w-1';
 
   await check('撤回：先造一条生效的知识（含唯一标记）', async () => {
-    insertEntries(db, [
+    (await insertEntries(db, [
       {
         id: wId,
         kind: 'fact',
@@ -1000,19 +1000,19 @@ async function main(): Promise<void> {
         groupId: wGroup,
         createdBy: memberId,
       },
-    ]);
+    ]));
     const res = await runAs(asMember, () =>
       api(`/api/v1/knowledge/groups/${wGroup}/confirm`, json({ consentConfirmed: true })),
     );
     assert.equal(res.status, 200);
-    assert.equal(findEntry(db, wId)?.status, 'active');
-    assert.ok(findEntry(db, wId)?.documentId !== null, '生效条目应指向一份文档');
+    assert.equal((await findEntry(db, wId))?.status, 'active');
+    assert.ok((await findEntry(db, wId))?.documentId !== null, '生效条目应指向一份文档');
     const hits = await search(wMark);
     assert.ok(hits.hits.length >= 1, '先证明它确实搜得到');
   });
 
   await check('撤回：active → withdrawn，索引真的撤下（同一词 0 命中）', async () => {
-    const docsBefore = countRows(db, 'documents');
+    const docsBefore = (await countRows(db, 'documents'));
     const res = await runAs(asMember, () =>
       api(`/api/v1/knowledge/${wId}/withdraw`, json({ reason: '口径变了' })),
     );
@@ -1023,7 +1023,7 @@ async function main(): Promise<void> {
     assert.equal(body.entry.note?.withdrawn?.reason, '口径变了', '撤回原因应当留痕');
     assert.equal(body.entry.note?.withdrawn?.by, memberId, '撤回人应当留痕');
     assert.equal(body.documentRemoved, true, '没有别的引用者时应当真的删掉文档');
-    assert.equal(countRows(db, 'documents'), docsBefore - 1, 'documents 应少一行');
+    assert.equal((await countRows(db, 'documents')), docsBefore - 1, 'documents 应少一行');
     // ★ GC-12 的第三次复验，且这次是"内容从索引里真的拿掉"（不是"从没进去过"）
     const hits = await search(wMark);
     assert.equal(hits.hits.length, 0, '撤回后不该还能搜到');
@@ -1041,7 +1041,7 @@ async function main(): Promise<void> {
   await check('撤回：proposed 的不能撤 → 400（且不改动）', async () => {
     const res = await runAs(asMember, () => api('/api/v1/knowledge/kd-c4/withdraw', json({})));
     assert.equal(res.status, 400);
-    assert.equal(findEntry(db, 'kd-c4')?.status, 'proposed', '400 不该改动任何东西');
+    assert.equal((await findEntry(db, 'kd-c4'))?.status, 'proposed', '400 不该改动任何东西');
   });
 
   // 16b. ★ 共用文档：两条一字不差的知识共用一份文档，撤一条不能误删
@@ -1049,7 +1049,7 @@ async function main(): Promise<void> {
 
   await check('★ 共用文档：还有别的生效条目指着这份文档时，撤一条不删（去掉守卫必挂）', async () => {
     // A：正常确认入库，拿到文档 Da。
-    insertEntries(db, [
+    (await insertEntries(db, [
       {
         id: 'kd-share-a',
         kind: 'fact',
@@ -1061,17 +1061,17 @@ async function main(): Promise<void> {
         groupId: 'grp-share-a',
         createdBy: memberId,
       },
-    ]);
+    ]));
     const r1 = await runAs(asMember, () =>
       api('/api/v1/knowledge/groups/grp-share-a/confirm', json({ consentConfirmed: true })),
     );
     assert.equal(r1.status, 200);
-    const da = findEntry(db, 'kd-share-a')?.documentId ?? '';
+    const da = (await findEntry(db, 'kd-share-a'))?.documentId ?? '';
     assert.ok(da !== '', 'A 应当有一份文档');
 
     // B：内容与 A **逐字节相同**。真实路径下它会因 content_hash 去重而落到同一份
     //   文档；这里直接 markActive 指过去，把"共用文档"这个状态确定地造出来。
-    insertEntries(db, [
+    (await insertEntries(db, [
       {
         id: 'kd-share-b',
         kind: 'fact',
@@ -1083,17 +1083,17 @@ async function main(): Promise<void> {
         groupId: 'grp-share-b',
         createdBy: memberId,
       },
-    ]);
-    markActive(db, {
+    ]));
+    (await markActive(db, {
       id: 'kd-share-b',
       confirmedBy: memberId,
       confirmedAt: new Date().toISOString(),
       documentId: da,
       note: null,
-    });
-    assert.equal(findEntry(db, 'kd-share-b')?.documentId, da, '两条应当共用同一份文档');
+    }));
+    assert.equal((await findEntry(db, 'kd-share-b'))?.documentId, da, '两条应当共用同一份文档');
 
-    const docsBefore = countRows(db, 'documents');
+    const docsBefore = (await countRows(db, 'documents'));
     // 撤 A：B 还 active 指着 Da → 不能删。
     const resA = await runAs(asMember, () =>
       api('/api/v1/knowledge/kd-share-a/withdraw', json({})),
@@ -1101,7 +1101,7 @@ async function main(): Promise<void> {
     assert.equal(resA.status, 200);
     const bodyA = await bodyOf<WithdrawKnowledgeResponse>(resA);
     assert.equal(bodyA.documentRemoved, false, '还有别的生效条目引用它，不该删');
-    assert.equal(countRows(db, 'documents'), docsBefore, 'documents 行数应当不变');
+    assert.equal((await countRows(db, 'documents')), docsBefore, 'documents 行数应当不变');
     assert.ok((await search(shareMark)).hits.length >= 1, 'B 还活着，内容仍应搜得到');
 
     // 再撤 B：这下没有引用者了 → 才真的删。
@@ -1111,13 +1111,13 @@ async function main(): Promise<void> {
     assert.equal(resB.status, 200);
     const bodyB = await bodyOf<WithdrawKnowledgeResponse>(resB);
     assert.equal(bodyB.documentRemoved, true, '没有引用者了，应当真的删掉');
-    assert.equal(countRows(db, 'documents'), docsBefore - 1, 'documents 应少一行');
+    assert.equal((await countRows(db, 'documents')), docsBefore - 1, 'documents 应少一行');
     assert.equal((await search(shareMark)).hits.length, 0, '最后一条也撤了，内容才彻底搜不到');
   });
 
   // 16c. 重新提交
   await check('重新提交：驳回后的条目 → 新 id、新批次、proposed，原行一个字节没变', async () => {
-    const before = findEntry(db, rejectId);
+    const before = (await findEntry(db, rejectId));
     assert.equal(before?.status, 'deleted');
     const res = await runAs(asMember, () =>
       api(`/api/v1/knowledge/${rejectId}/resubmit`, json({})),
@@ -1132,7 +1132,7 @@ async function main(): Promise<void> {
     assert.equal(neo.kind, before?.kind);
     assert.equal(neo.createdById, memberId);
     assert.equal(neo.note?.resubmittedFrom, rejectId, 'note 里应指向原条目');
-    assert.deepEqual(findEntry(db, rejectId), before, '原行应当一个字节都没变');
+    assert.deepEqual((await findEntry(db, rejectId)), before, '原行应当一个字节都没变');
   });
 
   await check('重新提交：撤回后的条目也能重提', async () => {
@@ -1141,7 +1141,7 @@ async function main(): Promise<void> {
     const body = await bodyOf<ResubmitKnowledgeResponse>(res);
     assert.equal(body.entry.status, 'proposed');
     assert.equal(body.entry.note?.resubmittedFrom, wId);
-    assert.equal(findEntry(db, wId)?.status, 'withdrawn', '原行仍是已撤回（留痕）');
+    assert.equal((await findEntry(db, wId))?.status, 'withdrawn', '原行仍是已撤回（留痕）');
   });
 
   await check('重新提交：proposed / active 不能重提 → 400；别人的 → 404', async () => {
@@ -1182,7 +1182,7 @@ async function main(): Promise<void> {
 
   // 16e. 审核队列：只列 conflicted
   await check('审核队列：proposed 与 conflicted 并存时，只列 conflicted', async () => {
-    seedConflicted('kd-q-1', '队列专用冲突草案。', 'grp-q-0001', memberId);
+    (await seedConflicted('kd-q-1', '队列专用冲突草案。', 'grp-q-0001', memberId));
     const res = await runAs(asMentor, () => api('/api/v1/knowledge/review'));
     const body = await bodyOf<KnowledgeReviewQueueResponse>(res);
     assert.ok(
@@ -1204,7 +1204,7 @@ async function main(): Promise<void> {
     assert.ok(control !== undefined, '对照文档应当在列表里');
     assert.equal(control.knowledgeEntryId, null, '用户自己上传的材料不该带来源标记');
 
-    const entry = listByGroup(db, groupId)[0];
+    const entry = (await listByGroup(db, groupId))[0];
     const entryDoc = entry?.documentId ?? '';
     assert.ok(entryDoc !== '', '那组生效知识应当有一份文档');
     const derived = body.items.find((d) => d.id === entryDoc);
@@ -1231,7 +1231,7 @@ async function main(): Promise<void> {
   }
 
   // ── 结果 ───────────────────────────────────────────────────
-  db.close();
+  (await db.close());
   const total = passed + failures.length;
   console.log(`\n${passed}/${total} 通过`);
   if (failures.length > 0) {
@@ -1309,7 +1309,7 @@ async function main(): Promise<void> {
     await check('真冲突：与已生效知识完全相同的一条 → conflicted 且没建文档', async () => {
       const content = '真实向量段用来造冲突的一条知识正文。';
       const seedGroup = 'grp-real-0001';
-      insertEntries(db, [
+      (await insertEntries(db, [
         {
           id: 'kd-real-seed',
           kind: 'fact',
@@ -1321,16 +1321,16 @@ async function main(): Promise<void> {
           groupId: seedGroup,
           createdBy: memberId,
         },
-      ]);
+      ]));
       const first = await runAs(asMember, () =>
         api(`/api/v1/knowledge/groups/${seedGroup}/confirm`, json({ consentConfirmed: true })),
       );
       assert.equal(first.status, 200);
-      assert.equal(findEntry(db, 'kd-real-seed')?.status, 'active', '先得有一条生效的');
+      assert.equal((await findEntry(db, 'kd-real-seed'))?.status, 'active', '先得有一条生效的');
 
-      const docsBefore = countRows(db, 'documents');
+      const docsBefore = (await countRows(db, 'documents'));
       const dupGroup = 'grp-real-0002';
-      insertEntries(db, [
+      (await insertEntries(db, [
         {
           id: 'kd-real-dup',
           kind: 'fact',
@@ -1342,7 +1342,7 @@ async function main(): Promise<void> {
           groupId: dupGroup,
           createdBy: memberId,
         },
-      ]);
+      ]));
       const res = await runAs(asMember, () =>
         api(`/api/v1/knowledge/groups/${dupGroup}/confirm`, json({ consentConfirmed: true })),
       );
@@ -1353,7 +1353,7 @@ async function main(): Promise<void> {
         'conflicted',
         `完全相同的内容应当被判为冲突，实际 ${JSON.stringify(body.results)}`,
       );
-      const dup = findEntry(db, 'kd-real-dup');
+      const dup = (await findEntry(db, 'kd-real-dup'));
       assert.equal(dup?.status, 'conflicted');
       assert.equal(dup?.documentId, null, '挂起的条目绝不能建文档（否则它就搜得到了）');
       // 【为什么敢断言 0.999 而不是"差不多就行"】两侧的字符串是**逐字节相同**的
@@ -1365,7 +1365,7 @@ async function main(): Promise<void> {
         (dup?.note?.conflict?.score ?? 0) > 0.999,
         `完全相同的两条应当算出 ≈1.0，实际 ${dup?.note?.conflict?.score}`,
       );
-      assert.equal(countRows(db, 'documents'), docsBefore, '挂起不该建文档');
+      assert.equal((await countRows(db, 'documents')), docsBefore, '挂起不该建文档');
     });
   }
 }

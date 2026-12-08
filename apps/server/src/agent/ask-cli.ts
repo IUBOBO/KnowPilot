@@ -1,3 +1,4 @@
+import { openCliApplicationDb } from '../db/application.ts';
 /**
  * 单元 ① 的验证入口：`npm run ask -w @knowpilot/server -- "问题"`
  *
@@ -22,7 +23,8 @@ async function main(): Promise<void> {
   }
 
   const cfg = loadConfig();
-  const { db } = openDb(cfg.dbPath);
+  const { db } = await openCliApplicationDb(cfg);
+  if(cfg.databaseConfigFile&&process.env['KNOWPILOT_CLI_ALLOW_MODEL']!=='1'){await db.close();throw new Error('真实模型调用需要显式设置 KNOWPILOT_CLI_ALLOW_MODEL=1，并确认本次资料范围和既定预算。');}
   const models = createLabModels();
 
   console.log(`问题：${question}`);
@@ -62,6 +64,10 @@ async function main(): Promise<void> {
     if (answer.citations.length > 0) {
       console.log('引用：');
       for (const c of answer.citations) {
+        if (c.sourceType === 'knowledge') {
+          console.log(`  [${c.id}] 【${c.source.kind}】${c.title}（版本 ${c.source.revision}）`);
+          continue;
+        }
         // 两类引用能回去的地方不同，分开打印 —— 台账引用没有页码与块号。
         // 硬用同一行格式会打印出一串 undefined，反而看不出它引的是什么。
         if (c.sourceType === 'record') {
@@ -129,7 +135,7 @@ async function main(): Promise<void> {
         `，费用 $${answer.usage.costUsd.toFixed(6)}`,
     );
   } finally {
-    db.close();
+    (await db.close());
   }
 }
 

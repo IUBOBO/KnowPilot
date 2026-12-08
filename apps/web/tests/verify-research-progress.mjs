@@ -8,7 +8,7 @@ import {createLabModels} from '../../server/src/agent/models.ts';
 
 await withMeetingBrowser(async({db,config,principal})=>{
   const out=resolve(process.env.KP_UI_ARTIFACTS??'tmp/progress');await mkdir(out,{recursive:true});
-  const {owner,mentor}=seedProgress({db,config,models:createLabModels()});
+  const {owner,mentor}=await seedProgress({db,config,models:createLabModels()});
   const stop=startProgressWorker(db,config);
   try{
     const a=await principal(owner);await a.goto('/research-progress');

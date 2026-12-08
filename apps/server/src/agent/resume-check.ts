@@ -72,11 +72,11 @@ function check(name: string, ok: boolean, detail = ''): void {
 const QUESTION = '续跑验证：我的投稿现在到哪一步了？';
 const T0 = '2026-10-17T00:00:00.000Z';
 
-function seedUser(db: ReturnType<typeof openDb>['db'], id: string, username: string): void {
-  db.prepare(
+async function seedUser(db: ReturnType<typeof openDb>['db'], id: string, username: string): Promise<void> {
+  (await db.prepare(
     `INSERT INTO users (id, username, display_name, password_hash, role, created_at, updated_at)
      VALUES (?, ?, ?, 'x', 'member', ?, ?)`,
-  ).run(id, username, username, T0, T0);
+  ).run(id, username, username, T0, T0));
 }
 
 const OWNER: AuthUser = {
@@ -104,19 +104,19 @@ function checkpointData(overrides: Partial<TaskCheckpointData> = {}): TaskCheckp
   };
 }
 
-function assertNoTextInCheckpoints(
+async function assertNoTextInCheckpoints(
   db: ReturnType<typeof openDb>['db'],
   taskId: string,
   text: string,
   label: string,
-): void {
-  const rows = db
+): Promise<void> {
+  const rows = (await db
     .prepare(
       `SELECT plan_json, evidence_json, pending_step_ids_json, query_history_json,
               rewrite_events_json, cumulative_json
          FROM agent_task_checkpoints WHERE task_id = ?`,
     )
-    .all(taskId) as unknown as Record<string, string>[];
+    .all(taskId)) as unknown as Record<string, string>[];
   const joined = rows.map((r) => Object.values(r).join('\n')).join('\n');
   check(`${label}：检查点不含「${text.slice(0, 12)}…」原文`, !joined.includes(text));
 }
@@ -126,13 +126,13 @@ console.log('任务状态机：Task/Attempt、版本、租约、CAS、TTL、归�
 
 {
   const { db } = openDb(':memory:');
-  seedUser(db, OWNER.id, OWNER.username);
-  seedUser(db, 'u-other', 'other');
+  (await seedUser(db, OWNER.id, OWNER.username));
+  (await seedUser(db, 'u-other', 'other'));
 
   const tableNames = (
-    db
+    (await db
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'agent_task%'")
-      .all() as unknown as { name: string }[]
+      .all()) as unknown as { name: string }[]
   ).map((r) => r.name);
   check(
     '迁移 v19：三张任务表存在',
@@ -145,42 +145,42 @@ console.log('任务状态机：Task/Attempt、版本、租约、CAS、TTL、归�
   // ── 创建与检查点版本 ────────────────────────────────────────
   const taskId = randomUUID();
   const attempt1 = randomUUID();
-  createTask(db, { taskId, runId: randomUUID(), ownerId: OWNER.id, question: QUESTION, now: T0 });
-  startAttempt(db, { attemptId: attempt1, taskId, now: T0, leaseMs: 60_000 });
-  let task = getTask(db, taskId);
+  (await createTask(db, { taskId, runId: randomUUID(), ownerId: OWNER.id, question: QUESTION, now: T0 }));
+  (await startAttempt(db, { attemptId: attempt1, taskId, now: T0, leaseMs: 60_000 }));
+  let task = (await getTask(db, taskId));
   check('创建后状态是 running', task?.status === 'running', String(task?.status));
   check('活跃 attempt 已登记', task?.active_attempt_id === attempt1);
 
-  const v1 = commitCheckpoint(db, {
+  const v1 = (await commitCheckpoint(db, {
     taskId,
     attemptId: attempt1,
     now: T0,
     data: checkpointData({ queryHistory: ['第一次查询'] }),
-  });
-  const v2 = commitCheckpoint(db, {
+  }));
+  const v2 = (await commitCheckpoint(db, {
     taskId,
     attemptId: attempt1,
     now: T0,
     data: checkpointData({ queryHistory: ['第一次查询', '第二次查询'] }),
-  });
+  }));
   check('检查点版本从 1 开始且单调递增', v1 === 1 && v2 === 2, `${v1}, ${v2}`);
-  check('任务记录最后检查点版本', getTask(db, taskId)?.last_checkpoint_version === v2);
+  check('任务记录最后检查点版本', (await getTask(db, taskId))?.last_checkpoint_version === v2);
 
   // 非活跃 attempt 不能写检查点 —— 这是"两个执行者同时写"的结构性防线。
   let rejected = false;
   try {
-    commitCheckpoint(db, {
+    (await commitCheckpoint(db, {
       taskId,
       attemptId: randomUUID(),
       now: T0,
       data: checkpointData(),
-    });
+    }));
   } catch {
     rejected = true;
   }
   check('非活跃 attempt 写检查点被拒绝', rejected);
 
-  finishTask(db, {
+  (await finishTask(db, {
     taskId,
     attemptId: attempt1,
     now: T0,
@@ -188,26 +188,26 @@ console.log('任务状态机：Task/Attempt、版本、租约、CAS、TTL、归�
     attemptState: 'timeout',
     stopReason: 'wall',
     cumulative: { queryCalls: 1, toolCalls: 2, tokens: 100, costUsd: 0.001 },
-  });
-  task = getTask(db, taskId);
+  }));
+  task = (await getTask(db, taskId));
   check('收尾后状态 interrupted、无活跃 attempt', task?.status === 'interrupted' && task?.active_attempt_id === null);
   check('任务级累计用量已落库', task?.cumulative_query_calls === 1 && task?.cumulative_tokens === 100);
   check('interrupted 且有检查点 → 可续跑', isResumeAvailable(task!, T0));
 
   // ── 并发 Resume：第一个成功，第二个 busy ────────────────────
   const attempt2 = randomUUID();
-  const first = claimResume(db, { taskId, ownerId: OWNER.id, attemptId: attempt2, now: T0 });
-  const second = claimResume(db, {
+  const first = (await claimResume(db, { taskId, ownerId: OWNER.id, attemptId: attempt2, now: T0 }));
+  const second = (await claimResume(db, {
     taskId,
     ownerId: OWNER.id,
     attemptId: randomUUID(),
     now: T0,
-  });
+  }));
   check('第一次 Resume 抢占成功', first.ok);
   check('双击 Resume：第二次被拒绝为 busy', !second.ok && second.reason === 'busy', JSON.stringify(second));
 
   // 两个执行者都尝试收尾：只有活跃 attempt 生效，另一个静默无效。
-  finishTask(db, {
+  (await finishTask(db, {
     taskId,
     attemptId: attempt2,
     now: T0,
@@ -215,52 +215,52 @@ console.log('任务状态机：Task/Attempt、版本、租约、CAS、TTL、归�
     attemptState: 'success',
     stopReason: 'completed',
     cumulative: { queryCalls: 2, toolCalls: 3, tokens: 200, costUsd: 0.002 },
-  });
-  const afterComplete = getTask(db, taskId);
+  }));
+  const afterComplete = (await getTask(db, taskId));
   check('收尾后 completed，不可再续跑', afterComplete?.status === 'completed' && !isResumeAvailable(afterComplete, T0));
 
   // ── 租约过期（进程崩溃）────────────────────────────────────
   const staleTask = randomUUID();
   const staleAttempt = randomUUID();
   const old = '2026-10-16T00:00:00.000Z';
-  createTask(db, { taskId: staleTask, runId: randomUUID(), ownerId: OWNER.id, question: QUESTION, now: old });
-  startAttempt(db, { attemptId: staleAttempt, taskId: staleTask, now: old, leaseMs: 1_000 });
-  commitCheckpoint(db, { taskId: staleTask, attemptId: staleAttempt, now: old, data: checkpointData() });
-  expireStaleTasks(db, T0);
-  const stale = getTask(db, staleTask);
-  const staleAttemptRow = db
+  (await createTask(db, { taskId: staleTask, runId: randomUUID(), ownerId: OWNER.id, question: QUESTION, now: old }));
+  (await startAttempt(db, { attemptId: staleAttempt, taskId: staleTask, now: old, leaseMs: 1_000 }));
+  (await commitCheckpoint(db, { taskId: staleTask, attemptId: staleAttempt, now: old, data: checkpointData() }));
+  (await expireStaleTasks(db, T0));
+  const stale = (await getTask(db, staleTask));
+  const staleAttemptRow = (await db
     .prepare('SELECT state, stop_reason FROM agent_task_attempts WHERE id = ?')
-    .get(staleAttempt) as unknown as { state: string; stop_reason: string };
+    .get(staleAttempt)) as unknown as { state: string; stop_reason: string };
   check('租约过期 → attempt 记 process_lost', staleAttemptRow.state === 'process_lost');
   check('租约过期 → 任务 interrupted、清空活跃 attempt', stale?.status === 'interrupted' && stale?.active_attempt_id === null);
   check('进程崩溃后仍可显式续跑', isResumeAvailable(stale!, T0));
-  const reclaim = claimResume(db, {
+  const reclaim = (await claimResume(db, {
     taskId: staleTask,
     ownerId: OWNER.id,
     attemptId: randomUUID(),
     now: T0,
-  });
+  }));
   check('process_lost 之后能重新抢占', reclaim.ok);
 
   // ── TTL 过期 ───────────────────────────────────────────────
   const expiredTask = randomUUID();
   const expiredAttempt = randomUUID();
-  createTask(db, {
+  (await createTask(db, {
     taskId: expiredTask,
     runId: randomUUID(),
     ownerId: OWNER.id,
     question: QUESTION,
     now: '2020-01-01T00:00:00.000Z',
     ttlDays: 1,
-  });
-  startAttempt(db, { attemptId: expiredAttempt, taskId: expiredTask, now: '2020-01-01T00:00:00.000Z' });
-  commitCheckpoint(db, {
+  }));
+  (await startAttempt(db, { attemptId: expiredAttempt, taskId: expiredTask, now: '2020-01-01T00:00:00.000Z' }));
+  (await commitCheckpoint(db, {
     taskId: expiredTask,
     attemptId: expiredAttempt,
     now: '2020-01-01T00:00:00.000Z',
     data: checkpointData(),
-  });
-  finishTask(db, {
+  }));
+  (await finishTask(db, {
     taskId: expiredTask,
     attemptId: expiredAttempt,
     now: '2020-01-01T00:00:00.000Z',
@@ -268,36 +268,36 @@ console.log('任务状态机：Task/Attempt、版本、租约、CAS、TTL、归�
     attemptState: 'timeout',
     stopReason: 'wall',
     cumulative: { queryCalls: 0, toolCalls: 0, tokens: 0, costUsd: 0 },
-  });
-  const expiredClaim = claimResume(db, {
+  }));
+  const expiredClaim = (await claimResume(db, {
     taskId: expiredTask,
     ownerId: OWNER.id,
     attemptId: randomUUID(),
     now: T0,
-  });
+  }));
   check('TTL 过期后拒绝续跑', !expiredClaim.ok && expiredClaim.reason === 'expired');
 
   // ── 归属与不可续状态 ───────────────────────────────────────
-  const otherClaim = claimResume(db, {
+  const otherClaim = (await claimResume(db, {
     taskId,
     ownerId: 'u-other',
     attemptId: randomUUID(),
     now: T0,
-  });
+  }));
   check('别人的任务一律 not_found', !otherClaim.ok && otherClaim.reason === 'not_found');
 
   const cancelledTask = randomUUID();
   const cancelledAttempt = randomUUID();
-  createTask(db, {
+  (await createTask(db, {
     taskId: cancelledTask,
     runId: randomUUID(),
     ownerId: OWNER.id,
     question: QUESTION,
     now: T0,
-  });
-  startAttempt(db, { attemptId: cancelledAttempt, taskId: cancelledTask, now: T0 });
-  commitCheckpoint(db, { taskId: cancelledTask, attemptId: cancelledAttempt, now: T0, data: checkpointData() });
-  finishTask(db, {
+  }));
+  (await startAttempt(db, { attemptId: cancelledAttempt, taskId: cancelledTask, now: T0 }));
+  (await commitCheckpoint(db, { taskId: cancelledTask, attemptId: cancelledAttempt, now: T0, data: checkpointData() }));
+  (await finishTask(db, {
     taskId: cancelledTask,
     attemptId: cancelledAttempt,
     now: T0,
@@ -305,14 +305,14 @@ console.log('任务状态机：Task/Attempt、版本、租约、CAS、TTL、归�
     attemptState: 'aborted',
     stopReason: 'client_aborted',
     cumulative: { queryCalls: 0, toolCalls: 0, tokens: 0, costUsd: 0 },
-  });
-  check('用户停止（cancelled）不可续跑', !isResumeAvailable(getTask(db, cancelledTask)!, T0));
-  const cancelledClaim = claimResume(db, {
+  }));
+  check('用户停止（cancelled）不可续跑', !isResumeAvailable((await getTask(db, cancelledTask))!, T0));
+  const cancelledClaim = (await claimResume(db, {
     taskId: cancelledTask,
     ownerId: OWNER.id,
     attemptId: randomUUID(),
     now: T0,
-  });
+  }));
   check('cancelled 续跑返回 not_resumable', !cancelledClaim.ok && cancelledClaim.reason === 'not_resumable');
 
   // ── 路由权限登记（撤权的第一道门）──────────────────────────
@@ -522,8 +522,8 @@ async function runWithTask(
   }
 }
 
-function resumeStateOf(db: ReturnType<typeof openDb>['db'], taskId: string): AskResumeState {
-  const row = getLatestCheckpoint(db, taskId);
+async function resumeStateOf(db: ReturnType<typeof openDb>['db'], taskId: string): Promise<AskResumeState> {
+  const row = (await getLatestCheckpoint(db, taskId));
   if (row === undefined) throw new Error('测试前置失败：没有检查点');
   const p = parseCheckpoint(row);
   return {
@@ -546,18 +546,18 @@ console.log('超时与续跑：真实 runAsk + 假模型（零出网）');
 
 {
   const { db } = openDb(':memory:');
-  seedUser(db, OWNER.id, OWNER.username);
-  db.prepare(
+  (await seedUser(db, OWNER.id, OWNER.username));
+  (await db.prepare(
     `INSERT INTO submissions
        (id, user_id, title, status, updated_at, notes, created_at)
      VALUES ('sub-1', ?, '续跑验证稿件', 'under_review', ?, ?, ?)`,
-  ).run(OWNER.id, T0, '一篇不该出现在检查点的稿件备注', T0);
+  ).run(OWNER.id, T0, '一篇不该出现在检查点的稿件备注', T0));
 
   const taskId = randomUUID();
   const attempt1 = randomUUID();
   const runtimeNow = new Date().toISOString();
-  createTask(db, { taskId, runId: randomUUID(), ownerId: OWNER.id, question: QUESTION, now: runtimeNow });
-  startAttempt(db, { attemptId: attempt1, taskId, now: runtimeNow });
+  (await createTask(db, { taskId, runId: randomUUID(), ownerId: OWNER.id, question: QUESTION, now: runtimeNow }));
+  (await startAttempt(db, { attemptId: attempt1, taskId, now: runtimeNow }));
 
   const first = await runWithTask(
     db,
@@ -575,25 +575,25 @@ console.log('超时与续跑：真实 runAsk + 假模型（零出网）');
   check('第一次运行：确实查到了记录证据', (first.answer?.delivery.evidenceCount ?? 0) >= 1);
   check('第一次运行：终态恰好一次', first.finalizations.length === 1);
 
-  const taskAfterTimeout = getTask(db, taskId);
+  const taskAfterTimeout = (await getTask(db, taskId));
   check('任务落库为 interrupted', taskAfterTimeout?.status === 'interrupted', String(taskAfterTimeout?.status));
   check('任务累计查询次数已记账', taskAfterTimeout?.cumulative_query_calls === 1, String(taskAfterTimeout?.cumulative_query_calls));
   check('租约已释放', taskAfterTimeout?.active_attempt_id === null);
-  const attemptRow = db
+  const attemptRow = (await db
     .prepare('SELECT state FROM agent_task_attempts WHERE id = ?')
-    .get(attempt1) as unknown as { state: string };
+    .get(attempt1)) as unknown as { state: string };
   check('attempt 状态为 timeout', attemptRow.state === 'timeout', attemptRow.state);
 
-  const cp1 = getLatestCheckpoint(db, taskId);
+  const cp1 = (await getLatestCheckpoint(db, taskId));
   check('超时也写了检查点', cp1 !== undefined);
   check('检查点记录停止原因 wall', cp1?.stop_reason === 'wall', String(cp1?.stop_reason));
-  assertNoTextInCheckpoints(db, taskId, '一篇不该出现在检查点的稿件备注', '第一次运行');
+  (await assertNoTextInCheckpoints(db, taskId, '一篇不该出现在检查点的稿件备注', '第一次运行'));
 
   // ── 显式 Resume ────────────────────────────────────────────
   const attempt2 = randomUUID();
-  const claimed = claimResume(db, { taskId, ownerId: OWNER.id, attemptId: attempt2, now: new Date().toISOString() });
+  const claimed = (await claimResume(db, { taskId, ownerId: OWNER.id, attemptId: attempt2, now: new Date().toISOString() }));
   check('Resume 抢占成功', claimed.ok, JSON.stringify(claimed));
-  const resume = resumeStateOf(db, taskId);
+  const resume = (await resumeStateOf(db, taskId));
   check('检查点至少有两个版本（工具边界 + 终态）', (cp1?.version ?? 0) >= 2, String(cp1?.version));
 
   const answerText = '续跑后的答案正文不应入库。';
@@ -635,7 +635,7 @@ console.log('超时与续跑：真实 runAsk + 假模型（零出网）');
     f2?.budget.used.queryCalls === 1,
     String(f2?.budget.used.queryCalls),
   );
-  const taskAfterResume = getTask(db, taskId);
+  const taskAfterResume = (await getTask(db, taskId));
   check(
     '续跑后任务收尾（completed 或 partial）',
     taskAfterResume?.status === 'completed' || taskAfterResume?.status === 'partial',
@@ -647,26 +647,26 @@ console.log('超时与续跑：真实 runAsk + 假模型（零出网）');
     taskAfterResume?.cumulative_query_calls === 2,
     String(taskAfterResume?.cumulative_query_calls),
   );
-  assertNoTextInCheckpoints(db, taskId, answerText, '续跑');
-  assertNoTextInCheckpoints(db, taskId, '一篇不该出现在检查点的稿件备注', '续跑');
+  (await assertNoTextInCheckpoints(db, taskId, answerText, '续跑'));
+  (await assertNoTextInCheckpoints(db, taskId, '一篇不该出现在检查点的稿件备注', '续跑'));
 
   // ── 版本漂移：文档重建索引后，旧证据必须丢弃 ───────────────
   const DOC_TEXT = '版本漂移测试原文：这条证据不应该被旧检查点带回来。';
-  db.prepare(
+  (await db.prepare(
     `INSERT INTO documents (id, material, title, content_hash, status, created_at, index_version)
      VALUES ('doc-1', 'policy', '版本漂移测试文档', 'hash-1', 'ready', ?, 1)`,
-  ).run(T0);
-  db.prepare(
+  ).run(T0));
+  (await db.prepare(
     `INSERT INTO doc_chunks (id, doc_id, ordinal, text, text_seg, page, section_path)
      VALUES ('chunk-1', 'doc-1', 0, ?, ?, 1, '["1","1.1"]')`,
-  ).run(DOC_TEXT, DOC_TEXT);
+  ).run(DOC_TEXT, DOC_TEXT));
 
   async function docResumeRun(sourceVersion: string, label: string): Promise<RunResult> {
     const tid = randomUUID();
     const aid = randomUUID();
-    createTask(db, { taskId: tid, runId: randomUUID(), ownerId: OWNER.id, question: QUESTION, now: T0 });
-    startAttempt(db, { attemptId: aid, taskId: tid, now: T0 });
-    commitCheckpoint(db, {
+    (await createTask(db, { taskId: tid, runId: randomUUID(), ownerId: OWNER.id, question: QUESTION, now: T0 }));
+    (await startAttempt(db, { attemptId: aid, taskId: tid, now: T0 }));
+    (await commitCheckpoint(db, {
       taskId: tid,
       attemptId: aid,
       now: T0,
@@ -682,8 +682,8 @@ console.log('超时与续跑：真实 runAsk + 假模型（零出网）');
           },
         ],
       }),
-    });
-    finishTask(db, {
+    }));
+    (await finishTask(db, {
       taskId: tid,
       attemptId: aid,
       now: T0,
@@ -691,22 +691,22 @@ console.log('超时与续跑：真实 runAsk + 假模型（零出网）');
       attemptState: 'timeout',
       stopReason: 'wall',
       cumulative: { queryCalls: 0, toolCalls: 0, tokens: 0, costUsd: 0 },
-    });
+    }));
     const nextAttempt = randomUUID();
-    const claim = claimResume(db, { taskId: tid, ownerId: OWNER.id, attemptId: nextAttempt, now: T0 });
+    const claim = (await claimResume(db, { taskId: tid, ownerId: OWNER.id, attemptId: nextAttempt, now: T0 }));
     check(`${label}：Resume 抢占成功`, claim.ok, JSON.stringify(claim));
     const result = await runWithTask(
       db,
-      { taskId: tid, attemptId: nextAttempt, resume: resumeStateOf(db, tid) },
+      { taskId: tid, attemptId: nextAttempt, resume: (await resumeStateOf(db, tid)) },
       () => submitSpec('依据已有材料作答。'),
       { maxQueryCalls: 10, maxToolCalls: 10, maxTokens: 1_000_000, maxWallMs: 10_000 },
     );
-    assertNoTextInCheckpoints(db, tid, DOC_TEXT, label);
+    (await assertNoTextInCheckpoints(db, tid, DOC_TEXT, label));
     return result;
   }
 
   // 先模拟一次重建索引（版本 1 → 2），再拿旧检查点（sourceVersion=1）恢复。
-  db.prepare('UPDATE documents SET index_version = 2 WHERE id = ?').run('doc-1');
+  (await db.prepare('UPDATE documents SET index_version = 2 WHERE id = ?').run('doc-1'));
   const drifted = await docResumeRun('1', '版本不符');
   check(
     '版本不符：提示旧证据被丢弃',
@@ -734,8 +734,8 @@ console.log('超时与续跑：真实 runAsk + 假模型（零出网）');
   // ── 用户停止：cancelled，不自动续跑 ───────────────────────
   const abortTask = randomUUID();
   const abortAttempt = randomUUID();
-  createTask(db, { taskId: abortTask, runId: randomUUID(), ownerId: OWNER.id, question: QUESTION, now: new Date().toISOString() });
-  startAttempt(db, { attemptId: abortAttempt, taskId: abortTask, now: new Date().toISOString() });
+  (await createTask(db, { taskId: abortTask, runId: randomUUID(), ownerId: OWNER.id, question: QUESTION, now: new Date().toISOString() }));
+  (await startAttempt(db, { attemptId: abortAttempt, taskId: abortTask, now: new Date().toISOString() }));
   const controller = new AbortController();
   // 假模型第一步就挂着，不会产生 status（status 只在查库工具开始时发）。
   // 用定时器模拟"用户看着一个卡住的请求，点了停止"。
@@ -749,7 +749,7 @@ console.log('超时与续跑：真实 runAsk + 假模型（零出网）');
   );
   clearTimeout(abortTimer);
   check('用户停止抛 AskAbortedError', aborted.error instanceof AskAbortedError, String(aborted.error));
-  const abortedTask = getTask(db, abortTask);
+  const abortedTask = (await getTask(db, abortTask));
   check('用户停止 → cancelled', abortedTask?.status === 'cancelled', String(abortedTask?.status));
   check('用户停止不自动变成可续跑', !isResumeAvailable(abortedTask!, new Date().toISOString()));
 }
@@ -759,44 +759,44 @@ console.log('HTTP 路由：GET/Resume 的归属与并发');
 
 {
   const { db } = openDb(':memory:');
-  seedUser(db, OWNER.id, OWNER.username);
-  seedUser(db, 'u-other', 'other');
+  (await seedUser(db, OWNER.id, OWNER.username));
+  (await seedUser(db, 'u-other', 'other'));
 
   const models = createLabModels();
   installFakeModel(models, () => ({ ...submitSpec('HTTP 续跑回答。'), delayMs: 250 }), []);
-  const app = createApp({
+  const app = (await createApp({
     db,
     config: CFG(ROOT),
     schemaVersion: 19,
     startedAt: Date.now(),
     models,
-  });
+  }));
   const now = new Date();
-  const ownerSession = createSession(db, {
+  const ownerSession = (await createSession(db, {
     userId: OWNER.id,
     now,
     idleDays: 7,
     maxDays: 30,
     ip: null,
     userAgent: null,
-  });
-  const otherSession = createSession(db, {
+  }));
+  const otherSession = (await createSession(db, {
     userId: 'u-other',
     now,
     idleDays: 7,
     maxDays: 30,
     ip: null,
     userAgent: null,
-  });
+  }));
   const cookie = (s: { token: string }): string => `${SESSION_COOKIE}=${s.token}`;
 
   const taskId = randomUUID();
   const attemptId = randomUUID();
   const nowIso = now.toISOString();
-  createTask(db, { taskId, runId: randomUUID(), ownerId: OWNER.id, question: QUESTION, now: nowIso });
-  startAttempt(db, { attemptId, taskId, now: nowIso });
-  commitCheckpoint(db, { taskId, attemptId, now: nowIso, data: checkpointData() });
-  finishTask(db, {
+  (await createTask(db, { taskId, runId: randomUUID(), ownerId: OWNER.id, question: QUESTION, now: nowIso }));
+  (await startAttempt(db, { attemptId, taskId, now: nowIso }));
+  (await commitCheckpoint(db, { taskId, attemptId, now: nowIso, data: checkpointData() }));
+  (await finishTask(db, {
     taskId,
     attemptId,
     now: nowIso,
@@ -804,7 +804,7 @@ console.log('HTTP 路由：GET/Resume 的归属与并发');
     attemptState: 'timeout',
     stopReason: 'wall',
     cumulative: { queryCalls: 0, toolCalls: 0, tokens: 0, costUsd: 0 },
-  });
+  }));
 
   const viewRes = await app.request(`http://localhost/api/v1/agent-tasks/${taskId}`, {
     headers: { cookie: cookie(ownerSession) },
@@ -838,7 +838,7 @@ console.log('HTTP 路由：GET/Resume 的归属与并发');
     /event: (verified_final|partial)/.test(sse),
     sse.slice(-200),
   );
-  const afterHttp = getTask(db, taskId);
+  const afterHttp = (await getTask(db, taskId));
   check(
     'HTTP 续跑后任务收尾（completed 或 partial）',
     afterHttp?.status === 'completed' || afterHttp?.status === 'partial',
@@ -855,17 +855,17 @@ console.log('HTTP 路由：GET/Resume 的归属与并发');
   const expiredTask = randomUUID();
   const expiredAttempt = randomUUID();
   const oldIso = '2020-01-01T00:00:00.000Z';
-  createTask(db, {
+  (await createTask(db, {
     taskId: expiredTask,
     runId: randomUUID(),
     ownerId: OWNER.id,
     question: QUESTION,
     now: oldIso,
     ttlDays: 1,
-  });
-  startAttempt(db, { attemptId: expiredAttempt, taskId: expiredTask, now: oldIso });
-  commitCheckpoint(db, { taskId: expiredTask, attemptId: expiredAttempt, now: oldIso, data: checkpointData() });
-  finishTask(db, {
+  }));
+  (await startAttempt(db, { attemptId: expiredAttempt, taskId: expiredTask, now: oldIso }));
+  (await commitCheckpoint(db, { taskId: expiredTask, attemptId: expiredAttempt, now: oldIso, data: checkpointData() }));
+  (await finishTask(db, {
     taskId: expiredTask,
     attemptId: expiredAttempt,
     now: oldIso,
@@ -873,7 +873,7 @@ console.log('HTTP 路由：GET/Resume 的归属与并发');
     attemptState: 'timeout',
     stopReason: 'wall',
     cumulative: { queryCalls: 0, toolCalls: 0, tokens: 0, costUsd: 0 },
-  });
+  }));
   const expiredRes = await app.request(`http://localhost/api/v1/agent-tasks/${expiredTask}/resume`, {
     method: 'POST',
     headers: { cookie: cookie(ownerSession) },
@@ -881,7 +881,7 @@ console.log('HTTP 路由：GET/Resume 的归属与并发');
   check('Resume：TTL 过期返回 410', expiredRes.status === 410, String(expiredRes.status));
 
   // 撤权：账号被禁用后，旧会话当场失效，任务读不到也续不了。
-  db.prepare("UPDATE users SET status = 'disabled' WHERE id = ?").run(OWNER.id);
+  (await db.prepare("UPDATE users SET status = 'disabled' WHERE id = ?").run(OWNER.id));
   const disabledView = await app.request(`http://localhost/api/v1/agent-tasks/${taskId}`, {
     headers: { cookie: cookie(ownerSession) },
   });

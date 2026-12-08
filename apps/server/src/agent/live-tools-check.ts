@@ -42,40 +42,40 @@ function check(name: string, ok: boolean, detail = ''): void {
 }
 
 /** 直接插一条期刊，返回其 id。 */
-function insertJournal(db: Db, name: string): string {
+async function insertJournal(db: Db, name: string): Promise<string> {
   const id = randomUUID();
-  db.prepare('INSERT INTO journals (id, name, issn, field, created_at) VALUES (?, ?, NULL, NULL, ?)').run(
+  (await db.prepare('INSERT INTO journals (id, name, issn, field, created_at) VALUES (?, ?, NULL, NULL, ?)').run(
     id,
     name,
     new Date().toISOString(),
-  );
+  ));
   return id;
 }
 
-function insertSubmission(
+async function insertSubmission(
   db: Db,
   input: { title: string; journalId: string | null; status: string; updatedAt: string },
-): string {
+): Promise<string> {
   const id = randomUUID();
   const now = new Date().toISOString();
-  db.prepare(
+  (await db.prepare(
     `INSERT INTO submissions (id, user_id, title, journal_id, status, submitted_at, updated_at, notes, created_at)
      VALUES (?, NULL, ?, ?, ?, NULL, ?, NULL, ?)`,
-  ).run(id, input.title, input.journalId, input.status, input.updatedAt, now);
+  ).run(id, input.title, input.journalId, input.status, input.updatedAt, now));
   return id;
 }
 
-function insertAsset(
+async function insertAsset(
   db: Db,
   input: { name: string; location: string; host: string | null; project: string | null },
-): string {
+): Promise<string> {
   const id = randomUUID();
   const now = new Date().toISOString();
-  db.prepare(
+  (await db.prepare(
     `INSERT INTO code_assets (id, project, name, location, host, access_note, notes,
        last_check_result, last_checked_at, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, NULL, NULL, 'unchecked', NULL, ?, ?)`,
-  ).run(id, input.project, input.name, input.location, input.host, now, now);
+  ).run(id, input.project, input.name, input.location, input.host, now, now));
   return id;
 }
 
@@ -94,51 +94,51 @@ async function main(): Promise<void> {
   // 而 `resolve(':memory:')` 会把它变成一个真实路径，打不开。
   const { db } = openDb(join(ROOT, 'verify.db'));
 
-  const journalNature = insertJournal(db, 'Nature Machine Intelligence');
-  const journalCvpr = insertJournal(db, 'CVPR');
-  db.prepare(
+  const journalNature = (await insertJournal(db, 'Nature Machine Intelligence'));
+  const journalCvpr = (await insertJournal(db, 'CVPR'));
+  (await db.prepare(
     `INSERT INTO journal_rankings
        (id, journal_id, year, system, rank, source, verified, source_url, fetched_at, created_at)
      VALUES (?, ?, 2025, '中科院', '1区', 'manual', 0, NULL, ?, ?)`,
-  ).run(randomUUID(), journalNature, new Date().toISOString(), new Date().toISOString());
+  ).run(randomUUID(), journalNature, new Date().toISOString(), new Date().toISOString()));
 
-  insertSubmission(db, {
+  (await insertSubmission(db, {
     title: '示例论文甲',
     journalId: journalNature,
     status: 'under_review',
     updatedAt: '2026-10-01T00:00:00.000Z',
-  });
-  insertSubmission(db, {
+  }));
+  (await insertSubmission(db, {
     title: '示例论文乙',
     journalId: journalCvpr,
     status: 'published',
     updatedAt: '2026-09-01T00:00:00.000Z',
-  });
-  insertSubmission(db, {
+  }));
+  (await insertSubmission(db, {
     title: '100% 相似度实验',
     journalId: null,
     status: 'preparing',
     updatedAt: '2026-08-01T00:00:00.000Z',
-  });
+  }));
 
-  insertAsset(db, {
+  (await insertAsset(db, {
     name: 'organize-smoke',
     location: join(DATASETS, 'organize-smoke'),
     host: null,
     project: '编码验证',
-  });
-  insertAsset(db, {
+  }));
+  (await insertAsset(db, {
     name: 'remote-set',
     location: '/srv/knowpilot/datasets/nlp/remote-set',
     host: 'lab-server',
     project: 'nlp',
-  });
-  insertAsset(db, {
+  }));
+  (await insertAsset(db, {
     name: 'gone-set',
     location: join(DATASETS, 'gone-set'),
     host: null,
     project: null,
-  });
+  }));
 
   const pool = new EvidencePool();
   // 本脚本没有身份可言，用"只看公共数据"的范围 —— 而下面插的这条台账
@@ -295,7 +295,7 @@ async function main(): Promise<void> {
 
   // Windows 上必须先关掉 SQLite 句柄再删目录，否则 verify.db 仍被占用，
   // rmSync 抛 EBUSY —— 断言全过了却以失败收场。
-  db.close();
+  (await db.close());
   rmSync(ROOT, { recursive: true, force: true });
 
   console.log('');

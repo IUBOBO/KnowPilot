@@ -1,3 +1,4 @@
+import { withWriteTransaction } from '../db/index.ts';
 /**
  * 大论文台账的读写（迁移 v26）。
  *
@@ -43,15 +44,15 @@ const COLUMNS = `t.id, t.created_by, u.display_name AS created_by_name, t.person
 
 const FROM = `FROM theses t LEFT JOIN people pe ON pe.id = t.person_id LEFT JOIN users u ON u.id = t.created_by`;
 
-function titleHistory(db: Db, thesisId: string): ThesisTitleChange[] {
-  const rows = db
+async function titleHistory(db: Db, thesisId: string): Promise<ThesisTitleChange[]> {
+  const rows = (await db
     .prepare(
       `SELECT h.id, h.old_title, h.new_title, h.changed_at,
               u.display_name AS changed_by_name
          FROM thesis_title_history h LEFT JOIN users u ON u.id = h.changed_by
         WHERE h.thesis_id = ? ORDER BY h.changed_at ASC, h.id ASC`,
     )
-    .all(thesisId) as unknown as HistoryRow[];
+    .all(thesisId)) as unknown as HistoryRow[];
   return rows.map((r) => ({
     id: r.id,
     oldTitle: r.old_title,
@@ -61,7 +62,7 @@ function titleHistory(db: Db, thesisId: string): ThesisTitleChange[] {
   }));
 }
 
-function toThesis(db: Db, row: ThesisRow, viewer: ThesisViewer): Thesis {
+async function toThesis(db: Db, row: ThesisRow, viewer: ThesisViewer): Promise<Thesis> {
   const isSelf = row.person_user_id !== null && row.person_user_id === viewer.userId;
   const gradeVisible = viewer.canReadGrade || isSelf;
   return {
@@ -77,9 +78,9 @@ function toThesis(db: Db, row: ThesisRow, viewer: ThesisViewer): Thesis {
     gradeVisible,
     isSelf,
     notes: row.notes,
-    titleHistory: titleHistory(db, row.id),
+    titleHistory: (await titleHistory(db, row.id)),
     revision: row.revision,
-    edits: listRecordEdits(db, 'thesis', row.id).map((edit) => ({
+    edits: (await listRecordEdits(db, 'thesis', row.id)).map((edit) => ({
       ...edit,
       changes: gradeVisible ? edit.changes : Object.fromEntries(
         Object.entries(edit.changes).filter(([field]) => field !== 'grade'),
@@ -94,12 +95,12 @@ function escapeLike(raw: string): string {
   return raw.replace(/[\\%_]/g, (m) => `\\${m}`);
 }
 
-export function listTheses(
+export async function listTheses(
   db: Db,
   query: { keyword: string | undefined; limit: number; offset?: number; personId?: string; groupId?: string },
   viewer: ThesisViewer,
-): { items: Thesis[]; total: number; matched: number } {
-  const total = (db.prepare('SELECT COUNT(*) AS n FROM theses WHERE deleted_at IS NULL').get() as { n: number }).n;
+): Promise<{ items: Thesis[]; total: number; matched: number }> {
+  const total = ((await db.prepare('SELECT COUNT(*) AS n FROM theses WHERE deleted_at IS NULL').get()) as { n: number }).n;
   const where = ['t.deleted_at IS NULL'];
   const params: string[] = [];
   if (query.personId !== undefined) { where.push('t.person_id = ?'); params.push(query.personId); }
@@ -115,20 +116,20 @@ export function listTheses(
   }
   const clause = `WHERE ${where.join(' AND ')}`;
   const matched = (
-    db.prepare(`SELECT COUNT(*) AS n FROM theses t LEFT JOIN people pe ON pe.id = t.person_id ${clause}`)
-      .get(...params) as unknown as { n: number }
+    (await db.prepare(`SELECT COUNT(*) AS n FROM theses t LEFT JOIN people pe ON pe.id = t.person_id ${clause}`)
+      .get(...params)) as unknown as { n: number }
   ).n;
-  const rows = db
+  const rows = (await db
     .prepare(`SELECT ${COLUMNS} ${FROM} ${clause} ORDER BY t.updated_at DESC, t.id DESC LIMIT ? OFFSET ?`)
-    .all(...params, query.limit, query.offset ?? 0) as unknown as ThesisRow[];
-  return { items: rows.map((r) => toThesis(db, r, viewer)), total, matched };
+    .all(...params, query.limit, query.offset ?? 0)) as unknown as ThesisRow[];
+  return { items: (await Promise.all(rows.map(async (r) => (await toThesis(db, r, viewer))))), total, matched };
 }
 
-export function getThesis(db: Db, id: string, viewer: ThesisViewer): Thesis | null {
-  const row = db.prepare(`SELECT ${COLUMNS} ${FROM} WHERE t.id = ? AND t.deleted_at IS NULL`).get(id) as unknown as
+export async function getThesis(db: Db, id: string, viewer: ThesisViewer): Promise<Thesis | null> {
+  const row = (await db.prepare(`SELECT ${COLUMNS} ${FROM} WHERE t.id = ? AND t.deleted_at IS NULL`).get(id)) as unknown as
     | ThesisRow
     | undefined;
-  return row === undefined ? null : toThesis(db, row, viewer);
+  return row === undefined ? null : (await toThesis(db, row, viewer));
 }
 
 export interface ThesisFields {
@@ -140,13 +141,13 @@ export interface ThesisFields {
   notes: string | null;
 }
 
-export function insertThesis(
+export async function insertThesis(
   db: Db,
   input: ThesisFields & { createdBy: string | null },
   now: string,
-): string {
+): Promise<string> {
   const id = randomUUID();
-  db.prepare(
+  (await db.prepare(
     `INSERT INTO theses
        (id, person_id, author_name, direction, title, grade, notes, created_at, updated_at, created_by)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -161,7 +162,7 @@ export function insertThesis(
     now,
     now,
     input.createdBy,
-  );
+  ));
   return id;
 }
 
@@ -175,15 +176,15 @@ export interface ThesisPatch {
 }
 
 /** 改一条；题目变化时追加历史，旧值保留。 */
-export function updateThesis(
+export async function updateThesis(
   db: Db,
   id: string,
   patch: ThesisPatch,
   now: string,
   userId: string | null,
   expectedRevision?: number,
-): Thesis | null {
-  const before = getThesis(db, id, { userId: null, canReadGrade: true });
+): Promise<Thesis | null> {
+  const before = (await getThesis(db, id, { userId: null, canReadGrade: true }));
   if (before === null) return null;
   if (expectedRevision !== undefined && expectedRevision !== before.revision) {
     throw new AppError('invalid_argument', '这条大论文已被其他人更新，请刷新后重新编辑。', { httpStatus: 409 });
@@ -207,21 +208,20 @@ export function updateThesis(
   args.push(now);
   args.push(id);
 
-  db.exec('BEGIN');
-  try {
+  await withWriteTransaction(db, async () => {
     args.push(before.revision);
-    const updated = db.prepare(`UPDATE theses SET ${sets.join(', ')} WHERE id = ? AND revision = ?`).run(...args);
+    const updated = (await db.prepare(`UPDATE theses SET ${sets.join(', ')} WHERE id = ? AND revision = ?`).run(...args));
     if (updated.changes !== 1) {
       throw new AppError('invalid_argument', '这条大论文已被其他人更新，请刷新后重新编辑。', { httpStatus: 409 });
     }
     if (patch.title !== undefined && patch.title !== before.title) {
-      db.prepare(
+      (await db.prepare(
         `INSERT INTO thesis_title_history
            (id, thesis_id, old_title, new_title, changed_at, changed_by)
          VALUES (?, ?, ?, ?, ?, ?)`,
-      ).run(randomUUID(), id, before.title, patch.title, now, userId);
+      ).run(randomUUID(), id, before.title, patch.title, now, userId));
     }
-    recordEdit(db, 'thesis', id, {
+    (await recordEdit(db, 'thesis', id, {
       personId: before.personId, authorName: before.authorName,
       direction: before.direction, title: before.title,
       grade: before.grade, notes: before.notes,
@@ -232,11 +232,8 @@ export function updateThesis(
       title: patch.title === undefined ? before.title : patch.title,
       grade: patch.grade === undefined ? before.grade : patch.grade,
       notes: patch.notes === undefined ? before.notes : patch.notes,
-    }, userId, now);
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
-  return getThesis(db, id, { userId: null, canReadGrade: true });
+    }, userId, now));
+
+  });
+  return (await getThesis(db, id, { userId: null, canReadGrade: true }));
 }

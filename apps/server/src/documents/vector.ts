@@ -19,6 +19,8 @@
 import type { AppConfig } from '../config.ts';
 import { embeddingModelKey } from '../config.ts';
 import type { Db } from '../db/index.ts';
+import { PgDatabase } from '../db/pg-database.ts';
+import { rankDocumentIndex } from '../retrieval/document-index.ts';
 import { blobToVec, embedTexts, vecToBlob } from './embed.ts';
 
 interface VectorIndex {
@@ -41,25 +43,25 @@ interface EmbeddingRow {
 }
 
 /** 数据指纹：条数 + 最新写入时间。两者任一变化都会重载。 */
-function fingerprintOf(db: Db, model: string): string {
-  const row = db
+async function fingerprintOf(db: Db, model: string): Promise<string> {
+  const row = (await db
     .prepare(
       'SELECT COUNT(*) AS n, COALESCE(MAX(created_at), \'\') AS t FROM chunk_embeddings WHERE model = ?',
     )
-    .get(model) as unknown as { n: number; t: string };
+    .get(model)) as unknown as { n: number; t: string };
   return `${row.n}:${row.t}`;
 }
 
-function loadIndex(db: Db, model: string): VectorIndex {
-  const fingerprint = fingerprintOf(db, model);
+async function loadIndex(db: Db, model: string): Promise<VectorIndex> {
+  const fingerprint = (await fingerprintOf(db, model));
   if (cache !== null && cache.db === db &&
       cache.index.model === model && cache.index.fingerprint === fingerprint) {
     return cache.index;
   }
 
-  const rows = db
+  const rows = (await db
     .prepare('SELECT chunk_id, dim, vec FROM chunk_embeddings WHERE model = ?')
-    .all(model) as unknown as EmbeddingRow[];
+    .all(model)) as unknown as EmbeddingRow[];
 
   const dim = rows[0]?.dim ?? 0;
   const ids: string[] = [];
@@ -119,12 +121,17 @@ export async function rankChunks(
   // 先看有没有向量再加载模型：库是空的时候没必要为一次注定返回空的结果
   // 去加载 500 MB 权重（与改造前同一条判断）。
   const model = embeddingModelKey(cfg);
-  if (loadIndex(db, model).ids.length === 0) return [];
+  if(db instanceof PgDatabase){
+    if(scope?.size===0)return [];
+    const [queryVector]=await embedTexts(cfg,[trimmed]);if(!queryVector)throw new Error('查询向量化失败。');
+    return rankDocumentIndex(db,trimmed,topN,scope,{config:cfg,modelKey:model,vector:[...queryVector]});
+  }
+  if ((await loadIndex(db, model)).ids.length === 0) return [];
 
   const [queryVec] = await embedTexts(cfg, [trimmed]);
   if (queryVec === undefined) throw new Error('查询词向量化失败。');
 
-  return rankChunksWithVector(db, model, queryVec, topN, scope);
+  return (await rankChunksWithVector(db, model, queryVec, topN, scope));
 }
 
 /**
@@ -137,16 +144,17 @@ export async function rankChunks(
  *
  * 参数 `scope` 为 undefined 表示全库；空集合表示"范围内一条候选都没有"（返回空）。
  */
-export function rankChunksWithVector(
+export async function rankChunksWithVector(
   db: Db,
   model: string,
   queryVec: Float32Array | readonly number[],
   topN: number,
   scope?: ReadonlySet<string>,
-): RankedChunk[] {
+): Promise<RankedChunk[]> {
   if (topN <= 0) return [];
+  if(db instanceof PgDatabase)return rankDocumentIndex(db,'向量查询',topN,scope,{modelKey:model,vector:[...queryVec]});
 
-  const index = loadIndex(db, model);
+  const index = (await loadIndex(db, model));
   if (index.ids.length === 0) return [];
 
   const { dim, matrix, ids } = index;
@@ -187,13 +195,13 @@ export interface EmbeddingEntry {
  * 这里【不开事务】：调用方通常已经在一个事务里（重跑索引时删旧插新要和向量
  * 保持一致，必须同一个事务）。由调用方决定事务边界，避免事务套事务。
  */
-export function saveEmbeddings(
+export async function saveEmbeddings(
   db: Db,
   model: string,
   entries: readonly EmbeddingEntry[],
   dim: number,
   now: string,
-): void {
+): Promise<void> {
   const stmt = db.prepare(
     `INSERT INTO chunk_embeddings (chunk_id, model, dim, vec, created_at)
      VALUES (?, ?, ?, ?, ?)
@@ -201,7 +209,7 @@ export function saveEmbeddings(
        model = excluded.model, dim = excluded.dim, vec = excluded.vec, created_at = excluded.created_at`,
   );
   for (const e of entries) {
-    stmt.run(e.chunkId, model, dim, vecToBlob(e.vec), now);
+    (await stmt.run(e.chunkId, model, dim, vecToBlob(e.vec), now));
   }
 }
 
@@ -211,11 +219,11 @@ export function saveEmbeddings(
  * `material` 可选：带材料过滤的检索必须按**同一范围**数，否则"已建向量数"
  * 是全局的、而"总块数"是材料内的，覆盖率提示会算错（R1 顺带修掉）。
  */
-export function countEmbeddings(db: Db, model: string, material?: string): number {
+export async function countEmbeddings(db: Db, model: string, material?: string): Promise<number> {
   const row = (
     material === undefined
-      ? db.prepare('SELECT COUNT(*) AS n FROM chunk_embeddings WHERE model = ?').get(model)
-      : db
+      ? (await db.prepare('SELECT COUNT(*) AS n FROM chunk_embeddings WHERE model = ?').get(model))
+      : (await db
           .prepare(
             `SELECT COUNT(*) AS n
                FROM chunk_embeddings e
@@ -223,20 +231,20 @@ export function countEmbeddings(db: Db, model: string, material?: string): numbe
                JOIN documents d ON d.id = c.doc_id
               WHERE e.model = ? AND d.material = ?`,
           )
-          .get(model, material)
+          .get(model, material))
   ) as unknown as { n: number };
   return row.n;
 }
 
 /** 某个文档下已建向量的块数。 */
-export function countEmbeddingsOfDoc(db: Db, model: string, docId: string): number {
-  const row = db
+export async function countEmbeddingsOfDoc(db: Db, model: string, docId: string): Promise<number> {
+  const row = (await db
     .prepare(
       `SELECT COUNT(*) AS n
          FROM chunk_embeddings e
          JOIN doc_chunks c ON c.id = e.chunk_id
         WHERE e.model = ? AND c.doc_id = ?`,
     )
-    .get(model, docId) as unknown as { n: number };
+    .get(model, docId)) as unknown as { n: number };
   return row.n;
 }

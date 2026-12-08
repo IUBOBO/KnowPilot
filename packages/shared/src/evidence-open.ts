@@ -1,5 +1,6 @@
 import type { Citation } from './answer.ts';
 import type { EvidenceLocator } from './search.ts';
+import { sourceRefKey } from './sources-v2.ts';
 
 /** An open intent produced from a server-issued citation or retrieval result. */
 export interface EvidenceOpenRequest {
@@ -9,6 +10,8 @@ export interface EvidenceOpenRequest {
     runId: string;
     citationId: string;
   };
+  /** Additive opt-in; older saved open intents remain version 1. */
+  evidenceReference?:import('./rag-evidence.ts').EvidenceReferenceV3;
 }
 
 /** True means handled by the reader. Loading and access are checked separately. */
@@ -24,6 +27,9 @@ export function citationEvidenceRequest(runId: string, citation: Citation): Evid
 
   const origin = { runId, citationId: citation.id };
   const sourceVersion = citation.sourceVersion;
+  if (citation.sourceType === 'knowledge') return {
+    version: 1, citation: origin, locator: { kind: 'knowledge', source: citation.source, sourceVersion },...(citation.evidenceReference?{evidenceReference:citation.evidenceReference}:{}),
+  };
   if (citation.sourceType === 'document' && present(citation.documentId) && present(citation.chunkId)) {
     return { version: 1, citation: origin, locator: {
       kind: 'document', documentId: citation.documentId, chunkId: citation.chunkId, sourceVersion,
@@ -39,6 +45,7 @@ export function citationEvidenceRequest(runId: string, citation: Citation): Evid
 
 export function sameEvidenceLocator(a: EvidenceLocator, b: EvidenceLocator): boolean {
   if (a.sourceVersion !== b.sourceVersion) return false;
+  if (a.kind === 'knowledge' && b.kind === 'knowledge') return sourceRefKey(a.source) === sourceRefKey(b.source);
   if (a.kind === 'document' && b.kind === 'document') {
     return a.documentId === b.documentId && a.chunkId === b.chunkId;
   }

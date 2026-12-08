@@ -28,7 +28,7 @@ db.prepare('INSERT INTO theses(id,person_id,author_name,title,created_at,updated
   .run('t','p','档案样例','不同光照条件下的误差分析',now,now);
 const book = new ExcelJS.Workbook(); const sheet=book.addWorksheet('新成员');sheet.addRows([['姓名','学号'],['映射样例','0000123']]);
 const file={name:'人员预检.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(await book.xlsx.writeBuffer())};
-const backend=serve({hostname:'127.0.0.1',port:0,fetch:createApp({...deps,schemaVersion:migration.toVersion,startedAt:Date.now()}).fetch});
+const backend=serve({hostname:'127.0.0.1',port:0,fetch:(await createApp({...deps,schemaVersion:migration.toVersion,startedAt:Date.now()})).fetch});
 let web,browser;
 try {
  if(!backend.listening) await once(backend,'listening'); const target='http://127.0.0.1:'+backend.address().port;

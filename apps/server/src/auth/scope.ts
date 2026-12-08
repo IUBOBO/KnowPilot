@@ -59,7 +59,7 @@ export function scopePredicate(
     `(? = 1` +
     ` OR ${column} IS NULL` +
     ` OR ${column} = ?` +
-    ` OR (? = 1 AND (? IS NULL OR ${column} IN (SELECT id FROM users WHERE group_id = ?))))`;
+    ` OR (? = 1 AND (CAST(? AS TEXT) IS NULL OR ${column} IN (SELECT id FROM users WHERE group_id = ?))))`;
   return {
     sql,
     params: [

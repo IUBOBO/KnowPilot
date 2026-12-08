@@ -179,7 +179,8 @@ function composeBlock(raw: unknown, citations: ReadonlyMap<string, Citation>): A
   }
   if ((kind === 'documents' || kind === 'papers') && evidenceIds.some((id) => {
     const citation = citations.get(id);
-    return citation?.sourceType !== 'document' || (kind === 'papers' && citation.material !== 'paper');
+    const document = citation?.sourceType === 'document' || (citation?.sourceType === 'knowledge' && citation.source.kind === 'document');
+    return !document || (kind === 'papers' && citation?.material !== 'paper');
   })) return unverified;
   if ((kind === 'records' || kind === 'timeline') && evidenceIds.some(
     (id) => citations.get(id)?.sourceType !== 'record',

@@ -228,12 +228,12 @@ const ownBody = '定位到合成手册记录。[E1]\n\n' +
   String.raw`\begin{equation} f([E9])=\frac{x^2}{2}\tag{11}\label{eq:fixture}\end{equation}`;
 
 try {
-  db.prepare("INSERT INTO users (id,username,display_name,password_hash,role,created_at,updated_at) VALUES ('fixture','fixture','合成人员','unused','member',?,?)").run(now, now);
-  db.prepare("INSERT INTO documents (id,material,title,status,content_hash,created_at,index_version) VALUES ('fixture-doc','paper','合成手册','ready','fixture',?,5)").run(now);
-  db.prepare("INSERT INTO doc_chunks (id,doc_id,ordinal,text,text_seg,page,section_path,token_count) VALUES ('fixture-chunk','fixture-doc',0,?,?,2,'[]',?)")
-    .run(fixtureExcerpt, segmentForIndex(fixtureExcerpt), fixtureExcerpt.length);
-  const session = createSession(db, { userId: 'fixture', now: new Date(), idleDays: 1, maxDays: 1, ip: null, userAgent: null });
-  const app = createApp({ db, config: cfg, schemaVersion: migration.toVersion, startedAt: Date.now(), models });
+  (await db.prepare("INSERT INTO users (id,username,display_name,password_hash,role,created_at,updated_at) VALUES ('fixture','fixture','合成人员','unused','member',?,?)").run(now, now));
+  (await db.prepare("INSERT INTO documents (id,material,title,status,content_hash,created_at,index_version) VALUES ('fixture-doc','paper','合成手册','ready','fixture',?,5)").run(now));
+  (await db.prepare("INSERT INTO doc_chunks (id,doc_id,ordinal,text,text_seg,page,section_path,token_count) VALUES ('fixture-chunk','fixture-doc',0,?,?,2,'[]',?)")
+    .run(fixtureExcerpt, segmentForIndex(fixtureExcerpt), fixtureExcerpt.length));
+  const session = (await createSession(db, { userId: 'fixture', now: new Date(), idleDays: 1, maxDays: 1, ip: null, userAgent: null }));
+  const app = (await createApp({ db, config: cfg, schemaVersion: migration.toVersion, startedAt: Date.now(), models }));
 
   async function ask(blocks?: JsonObject[]): Promise<AskStreamEvent[]> {
     let calls = 0;
@@ -297,5 +297,5 @@ try {
   });
   console.log('PASS: authenticated real Hono SSE and submit_answer path with fixture model, old response and citation parity');
 } finally {
-  db.close();
+  (await db.close());
 }

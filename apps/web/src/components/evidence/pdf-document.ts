@@ -1,21 +1,26 @@
 import { AnnotationMode, getDocument, GlobalWorkerOptions, OPS, PasswordResponses, TextLayer, type PDFDocumentLoadingTask, type PDFDocumentProxy, type PDFPageProxy } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import {workspaceHeaders,workspaceSignal} from '../../workspace-selection.ts';
 
 import { matchPdfText } from './pdf-text-match.ts';
 
 const maxPreviewBytes = 64 * 1024 * 1024;
 
 class PdfPreviewError extends Error {}
+export class OriginalUnavailable extends PdfPreviewError {}
 
 async function fetchPdf(fileUrl: string, signal: AbortSignal): Promise<Uint8Array> {
   const response = await fetch(fileUrl, {
-    signal,
+    signal:workspaceSignal(signal),headers:workspaceHeaders(fileUrl),
     cache: 'no-store',
     credentials: 'same-origin',
     mode: 'same-origin',
     redirect: 'error',
   });
   if (!response.ok) {
+    if (response.status === 404 || response.status === 410) {
+      throw new OriginalUnavailable('PDF 原件不可读取，可能已失效或当前账号无权查看。');
+    }
     const requestId = response.headers.get('x-request-id');
     const reference = requestId && /^[\w-]{1,80}$/u.test(requestId) ? ` 请求编号：${requestId}` : '';
     const message = response.status === 401 ? '登录已失效，请重新登录后重试 PDF 预览。'

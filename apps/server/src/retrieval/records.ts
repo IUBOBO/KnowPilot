@@ -69,7 +69,7 @@ function one(record: RecordEvidenceInput | null): LedgerCandidates {
 }
 
 /** 使用各权威台账的可见范围和 SQL 筛选；队列入池、预算和渲染仍由 Agent 管理。 */
-export function queryLedger(db: Db, query: LedgerQuery, viewer: LedgerViewer, queryTime: string): LedgerCandidates {
+export async function queryLedger(db: Db, query: LedgerQuery, viewer: LedgerViewer, queryTime: string): Promise<LedgerCandidates> {
   const { recordId, limit, offset, keyword, personId, groupId, year } = query;
   // Exact ID resolution uses the original scope and ignores free-text and list filters.
   if (recordId !== undefined && offset !== 0) return one(null);
@@ -78,13 +78,13 @@ export function queryLedger(db: Db, query: LedgerQuery, viewer: LedgerViewer, qu
   if (query.type === 'M-SUBMIT') {
     const scope = viewer.submission ?? submissionScope(viewer.user ?? null);
     if (recordId !== undefined) {
-      const found = getSubmissionFor(db, recordId, scope);
+      const found = (await getSubmissionFor(db, recordId, scope));
       return one(found === null ? null : submissionEvidence(found, queryTime));
     }
     const search = { keyword: keyword?.trim(), status: query.status, scope, ...linked, ...(year === undefined ? {} : { year }) };
     return {
-      records: searchSubmissions(db, { ...search, limit, offset }).map((row) => submissionEvidence(row, queryTime)),
-      matched: countMatchingSubmissions(db, search),
+      records: (await searchSubmissions(db, { ...search, limit, offset })).map((row) => submissionEvidence(row, queryTime)),
+      matched: (await countMatchingSubmissions(db, search)),
     };
   }
 
@@ -94,10 +94,10 @@ export function queryLedger(db: Db, query: LedgerQuery, viewer: LedgerViewer, qu
     if (!hasPermission(user.role, 'people.read')) return one(null);
     const scope = { userId: user.id, canReadSensitive: false, canManage: false };
     if (recordId !== undefined) {
-      const found = getPerson(db, recordId, scope);
+      const found = (await getPerson(db, recordId, scope));
       return one(found === null ? null : personEvidence(found, queryTime));
     }
-    const result = listPeople(db, { keyword, limit, offset, ...linked, ...(query.status ? { status: query.status } : {}) }, scope);
+    const result = (await listPeople(db, { keyword, limit, offset, ...linked, ...(query.status ? { status: query.status } : {}) }, scope));
     return { records: result.items.map((row) => personEvidence(row, queryTime)), matched: result.matched };
   }
 
@@ -105,33 +105,33 @@ export function queryLedger(db: Db, query: LedgerQuery, viewer: LedgerViewer, qu
     const scope = patentView(user);
     if (!scope.canReadAll && !hasPermission(user.role, 'patent.read.own')) return one(null);
     if (recordId !== undefined) {
-      const found = getPatentFor(db, recordId, scope);
+      const found = (await getPatentFor(db, recordId, scope));
       return one(found === null ? null : patentEvidence(found, queryTime));
     }
-    const result = listPatentPage(db, {
+    const result = (await listPatentPage(db, {
       keyword: keyword?.trim(), limit, offset, ...linked, filter: query.filter,
       ...(query.registrant === undefined ? {} : { registrant: query.registrant }),
       ...(year === undefined ? {} : { year }),
-    }, scope);
+    }, scope));
     return { records: result.items.map((row) => patentEvidence(row, queryTime)), matched: result.matched };
   }
 
   if (!hasPermission(user.role, 'thesis.read')) return one(null);
   const scope = thesisView(user);
   if (recordId !== undefined) {
-    const found = getThesis(db, recordId, scope);
+    const found = (await getThesis(db, recordId, scope));
     return one(found === null ? null : thesisEvidence(found, queryTime));
   }
-  const result = listTheses(db, { keyword: keyword?.trim(), limit, offset, ...linked }, scope);
+  const result = (await listTheses(db, { keyword: keyword?.trim(), limit, offset, ...linked }, scope));
   return { records: result.items.map((row) => thesisEvidence(row, queryTime)), matched: result.matched };
 }
 
-export function restoreLedgerEvidence(
+export async function restoreLedgerEvidence(
   db: Db, user: AuthUser, type: 'M-PATENT' | 'M-THESIS' | 'M-PERSON', id: string, queryTime: string,
-): RecordEvidenceInput | null {
+): Promise<RecordEvidenceInput | null> {
   const input = { keyword: undefined, limit: 1, offset: 0, recordId: id };
   const query = type === 'M-PATENT' ? { ...input, type, filter: 'all' as const } : { ...input, type };
-  return queryLedger(db, query, { user }, queryTime).records[0] ?? null;
+  return (await queryLedger(db, query, { user }, queryTime)).records[0] ?? null;
 }
 
 function submissionEvidence(submission: Submission, queryTime: string): RecordEvidenceInput {

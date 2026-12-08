@@ -1,3 +1,4 @@
+import { withWriteTransaction } from '../db/index.ts';
 /**
  * 撤销一次已经执行过的整理。**与执行同一量级的写动作。**
  *
@@ -49,8 +50,8 @@ function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-export function undoPlan(db: Db, input: UndoInput): OrganizeUndoResponse {
-  const plan = getPlanForUndo(db, input.assetId, input.planId);
+export async function undoPlan(db: Db, input: UndoInput): Promise<OrganizeUndoResponse> {
+  const plan = (await getPlanForUndo(db, input.assetId, input.planId));
   if (plan === null) throw new AppError('not_found', '没有这份整理计划。');
 
   if (plan.undoneAt !== null || plan.status === 'undone') {
@@ -78,7 +79,7 @@ export function undoPlan(db: Db, input: UndoInput): OrganizeUndoResponse {
 
   const datasetDir = plan.datasetDir;
   const planId = plan.id;
-  const actions = listUndoActions(db, planId);
+  const actions = (await listUndoActions(db, planId));
 
   if (actions.length === 0) {
     throw new AppError('invalid_argument', '这次整理没有成功移动任何文件，没有可撤销的内容。');
@@ -102,17 +103,17 @@ export function undoPlan(db: Db, input: UndoInput): OrganizeUndoResponse {
   let failedCount = 0;
   let undoOrd = 0;
 
-  function record(entry: {
+  async function record(entry: {
     action: UndoActionRow;
     status: 'done' | 'skipped' | 'failed';
     reason: string | null;
     size: number | null;
     mtimeMs: number | null;
-  }): void {
+  }): Promise<void> {
     // 撤销动作的 from/to 与执行动作**方向相反**：从整理后的位置出发，回到原位置。
     const fromPath = entry.action.toPath;
     const toPath = entry.action.fromPath ?? '';
-    insertAction(db, {
+    (await insertAction(db, {
       id: randomUUID(),
       planId,
       ord: undoOrd,
@@ -126,7 +127,7 @@ export function undoPlan(db: Db, input: UndoInput): OrganizeUndoResponse {
       mtimeMs: entry.mtimeMs,
       phase: 'undo',
       undoOf: entry.action.id,
-    });
+    }));
     undoOrd += 1;
     records.push({
       action: 'move',
@@ -149,31 +150,31 @@ export function undoPlan(db: Db, input: UndoInput): OrganizeUndoResponse {
       const target = statSync(toAbs, { throwIfNoEntry: false });
       if (target === undefined) {
         skipped += 1;
-        record({
+        (await record({
           action: a,
           status: 'skipped',
           reason: '这个文件已经不在整理后的位置了（可能在整理之后被移动或删除了）。',
           size: null,
           mtimeMs: null,
-        });
+        }));
         continue;
       }
       if (!target.isFile()) {
         skipped += 1;
-        record({
+        (await record({
           action: a,
           status: 'skipped',
           reason: '整理后的位置上已经不是普通文件，没有动它。',
           size: null,
           mtimeMs: null,
-        });
+        }));
         continue;
       }
 
       // 指纹核对：这里回答的是"还是当初那个文件吗"。
       if (target.size !== a.size || Math.round(target.mtimeMs) !== a.mtimeMs) {
         skipped += 1;
-        record({
+        (await record({
           action: a,
           status: 'skipped',
           reason:
@@ -181,20 +182,20 @@ export function undoPlan(db: Db, input: UndoInput): OrganizeUndoResponse {
             '为免移走别的文件，没有动它。',
           size: target.size,
           mtimeMs: Math.round(target.mtimeMs),
-        });
+        }));
         continue;
       }
 
       // 原位置已经有东西：绝不覆盖。
       if (existsSync(fromAbs)) {
         skipped += 1;
-        record({
+        (await record({
           action: a,
           status: 'skipped',
           reason: '原来的位置已经有同名文件了（可能整理之后又被放进来的），没有覆盖。',
           size: target.size,
           mtimeMs: Math.round(target.mtimeMs),
-        });
+        }));
         continue;
       }
 
@@ -208,22 +209,22 @@ export function undoPlan(db: Db, input: UndoInput): OrganizeUndoResponse {
 
       renameSync(toAbs, fromAbs);
       restored += 1;
-      record({
+      (await record({
         action: a,
         status: 'done',
         reason: recreated ? '原位置所在的目录已不存在，已重新建立后移回。' : null,
         size: target.size,
         mtimeMs: Math.round(target.mtimeMs),
-      });
+      }));
     } catch (err) {
       failedCount += 1;
-      record({
+      (await record({
         action: a,
         status: 'failed',
         reason: messageOf(err),
         size: null,
         mtimeMs: null,
-      });
+      }));
     }
   }
 
@@ -235,21 +236,17 @@ export function undoPlan(db: Db, input: UndoInput): OrganizeUndoResponse {
     if (skipped > 0) noteParts.push(`${skipped} 个被跳过（详见动作明细）。`);
     if (failedCount > 0) noteParts.push(`${failedCount} 个移回失败。`);
 
-    db.exec('BEGIN');
-    try {
-      setUndoResult(db, plan.id, {
+    await withWriteTransaction(db, async () => {
+      (await setUndoResult(db, plan.id, {
         undoneAt: new Date().toISOString(),
         undoneBy: input.undoneBy,
         moved: restored,
         skipped,
         failedCount,
         note: noteParts.join(''),
-      });
-      db.exec('COMMIT');
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
-    }
+      }));
+
+    });
   }
 
   return {

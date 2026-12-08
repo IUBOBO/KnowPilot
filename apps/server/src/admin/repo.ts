@@ -38,16 +38,16 @@ export interface AdminOverviewScope {
  * @param model 嵌入模型标识（如 `bge-m3-q8`）。用于判断"哪些切片算已经索引好"——
  *   换模型后旧向量属于另一个模型，不该被算成已索引（见 `chunk_embeddings.model` 注释）。
  */
-export function adminOverview(
+export async function adminOverview(
   db: Db,
   model: string,
   scope: AdminOverviewScope,
   now: Date,
-): AdminOverviewResponse {
+): Promise<AdminOverviewResponse> {
   return {
-    users: scope.canManageUsers ? userStats(db) : null,
-    documents: scope.canReadDocuments ? docStats(db, model) : null,
-    recentAsks: scope.canReadActivity ? recentAsks(db) : null,
+    users: scope.canManageUsers ? (await userStats(db)) : null,
+    documents: scope.canReadDocuments ? (await docStats(db, model)) : null,
+    recentAsks: scope.canReadActivity ? (await recentAsks(db)) : null,
     generatedAt: now.toISOString(),
   };
 }
@@ -58,10 +58,10 @@ interface UserCountRow {
   n: number;
 }
 
-function userStats(db: Db): AdminUserStats {
-  const rows = db
+async function userStats(db: Db): Promise<AdminUserStats> {
+  const rows = (await db
     .prepare('SELECT role, status, COUNT(*) AS n FROM users GROUP BY role, status')
-    .all() as unknown as UserCountRow[];
+    .all()) as unknown as UserCountRow[];
 
   const byRole = new Map<Role, number>();
   let active = 0;
@@ -87,16 +87,16 @@ interface MaterialCountRow {
   n: number;
 }
 
-function docStats(db: Db, model: string): AdminDocStats {
-  const byMaterial = db
+async function docStats(db: Db, model: string): Promise<AdminDocStats> {
+  const byMaterial = (await db
     .prepare('SELECT material, COUNT(*) AS n FROM documents GROUP BY material ORDER BY material')
-    .all() as unknown as MaterialCountRow[];
+    .all()) as unknown as MaterialCountRow[];
 
-  const chunks = (db.prepare('SELECT COUNT(*) AS n FROM doc_chunks').get() as unknown as { n: number }).n;
+  const chunks = ((await db.prepare('SELECT COUNT(*) AS n FROM doc_chunks').get()) as unknown as { n: number }).n;
   const embedded = (
-    db
+    (await db
       .prepare('SELECT COUNT(DISTINCT chunk_id) AS n FROM chunk_embeddings WHERE model = ?')
-      .get(model) as unknown as { n: number }
+      .get(model)) as unknown as { n: number }
   ).n;
 
   return {
@@ -118,11 +118,11 @@ interface RecentAskRow {
   asker: string | null;
 }
 
-function recentAsks(db: Db): AdminActivityItem[] {
+async function recentAsks(db: Db): Promise<AdminActivityItem[]> {
   // LEFT JOIN 而不是 INNER JOIN：`user_id IS NULL` 的行是阶段 1–3 的公共历史记录，
   // 它们没有提问人，但**必须出现在列表里**（它们同样是"最近有人用过系统"的证据）。
   // 用 INNER JOIN 会把它们静默丢掉，界面上看起来像"那段时间没人提问"。
-  const rows = db
+  const rows = (await db
     .prepare(
       `SELECT r.run_id, r.question, r.asked_at, r.outcome, u.display_name AS asker
        FROM ask_records r
@@ -130,7 +130,7 @@ function recentAsks(db: Db): AdminActivityItem[] {
        ORDER BY r.asked_at DESC
        LIMIT ?`,
     )
-    .all(RECENT_ASK_LIMIT) as unknown as RecentAskRow[];
+    .all(RECENT_ASK_LIMIT)) as unknown as RecentAskRow[];
 
   return rows.map((row) => ({
     runId: row.run_id,

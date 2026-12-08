@@ -25,6 +25,7 @@ journals-2025.json
 .env
 .env.*
 !.env.example
+!.env.production.example
 .npmrc
 *.pem
 *.key

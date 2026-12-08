@@ -86,16 +86,16 @@ function daysAgo(days: number): string {
 }
 
 /** 清掉本段造的投稿与待办，免得影响下一段的计数。临时库，随手删。 */
-function wipe(db: Db): void {
-  db.exec('DELETE FROM patrol_tasks');
-  db.exec('DELETE FROM submissions');
+async function wipe(db: Db): Promise<void> {
+  (await db.exec('DELETE FROM patrol_tasks'));
+  (await db.exec('DELETE FROM submissions'));
 }
 
-function insertTestSubmission(
+async function insertTestSubmission(
   db: Db,
   opts: { status: string; days: number; userId?: string | null },
-): string {
-  return insertSubmission(
+): Promise<string> {
+  return (await insertSubmission(
     db,
     {
       title: `测试投稿-${opts.status}-${opts.days}天`,
@@ -106,7 +106,7 @@ function insertTestSubmission(
       userId: opts.userId ?? null,
     },
     daysAgo(opts.days),
-  );
+  ));
 }
 
 async function main(): Promise<void> {
@@ -114,13 +114,13 @@ async function main(): Promise<void> {
   const cfg = buildConfig();
   const { db, migration } = openDb(cfg.dbPath);
   // createApp 内部会跑 verifyRouteCoverage —— 它能返回本身就是"所有 /api/v1/* 都登记了"。
-  const app = createApp({
+  const app = (await createApp({
     db,
     config: cfg,
     schemaVersion: migration.toVersion,
     startedAt: Date.now(),
     models: createLabModels(),
-  });
+  }));
 
   // 巡检会往 `updated_by` / `dismissed_by` 里写操作人 id，两列都有指向 users 的外键，
   // 所以得有一个**真实存在**的用户。用它的 id，而不是随手编一个字符串 ——
@@ -146,19 +146,19 @@ async function main(): Promise<void> {
     { password: 'um-pw-1234', role: 'member', displayName: '用量成员' },
     NOW,
   );
-  const usageAdminCookie = `kp_session=${createSession(db, { userId: usageAdminId, now: new Date(), idleDays: 7, maxDays: 30, ip: null, userAgent: null }).token}`;
-  const usageMemberCookie = `kp_session=${createSession(db, { userId: usageMemberId, now: new Date(), idleDays: 7, maxDays: 30, ip: null, userAgent: null }).token}`;
+  const usageAdminCookie = `kp_session=${(await createSession(db, { userId: usageAdminId, now: new Date(), idleDays: 7, maxDays: 30, ip: null, userAgent: null })).token}`;
+  const usageMemberCookie = `kp_session=${(await createSession(db, { userId: usageMemberId, now: new Date(), idleDays: 7, maxDays: 30, ip: null, userAgent: null })).token}`;
 
   // ── 1. 迁移 v18 ────────────────────────────────────────────
   console.log('迁移 v18');
   {
     const tables = (
-      db
+      (await db
         .prepare(
           `SELECT name FROM sqlite_master WHERE type = 'table'
              AND name IN ('patrol_rules','patrol_tasks','user_quotas') ORDER BY name`,
         )
-        .all() as unknown as { name: string }[]
+        .all()) as unknown as { name: string }[]
     ).map((r) => r.name);
     check(
       '三张表都在',
@@ -167,7 +167,7 @@ async function main(): Promise<void> {
     );
     check('schema 至少到 v18', migration.toVersion >= 18, `实际 v${migration.toVersion}`);
 
-    const rules = listRules(db);
+    const rules = (await listRules(db));
     check('patrol_rules 恰四行', rules.length === 4, `实际 ${rules.length}`);
     const byStatus = new Map(rules.map((r) => [r.status, r.thresholdDays]));
     check(
@@ -180,18 +180,18 @@ async function main(): Promise<void> {
     );
     check('四行默认都启用', rules.every((r) => r.enabled));
 
-    const idx = db
+    const idx = (await db
       .prepare(`SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_patrol_tasks_live'`)
-      .get() as unknown as { sql: string } | undefined;
+      .get()) as unknown as { sql: string } | undefined;
     check(
       '★ 局部唯一索引在（一条投稿至多一个活待办）',
       idx !== undefined && idx.sql.includes('WHERE') && idx.sql.includes("'open','dismissed'"),
       idx?.sql ?? '(没有这个索引)',
     );
 
-    const quota = db
+    const quota = (await db
       .prepare(`SELECT sql FROM sqlite_master WHERE type='table' AND name='user_quotas'`)
-      .get() as unknown as { sql: string } | undefined;
+      .get()) as unknown as { sql: string } | undefined;
     check("user_quotas 默认 action_on_exceed = 'record_only'", quota?.sql.includes("'record_only'") === true);
   }
 
@@ -237,114 +237,114 @@ async function main(): Promise<void> {
   // ── 3. 幂等 ────────────────────────────────────────────────
   console.log('幂等（同一天跑两遍）');
   {
-    wipe(db);
-    insertTestSubmission(db, { status: 'pending_initial', days: 100 });
-    const first = reconcile(db, new Date());
+    (await wipe(db));
+    (await insertTestSubmission(db, { status: 'pending_initial', days: 100 }));
+    const first = (await reconcile(db, new Date()));
     check('首轮新建 1 条', first.created === 1, JSON.stringify(first));
-    const second = reconcile(db, new Date());
+    const second = (await reconcile(db, new Date()));
     check('次轮新建 0 条（幂等）', second.created === 0, JSON.stringify(second));
     check('次轮也消解 0 条', second.resolved === 0);
-    check('待办总数仍是 1', countOpenTasks(db) === 1);
+    check('待办总数仍是 1', (await countOpenTasks(db)) === 1);
   }
 
   // ── 4. 投稿一动 → 重建 / 消解 ──────────────────────────────
   console.log('投稿改动后的对账');
   {
-    wipe(db);
-    const id = insertTestSubmission(db, { status: 'pending_initial', days: 100 });
-    reconcile(db, new Date());
-    const before = listTasks(db, 10, { userId: '', canManageAll: true })[0];
+    (await wipe(db));
+    const id = (await insertTestSubmission(db, { status: 'pending_initial', days: 100 }));
+    (await reconcile(db, new Date()));
+    const before = (await listTasks(db, 10, { userId: '', canManageAll: true }))[0];
     check('测试前提：已有一条待办', before !== undefined);
 
     // 改成 90 天前 —— 仍然超期，但版本变了
     const newer = daysAgo(90);
-    db.prepare('UPDATE submissions SET updated_at = ? WHERE id = ?').run(newer, id);
-    const r = reconcile(db, new Date());
+    (await db.prepare('UPDATE submissions SET updated_at = ? WHERE id = ?').run(newer, id));
+    const r = (await reconcile(db, new Date()));
     check('★ 版本变了 → 旧的消解、新的重建', r.resolved === 1 && r.created === 1, JSON.stringify(r));
-    const live = listTasks(db, 10, { userId: '', canManageAll: true });
+    const live = (await listTasks(db, 10, { userId: '', canManageAll: true }));
     check('活待办仍是 1 条', live.length === 1, `实际 ${live.length}`);
     check('新待办的 observedUpdatedAt 跟上了新版本', live[0]?.observedUpdatedAt === newer);
-    check('仍然只有 1 条 open', countOpenTasks(db) === 1);
+    check('仍然只有 1 条 open', (await countOpenTasks(db)) === 1);
 
     // 改成终态 → 不再超期
-    db.prepare(`UPDATE submissions SET status = 'published', updated_at = ? WHERE id = ?`).run(
+    (await db.prepare(`UPDATE submissions SET status = 'published', updated_at = ? WHERE id = ?`).run(
       daysAgo(200),
       id,
-    );
-    const r2 = reconcile(db, new Date());
+    ));
+    const r2 = (await reconcile(db, new Date()));
     check('★ 进终态 → 待办被消解', r2.resolved === 1 && r2.created === 0, JSON.stringify(r2));
-    check('没有活待办了', countOpenTasks(db) === 0);
+    check('没有活待办了', (await countOpenTasks(db)) === 0);
   }
 
   // ── 5. 忽略语义 ────────────────────────────────────────────
   console.log('忽略');
   {
-    wipe(db);
-    const id = insertTestSubmission(db, { status: 'pending_initial', days: 100 });
-    reconcile(db, new Date());
-    const task = listTasks(db, 10, { userId: '', canManageAll: true })[0];
+    (await wipe(db));
+    const id = (await insertTestSubmission(db, { status: 'pending_initial', days: 100 }));
+    (await reconcile(db, new Date()));
+    const task = (await listTasks(db, 10, { userId: '', canManageAll: true }))[0];
     if (task === undefined) throw new Error('测试前提不成立：忽略段开始时没有待办');
 
-    const dismissed = dismissTask(
+    const dismissed = (await dismissTask(
       db,
       task.id,
       { userId: actorId, canManageAll: true },
       '已知，暂不处理',
       new Date().toISOString(),
-    );
+    ));
     check('忽略后状态变 dismissed', dismissed?.status === 'dismissed');
     check('记下了忽略理由', dismissed?.dismissReason === '已知，暂不处理');
 
-    const again = reconcile(db, new Date());
+    const again = (await reconcile(db, new Date()));
     check('★ 同版本重跑不重建忽略过的待办', again.created === 0 && again.resolved === 0, JSON.stringify(again));
-    const stillThere = listTasks(db, 10, { userId: '', canManageAll: true });
+    const stillThere = (await listTasks(db, 10, { userId: '', canManageAll: true }));
     check('忽略的那条还在（dismissed）', stillThere.length === 1 && stillThere[0]?.status === 'dismissed');
 
     // 版本一变且仍超期 → 生成**新**的 open
     const newer = daysAgo(95);
-    db.prepare('UPDATE submissions SET updated_at = ? WHERE id = ?').run(newer, id);
-    const r = reconcile(db, new Date());
+    (await db.prepare('UPDATE submissions SET updated_at = ? WHERE id = ?').run(newer, id));
+    const r = (await reconcile(db, new Date()));
     check('★ 版本变了 → 重新生成新待办', r.created === 1 && r.resolved === 1, JSON.stringify(r));
-    const after = listTasks(db, 10, { userId: '', canManageAll: true });
+    const after = (await listTasks(db, 10, { userId: '', canManageAll: true }));
     check('新待办是 open', after.length === 1 && after[0]?.status === 'open');
   }
 
   // ── 6. 规则改动生效 ────────────────────────────────────────
   console.log('规则改动');
   {
-    wipe(db);
-    insertTestSubmission(db, { status: 'pending_initial', days: 10 });
-    const r1 = reconcile(db, new Date());
-    check('10 天 < 默认 14 天 → 不生成待办', r1.created === 0 && countOpenTasks(db) === 0, JSON.stringify(r1));
+    (await wipe(db));
+    (await insertTestSubmission(db, { status: 'pending_initial', days: 10 }));
+    const r1 = (await reconcile(db, new Date()));
+    check('10 天 < 默认 14 天 → 不生成待办', r1.created === 0 && (await countOpenTasks(db)) === 0, JSON.stringify(r1));
 
-    const lowered = updateRule(db, 'pending_initial', { thresholdDays: 5 }, actorId, new Date().toISOString());
+    const lowered = (await updateRule(db, 'pending_initial', { thresholdDays: 5 }, actorId, new Date().toISOString()));
     check('改阈值返回了更新后的规则', lowered?.thresholdDays === 5);
-    const r2 = reconcile(db, new Date());
+    const r2 = (await reconcile(db, new Date()));
     check('★ 阈值改小 → 该档开始命中', r2.created === 1, JSON.stringify(r2));
 
-    const disabled = updateRule(db, 'pending_initial', { enabled: false }, actorId, new Date().toISOString());
+    const disabled = (await updateRule(db, 'pending_initial', { enabled: false }, actorId, new Date().toISOString()));
     check('停用返回 enabled=false', disabled?.enabled === false);
-    const r3 = reconcile(db, new Date());
+    const r3 = (await reconcile(db, new Date()));
     check('★ 停用 → 已有的被消解、不再生成', r3.resolved === 1 && r3.created === 0, JSON.stringify(r3));
-    check('没有活待办', countOpenTasks(db) === 0);
+    check('没有活待办', (await countOpenTasks(db)) === 0);
 
     // 恢复默认，免得影响后面的段落（临时库其实不必，但保持状态干净）
-    updateRule(db, 'pending_initial', { thresholdDays: 14, enabled: true }, actorId, new Date().toISOString());
-    check('更新人能查到（updatedByName 走 JOIN）', listRules(db).find((x) => x.status === 'pending_initial')?.updatedBy === actorId);
+    (await updateRule(db, 'pending_initial', { thresholdDays: 14, enabled: true }, actorId, new Date().toISOString()));
+    check('更新人能查到（updatedByName 走 JOIN）', (await listRules(db)).find((x) => x.status === 'pending_initial')?.updatedBy === actorId);
   }
 
   // ── 7. 行级可见（走真实 HTTP）──────────────────────────────
   console.log('行级可见');
   {
-    wipe(db);
+    (await wipe(db));
     const memberId = await insertUser(db, 'PatrolMember', { password: 'member-pw-1234', role: 'member', displayName: '成员甲' }, NOW);
     const adminId = await insertUser(db, 'PatrolAdmin', { password: 'admin-pw-1234', role: 'admin', displayName: '管理员' }, NOW);
-    const memberCookie = `kp_session=${createSession(db, { userId: memberId, now: new Date(), idleDays: 7, maxDays: 30, ip: null, userAgent: null }).token}`;
-    const adminCookie = `kp_session=${createSession(db, { userId: adminId, now: new Date(), idleDays: 7, maxDays: 30, ip: null, userAgent: null }).token}`;
+    const memberCookie = `kp_session=${(await createSession(db, { userId: memberId, now: new Date(), idleDays: 7, maxDays: 30, ip: null, userAgent: null })).token}`;
+    const adminCookie = `kp_session=${(await createSession(db, { userId: adminId, now: new Date(), idleDays: 7, maxDays: 30, ip: null, userAgent: null })).token}`;
 
-    insertTestSubmission(db, { status: 'pending_initial', days: 100, userId: memberId });
-    const orphanId = insertTestSubmission(db, { status: 'pending_initial', days: 100, userId: null });
-    reconcile(db, new Date());
+    (await insertTestSubmission(db, { status: 'pending_initial', days: 100, userId: memberId }));
+    const orphanId = (await insertTestSubmission(db, { status: 'pending_initial', days: 100, userId: null }));
+    (await reconcile(db, new Date()));
 
     const getTasks = async (cookie: string): Promise<{ items: { id: string; ownerId: string | null; targetId: string; status: string }[] }> => {
       const res = await app.request('/api/v1/patrol/tasks', { headers: { cookie } });
@@ -388,15 +388,15 @@ async function main(): Promise<void> {
   // ── 8. 用量聚合（按人 / 按本地日）───────────────────────────
   console.log('用量聚合');
   {
-    db.exec('DELETE FROM usage_events'); // 本段自造自清，临时库
+    (await db.exec('DELETE FROM usage_events')); // 本段自造自清，临时库
 
-    const event = (o: {
+    const event = async (o: {
       userId: string | null;
       cost: number;
       input: number;
       createdAt: string;
-    }): void => {
-      insertUsageEvent(db, {
+    }): Promise<void> => {
+      (await insertUsageEvent(db, {
         eventId: randomUUID(),
         runId: null,
         userId: o.userId,
@@ -409,16 +409,16 @@ async function main(): Promise<void> {
         costUsd: o.cost,
         durationMs: 100,
         createdAt: o.createdAt,
-      });
+      }));
     };
 
     // ① 按人：两个人各若干次 + 一条无归属
-    event({ userId: actorId, cost: 1, input: 100, createdAt: '2026-10-13T02:00:00.000Z' });
-    event({ userId: actorId, cost: 3, input: 200, createdAt: '2026-10-13T03:00:00.000Z' });
-    event({ userId: usageMemberId, cost: 5, input: 50, createdAt: '2026-10-13T04:00:00.000Z' });
-    event({ userId: null, cost: 0.5, input: 20, createdAt: '2026-10-13T05:00:00.000Z' });
+    (await event({ userId: actorId, cost: 1, input: 100, createdAt: '2026-10-13T02:00:00.000Z' }));
+    (await event({ userId: actorId, cost: 3, input: 200, createdAt: '2026-10-13T03:00:00.000Z' }));
+    (await event({ userId: usageMemberId, cost: 5, input: 50, createdAt: '2026-10-13T04:00:00.000Z' }));
+    (await event({ userId: null, cost: 0.5, input: 20, createdAt: '2026-10-13T05:00:00.000Z' }));
 
-    const byUser = sumUsageByUser(db);
+    const byUser = (await sumUsageByUser(db));
     check('按人分成三桶（含无归属）', byUser.length === 3, `实际 ${byUser.length}`);
     check(
       '花得多的在前',
@@ -458,13 +458,13 @@ async function main(): Promise<void> {
     check('★ 认不出的 since → 400（不静默当全部历史）', badSince.status === 400, String(badSince.status));
 
     // ③ 按本地日：本地 00:10 与 23:50 只差 20 分钟，却跨了本地日界
-    db.exec('DELETE FROM usage_events');
+    (await db.exec('DELETE FROM usage_events'));
     const early = new Date(2026, 9, 13, 0, 10).toISOString(); // 本地 10-13 00:10
     const late = new Date(2026, 9, 12, 23, 50).toISOString(); // 本地 10-12 23:50
-    event({ userId: actorId, cost: 1, input: 1, createdAt: early });
-    event({ userId: actorId, cost: 2, input: 2, createdAt: late });
+    (await event({ userId: actorId, cost: 1, input: 1, createdAt: early }));
+    (await event({ userId: actorId, cost: 2, input: 2, createdAt: late }));
 
-    const byDay = listUsageByLocalDay(db);
+    const byDay = (await listUsageByLocalDay(db));
     check('★ 相隔 20 分钟也跨成两个桶（按本地日）', byDay.length === 2, `实际 ${byDay.length}`);
     const day13 = byDay.find((d) => d.day === '2026-10-13');
     const day12 = byDay.find((d) => d.day === '2026-10-12');
@@ -484,7 +484,7 @@ async function main(): Promise<void> {
   // ── 9. 配额（只建表、不阻断）───────────────────────────────
   console.log('配额');
   {
-    check('user_quotas 初始为空（本阶段不提供设置入口）', countUserQuotas(db) === 0, `实际 ${countUserQuotas(db)}`);
+    check('user_quotas 初始为空（本阶段不提供设置入口）', (await countUserQuotas(db)) === 0, `实际 ${(await countUserQuotas(db))}`);
 
     const before = (await (
       await app.request('/api/v1/admin/usage', { headers: { cookie: usageAdminCookie } })
@@ -492,25 +492,25 @@ async function main(): Promise<void> {
     check('★ 未配置 → quota.configured=false', before.quota.configured === false);
 
     // 插一行，证明 configured 的判据是"表里有没有行"，而不是写死的 false。
-    db.prepare(
+    (await db.prepare(
       `INSERT INTO user_quotas (user_id, period, token_limit, cost_limit, action_on_exceed, updated_at)
        VALUES (?, 'monthly', 1000000, 10.0, 'record_only', ?)`,
-    ).run(actorId, new Date().toISOString());
-    check('插入一行后 countUserQuotas 认得出来', countUserQuotas(db) === 1);
+    ).run(actorId, new Date().toISOString()));
+    check('插入一行后 countUserQuotas 认得出来', (await countUserQuotas(db)) === 1);
 
     const after = (await (
       await app.request('/api/v1/admin/usage', { headers: { cookie: usageAdminCookie } })
     ).json()) as AdminUsageResponse;
     check('★ 配了行 → quota.configured=true（判据来自数据）', after.quota.configured === true);
 
-    const row = db
+    const row = (await db
       .prepare('SELECT action_on_exceed FROM user_quotas WHERE user_id = ?')
-      .get(actorId) as unknown as { action_on_exceed: string };
+      .get(actorId)) as unknown as { action_on_exceed: string };
     check('默认动作是 record_only（只记录、不阻断）', row.action_on_exceed === 'record_only');
 
     // 收尾：本阶段"未设配额"是常态，把探针行删掉，别影响后续。
-    db.prepare('DELETE FROM user_quotas').run();
-    check('清空后回到未配置', countUserQuotas(db) === 0);
+    (await db.prepare('DELETE FROM user_quotas').run());
+    check('清空后回到未配置', (await countUserQuotas(db)) === 0);
   }
 
   // ── 10. 路由登记 ───────────────────────────────────────────
@@ -531,7 +531,7 @@ async function main(): Promise<void> {
     check('用量报表要求 usage.read.all', ruleFor('GET', '/api/v1/admin/usage') === 'usage.read.all');
   }
 
-  db.close();
+  (await db.close());
   rmSync(ROOT, { recursive: true, force: true });
 
   console.log('');

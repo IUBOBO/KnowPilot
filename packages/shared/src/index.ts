@@ -73,3 +73,14 @@ export interface HealthResponse {
   time: string;
 }
 export * from './growth-archive.ts';
+export * from './workspaces.ts';
+export * from './sources-v2.ts';
+export * from './retrieval-v2.ts';
+export * from './knowledge-jobs.ts';
+export * from './knowledge-base.ts';
+export * from './knowledge-workflow.ts';
+export * from './chunk-preview.ts';
+export * from './chat-history.ts';
+export * from './document-ir.ts';
+export * from './rag-evidence.ts';
+export * from './platform-fields.ts';

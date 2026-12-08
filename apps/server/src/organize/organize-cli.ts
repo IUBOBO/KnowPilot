@@ -1,3 +1,4 @@
+import { openCliApplicationDb } from '../db/application.ts';
 /**
  * 整理 Agent 的人工验证入口：
  *   `npm run organize -w @knowpilot/server -- <assetId> "把 train 下的图片分出来"`
@@ -30,11 +31,11 @@ async function main(): Promise<void> {
   }
 
   const cfg = loadConfig();
-  const { db } = openDb(cfg.dbPath);
+  const { db } = await openCliApplicationDb(cfg);
   const models = createLabModels();
 
   try {
-    const asset = getCodeAsset(db, assetId);
+    const asset = (await getCodeAsset(db, assetId));
     if (asset === null) {
       console.error(`没有 id 为 ${assetId} 的数据集记录。`);
       process.exitCode = 1;
@@ -94,7 +95,7 @@ async function main(): Promise<void> {
     );
     console.log('（命令行只拟计划、不执行。要真的移动，请在「数据集整理」页里确认执行。）');
   } finally {
-    db.close();
+    (await db.close());
   }
 }
 

@@ -10,11 +10,13 @@ export function mockResearchModels(
     onCall?: (context: unknown) => void;
     beforePayload?: () => void;
     delay?: number;
+    toolCall?: (context: unknown) => Pick<Extract<AssistantMessage['content'][number], {type:'toolCall'}>, 'name' | 'arguments'>;
   } = {},
 ): MutableModels {
   const models = createLabModels();
   let sequence = 0;
   models.streamSimple = (model, context, streamOptions) => {
+    const call = options.toolCall?.(context);
     const stream = createAssistantMessageEventStream();
     const message: AssistantMessage = {
       role: "assistant",
@@ -25,8 +27,8 @@ export function mockResearchModels(
         {
           type: "toolCall",
           id: "submit-" + ++sequence,
-          name: "submit_answer",
-          arguments: {
+          name: call?.name ?? "submit_answer",
+          arguments: call?.arguments ?? {
             answer: "仅执行路径检查，尚无足够证据。",
             quotes: [],
             evidence_gaps: ["缺少实测材料"],

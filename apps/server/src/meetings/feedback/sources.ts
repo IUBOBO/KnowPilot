@@ -20,14 +20,14 @@ export function labeledLines(text:string,labels:string[],meta:Pick<FeedbackSourc
   }
   return lines;
 }
-export function materialLines(db:Db,occ:string,owner:string,actor:string,labels:string[]){
-  const rows=db.prepare(`SELECT m.id,m.name,m.blocks_json FROM meeting_materials m
+export async function materialLines(db:Db,occ:string,owner:string,actor:string,labels:string[]){
+  const rows=(await db.prepare(`SELECT m.id,m.name,m.blocks_json FROM meeting_materials m
     JOIN meeting_material_originals f ON f.material_id=m.id JOIN meeting_submissions s ON s.occurrence_id=m.occurrence_id AND s.owner_id=m.owner_id
     JOIN meeting_occurrences o ON o.id=s.occurrence_id JOIN meeting_series_scopes g ON g.id=o.series_id
     JOIN meeting_participants p ON p.user_id=s.owner_id AND p.occurrence_id=o.id AND p.included=1
     JOIN meeting_subject_access a ON a.group_id=g.group_id AND a.student_id=m.owner_id
     WHERE m.occurrence_id=? AND m.owner_id=? AND s.state='submitted' AND m.status='ready' AND a.viewer_id=?
-    ORDER BY m.id`).all(occ,owner,actor);
+    ORDER BY m.id`).all(occ,owner,actor));
   const result:FeedbackSource[]=[];
   for(const row of rows){
     const blocks=JSON.parse(String(row.blocks_json)) as {text:string;index:number;page:number|null;sectionPath:string[]}[];

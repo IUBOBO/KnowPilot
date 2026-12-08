@@ -22,7 +22,19 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "review:local": "node scripts/start-local-review.mjs",
-    "backup:research": "node --import tsx scripts/research-backup.mjs"
+    "backup:research": "node --import tsx scripts/research-backup.mjs",
+    "snapshot:main": "node scripts/dev/snapshot-main.mjs",
+    "verify:workflow": "node scripts/dev/check-workflow.mjs",
+    "services:start": "pwsh -NoProfile -File scripts/dev/local-services.ps1 -Action start",
+    "services:stop": "pwsh -NoProfile -File scripts/dev/local-services.ps1 -Action stop",
+    "services:status": "pwsh -NoProfile -File scripts/dev/local-services.ps1 -Action status",
+    "start:local": "pwsh -NoProfile -File scripts/dev/local-app.ps1 -Action start",
+    "stop:local": "pwsh -NoProfile -File scripts/dev/local-app.ps1 -Action stop",
+    "status:local": "pwsh -NoProfile -File scripts/dev/local-app.ps1 -Action status",
+    "backup:platform": "node --env-file=.env --import tsx scripts/dev/platform-backup.ts",
+    "rag:eval": "node --env-file=.env --import tsx scripts/eval-rag-refactor.ts",
+    "rag:pressure": "node --env-file=.env --import tsx scripts/eval-rag-pressure.ts",
+    "rag:profile": "node --env-file=.env --import tsx scripts/dev/rag-profile.ts"
   },
   "devDependencies": {
     "typescript": "^5.9.3"

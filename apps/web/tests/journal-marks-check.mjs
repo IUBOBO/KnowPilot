@@ -46,13 +46,14 @@ export async function verifyJournalMarks({browser,db,admin,token,baseURL,shots})
   });
   const examples=[...brandExamples,...fallbackExamples];
   const addJournal=db.prepare('INSERT INTO journals(id,name,issn,field,created_at) VALUES(?,?,?,?,?)');
-  const cases=examples.map((example,i)=>{
+  const cases=[];
+  for (const [i,example] of examples.entries()) {
     const journalId=example.name?'mark-test-'+i:null;
     const now='2026-12-02T00:00:0'+(9-i)+'Z';
     if(journalId) addJournal.run(journalId,example.name,example.issn??null,example.field??null,now);
-    const id=insertSubmission(db,{title:example.title,journalId,status:'preparing',submittedAt:null,notes:null,userId:admin},now);
-    return {...example,id};
-  });
+    const id=await insertSubmission(db,{title:example.title,journalId,status:'preparing',submittedAt:null,notes:null,userId:admin},now);
+    cases.push({...example,id});
+  }
   for(const width of [1280,360]) for(const theme of ['light','dark']){
     const context=await browser.newContext({baseURL,viewport:{width,height:920},colorScheme:theme});
     try {

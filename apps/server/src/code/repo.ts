@@ -1,3 +1,4 @@
+import { withWriteTransaction } from '../db/index.ts';
 /**
  * 数据集管理的读写。数据库列名是 snake_case，对外契约是 camelCase，
  * 转换只在这一个文件里发生（与 documents/repo.ts、submissions/repo.ts 同一条约定）。
@@ -39,7 +40,7 @@ const COLUMNS = `id, project, name, location, host, access_note, notes, profile,
  * 放在开头会把有归属的那些挤下去，而后者才是用户来找的东西。
  * 与 01 号 §1 的做法一致：初期用「类别标签 + 目录树」替代全量知识地图。
  */
-const ORDER_BY = `ORDER BY project IS NULL, project COLLATE NOCASE, name COLLATE NOCASE`;
+const ORDER_BY = `ORDER BY project IS NULL, lower(project), lower(name)`;
 
 /**
  * 结果列从库里读出来时只是 `TEXT`（**故意不加 CHECK 约束**，理由见迁移 v10）。
@@ -70,10 +71,10 @@ function toAsset(row: AssetRow): CodeAsset {
   };
 }
 
-export function listCodeAssets(db: Db, limit: number): readonly CodeAsset[] {
-  const rows = db
+export async function listCodeAssets(db: Db, limit: number): Promise<readonly CodeAsset[]> {
+  const rows = (await db
     .prepare(`SELECT ${COLUMNS} FROM code_assets ${ORDER_BY} LIMIT ?`)
-    .all(limit) as unknown as AssetRow[];
+    .all(limit)) as unknown as AssetRow[];
   return rows.map(toAsset);
 }
 
@@ -89,23 +90,23 @@ export function listCodeAssets(db: Db, limit: number): readonly CodeAsset[] {
  * 大小写不敏感：Windows 上 `D:/Data` 与 `d:/data` 是同一个目录，
  * 而用户的输入不一定记住当初是怎么敲的。
  */
-export function findCodeAssetByLocation(db: Db, location: string): CodeAsset | null {
-  const row = db
-    .prepare(`SELECT ${COLUMNS} FROM code_assets WHERE location = ? COLLATE NOCASE LIMIT 1`)
-    .get(location) as unknown as AssetRow | undefined;
+export async function findCodeAssetByLocation(db: Db, location: string): Promise<CodeAsset | null> {
+  const row = (await db
+    .prepare(`SELECT ${COLUMNS} FROM code_assets WHERE lower(location) = lower(?) LIMIT 1`)
+    .get(location)) as unknown as AssetRow | undefined;
   return row === undefined ? null : toAsset(row);
 }
 
-export function getCodeAsset(db: Db, id: string): CodeAsset | null {
-  const row = db.prepare(`SELECT ${COLUMNS} FROM code_assets WHERE id = ?`).get(id) as
+export async function getCodeAsset(db: Db, id: string): Promise<CodeAsset | null> {
+  const row = (await db.prepare(`SELECT ${COLUMNS} FROM code_assets WHERE id = ?`).get(id)) as
     | unknown as AssetRow
     | undefined;
   return row === undefined ? null : toAsset(row);
 }
 
 /** Reuse the evidence projection without exposing filesystem or access details. */
-export function getCodeAssetEvidence(db: Db, id: string): RecordRetrievalHit | null {
-  const asset = getCodeAsset(db, id);
+export async function getCodeAssetEvidence(db: Db, id: string): Promise<RecordRetrievalHit | null> {
+  const asset = (await getCodeAsset(db, id));
   if (asset === null) return null;
   const fields = [
     { label: '名称', value: asset.name },
@@ -132,8 +133,8 @@ export function getCodeAssetEvidence(db: Db, id: string): RecordRetrievalHit | n
  * 返回 `null` 表示这条记录不存在，与"存在但没有登记人"区分开：
  * 前者该 404，后者该按"公共历史数据"处理。
  */
-export function getCodeAssetOwner(db: Db, id: string): { createdBy: string | null } | null {
-  const row = db.prepare('SELECT created_by FROM code_assets WHERE id = ?').get(id) as unknown as
+export async function getCodeAssetOwner(db: Db, id: string): Promise<{ createdBy: string | null } | null> {
+  const row = (await db.prepare('SELECT created_by FROM code_assets WHERE id = ?').get(id)) as unknown as
     | { created_by: string | null }
     | undefined;
   return row === undefined ? null : { createdBy: row.created_by };
@@ -157,14 +158,14 @@ function escapeLike(raw: string): string {
  * 而这里的调用方是模型，它的提问频率不受控 —— 把筛选放在 SQL 里，
  * 数据量涨上去也不用改。
  */
-export function searchCodeAssets(
+export async function searchCodeAssets(
   db: Db,
   query: { keyword: string | undefined; limit: number; offset?: number },
-): readonly CodeAsset[] {
+): Promise<readonly CodeAsset[]> {
   const { clause, params } = datasetSearch(query.keyword);
-  const rows = db
+  const rows = (await db
     .prepare(`SELECT ${COLUMNS} FROM code_assets ${clause} ${ORDER_BY}, id LIMIT ? OFFSET ?`)
-    .all(...params, query.limit, query.offset ?? 0) as unknown as AssetRow[];
+    .all(...params, query.limit, query.offset ?? 0)) as unknown as AssetRow[];
   return rows.map(toAsset);
 }
 
@@ -180,12 +181,12 @@ function datasetSearch(keyword: string | undefined) {
   };
 }
 
-export function countMatchingCodeAssets(db: Db, keyword?: string): number {
+export async function countMatchingCodeAssets(db: Db, keyword?: string): Promise<number> {
   const { clause, params } = datasetSearch(keyword);
-  return (db.prepare(`SELECT COUNT(*) AS total FROM code_assets ${clause}`).get(...params) as { total: number }).total;
+  return ((await db.prepare(`SELECT COUNT(*) AS total FROM code_assets ${clause}`).get(...params)) as { total: number }).total;
 }
 
-export function insertCodeAsset(
+export async function insertCodeAsset(
   db: Db,
   input: {
     name: string;
@@ -206,11 +207,11 @@ export function insertCodeAsset(
     createdBy: string | null;
   },
   now: string,
-): string {
+): Promise<string> {
   const id = randomUUID();
   // 登记必然伴随一次核对（调用方负责跑），所以 last_checked_at 就是 now ——
   // 不存在"写进去了但没核对过"的中间态。
-  db.prepare(
+  (await db.prepare(
     `INSERT INTO code_assets
        (id, project, name, location, host, access_note, notes, profile, documentation_id,
         last_check_result, last_checked_at, created_at, updated_at, created_by)
@@ -230,7 +231,7 @@ export function insertCodeAsset(
     now,
     now,
     input.createdBy,
-  );
+  ));
   return id;
 }
 
@@ -262,12 +263,12 @@ const PATCHABLE: readonly { key: keyof UpdateCodeAssetRequest; column: string }[
  * 拼 SET 子句是安全的：列名只来自上面那张常量表，值一律走占位符，
  * 用户输入永远不会被拼进 SQL 文本。
  */
-export function updateCodeAsset(
+export async function updateCodeAsset(
   db: Db,
   id: string,
   patch: UpdateCodeAssetRequest,
   now: string,
-): boolean {
+): Promise<boolean> {
   const sets: string[] = [];
   const values: (string | null)[] = [];
 
@@ -285,9 +286,9 @@ export function updateCodeAsset(
   values.push(now);
   values.push(id);
 
-  const result = db
+  const result = (await db
     .prepare(`UPDATE code_assets SET ${sets.join(', ')} WHERE id = ?`)
-    .run(...values);
+    .run(...values));
   return Number(result.changes) > 0;
 }
 
@@ -299,8 +300,8 @@ export function updateCodeAsset(
  * 一个网页按钮能把它删掉才是灾难。而且这份服务对那片数据本来就只该有读权限
  * —— 所以哪怕将来有人手滑加了个"顺手清理文件"，也应当在文件系统那一层失败。
  */
-export function deleteCodeAsset(db: Db, id: string): boolean {
-  const result = db.prepare('DELETE FROM code_assets WHERE id = ?').run(id);
+export async function deleteCodeAsset(db: Db, id: string): Promise<boolean> {
+  const result = (await db.prepare('DELETE FROM code_assets WHERE id = ?').run(id));
   return Number(result.changes) > 0;
 }
 
@@ -310,20 +311,16 @@ export function deleteCodeAsset(db: Db, id: string): boolean {
  * 包在一个事务里 —— 一次核对要么整批生效、要么整批不生效，
  * 半个批次的结论比没有结论更容易误导。
  */
-export function saveCheckResults(
+export async function saveCheckResults(
   db: Db,
   results: readonly { id: string; result: AssetCheckResult }[],
   now: string,
-): void {
+): Promise<void> {
   const stmt = db.prepare(
     'UPDATE code_assets SET last_check_result = ?, last_checked_at = ?, updated_at = ? WHERE id = ?',
   );
-  db.exec('BEGIN');
-  try {
-    for (const r of results) stmt.run(r.result, now, now, r.id);
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+  await withWriteTransaction(db, async () => {
+    for (const r of results) (await stmt.run(r.result, now, now, r.id));
+
+  });
 }

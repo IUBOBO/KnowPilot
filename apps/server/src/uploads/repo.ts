@@ -64,8 +64,8 @@ function toRow(raw: RawRow): SessionRow {
 const COLUMNS = `id, target_dir, file_name, total_bytes, chunk_size, chunk_count,
                  status, stored_path, sha256, created_by, created_at, updated_at`;
 
-export function getSession(db: Db, id: string): SessionRow | null {
-  const raw = db.prepare(`SELECT ${COLUMNS} FROM upload_sessions WHERE id = ?`).get(id);
+export async function getSession(db: Db, id: string): Promise<SessionRow | null> {
+  const raw = (await db.prepare(`SELECT ${COLUMNS} FROM upload_sessions WHERE id = ?`).get(id));
   return raw === undefined ? null : toRow(raw as unknown as RawRow);
 }
 
@@ -76,11 +76,11 @@ export function getSession(db: Db, id: string): SessionRow | null {
  * 让它有默认值的话，漏传一处就是一个"静默变成公共会话"的口子，
  * 而这正是这张表要收掉的那个问题（见 migrations v16）。
  */
-export function insertSession(
+export async function insertSession(
   db: Db,
   row: Omit<SessionRow, 'status' | 'storedPath' | 'sha256'>,
-): void {
-  db.prepare(
+): Promise<void> {
+  (await db.prepare(
     `INSERT INTO upload_sessions
        (id, target_dir, file_name, total_bytes, chunk_size, chunk_count,
         status, stored_path, sha256, created_by, created_at, updated_at)
@@ -95,7 +95,7 @@ export function insertSession(
     row.createdBy,
     row.createdAt,
     row.updatedAt,
-  );
+  ));
 }
 
 /**
@@ -106,30 +106,30 @@ export function insertSession(
  * 判断"是别人先完成了我"还是"我完成了"。没有这个条件的话，两边都会去
  * 拼装同一个文件，最终写进去哪一份取决于时序。
  */
-export function markCompleted(
+export async function markCompleted(
   db: Db,
   id: string,
   storedPath: string,
   sha256: string,
   now: string,
-): boolean {
-  const r = db
+): Promise<boolean> {
+  const r = (await db
     .prepare(
       `UPDATE upload_sessions
           SET status = 'completed', stored_path = ?, sha256 = ?, updated_at = ?
         WHERE id = ? AND status = 'pending'`,
     )
-    .run(storedPath, sha256, now, id);
+    .run(storedPath, sha256, now, id));
   return Number(r.changes) > 0;
 }
 
-export function markAborted(db: Db, id: string, now: string): boolean {
-  const r = db
+export async function markAborted(db: Db, id: string, now: string): Promise<boolean> {
+  const r = (await db
     .prepare(
       `UPDATE upload_sessions SET status = 'aborted', updated_at = ?
         WHERE id = ? AND status = 'pending'`,
     )
-    .run(now, id);
+    .run(now, id));
   return Number(r.changes) > 0;
 }
 
@@ -143,17 +143,17 @@ export function markAborted(db: Db, id: string, now: string): boolean {
  * 一并清空 stored_path / sha256：它们描述的是上一次落位的结果，
  * 留在一个重新变成 pending 的行上就是一句不再成立的旧结论。
  */
-export function reopenSession(db: Db, id: string, now: string): void {
-  db.prepare(
+export async function reopenSession(db: Db, id: string, now: string): Promise<void> {
+  (await db.prepare(
     `UPDATE upload_sessions
         SET status = 'pending', stored_path = NULL, sha256 = NULL, updated_at = ?
       WHERE id = ? AND status = 'aborted'`,
-  ).run(now, id);
+  ).run(now, id));
 }
 
 /** 只挪 updated_at。用来让"这个会话还活着"这件事有据可查，见清理逻辑。 */
-export function touchSession(db: Db, id: string, now: string): void {
-  db.prepare('UPDATE upload_sessions SET updated_at = ? WHERE id = ?').run(now, id);
+export async function touchSession(db: Db, id: string, now: string): Promise<void> {
+  (await db.prepare('UPDATE upload_sessions SET updated_at = ? WHERE id = ?').run(now, id));
 }
 
 /**
@@ -162,14 +162,14 @@ export function touchSession(db: Db, id: string, now: string): void {
  * 只挑 `pending`：已完成的会话是**记录**（谁在什么时候传了什么），
  * 它们不占空间，也没有理由删除。清理的是垃圾，不是历史。
  */
-export function listStalePending(db: Db, olderThan: string): readonly SessionRow[] {
-  const rows = db
+export async function listStalePending(db: Db, olderThan: string): Promise<readonly SessionRow[]> {
+  const rows = (await db
     .prepare(
       `SELECT ${COLUMNS} FROM upload_sessions
         WHERE status = 'pending' AND updated_at < ?
         ORDER BY updated_at`,
     )
-    .all(olderThan);
+    .all(olderThan));
   return (rows as unknown as RawRow[]).map(toRow);
 }
 
@@ -183,21 +183,21 @@ export function listStalePending(db: Db, olderThan: string): readonly SessionRow
  *   先取 50 行再筛掉不属于你的，用户看到的是"服务器上什么都没有"，
  *   而磁盘上明明还躺着他自己那半截文件 —— 看起来像数据丢了。
  */
-export function listSessions(
+export async function listSessions(
   db: Db,
   status: UploadStatus,
   limit: number,
   scope: RowScope,
-): readonly SessionRow[] {
+): Promise<readonly SessionRow[]> {
   const { sql: visible, params } = scopePredicate('created_by', scope);
-  const rows = db
+  const rows = (await db
     .prepare(
       `SELECT ${COLUMNS} FROM upload_sessions
         WHERE status = ? AND (${visible})
         ORDER BY updated_at DESC
         LIMIT ?`,
     )
-    .all(status, ...params, limit);
+    .all(status, ...params, limit));
   return (rows as unknown as RawRow[]).map(toRow);
 }
 

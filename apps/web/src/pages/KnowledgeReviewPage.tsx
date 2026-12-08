@@ -41,7 +41,7 @@ import { fmtDateTime } from '../format.ts';
  *
  * 审核响应按每条待审项目的目标 ID 带回现行正式正文，无需从近期记录中寻找。
  */
-export function KnowledgeReviewPage() {
+export function KnowledgeReviewPage({embedded=false}:{embedded?:boolean}={}) {
   const toast = useToast();
 
   const [queue, setQueue] = useState<KnowledgeReviewQueueResponse | null>(null);
@@ -98,7 +98,7 @@ export function KnowledgeReviewPage() {
 
   return (
     <>
-      <PageTitle icon="capture">知识审核</PageTitle>
+      {embedded?<h2>冲突处理</h2>:<PageTitle icon="capture">冲突处理</PageTitle>}
       <p className="lead">裁决与现有知识库内容高度相似或存在冲突的新增条目。</p>
 
       {/* 【2026-10-17：这块常驻黄框删掉了】它原先每天横在这里，写着"阈值是估的、
@@ -122,7 +122,7 @@ export function KnowledgeReviewPage() {
       {queue !== null && conflicts.length === 0 && (
         <div className="card">
           <EmptyState icon="capture">
-            队列是空的。提交人在「知识沉淀」里确认一条知识、并且它撞上了库里已有的知识时，
+            队列是空的。提交人在「经验与记录」里确认一条知识、并且它撞上了库里已有的知识时，
             那一条才会落到这里；没撞上的会直接进索引，不经过这一页。
           </EmptyState>
         </div>

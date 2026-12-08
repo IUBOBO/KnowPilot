@@ -36,19 +36,19 @@ const usage = {
 };
 
 try {
-  db.prepare(
+  (await db.prepare(
     `INSERT INTO users (id,username,display_name,password_hash,role,created_at,updated_at)
     VALUES (?,?,?,'unused','member',?,?)`,
-  ).run(user.id, user.username, user.displayName, timestamp, timestamp);
+  ).run(user.id, user.username, user.displayName, timestamp, timestamp));
   for (const [id, title, material] of [
     ["target", "基准论文", "paper"],
     ["other", "仅命中的论文", "paper"],
     ["note", "由知识条目正文生成的标题", "knowledge"],
   ] as const) {
-    db.prepare(
+    (await db.prepare(
       "INSERT INTO documents (id,title,material,content_hash,created_at) VALUES (?,?,?,?,?)",
-    ).run(id, title, material, id, timestamp);
-    db.prepare(
+    ).run(id, title, material, id, timestamp));
+    (await db.prepare(
       `INSERT INTO doc_chunks (id,doc_id,ordinal,text,text_seg,page,section_path,token_count)
       VALUES (?,?,?,?,?,?,?,?)`,
     ).run(
@@ -60,9 +60,9 @@ try {
       1,
       '["实验"]',
       source.length,
-    );
+    ));
   }
-  insertAskRecord(db, {
+  (await insertAskRecord(db, {
     runId: "run",
     question: "准确率？",
     askedAt: timestamp,
@@ -78,8 +78,8 @@ try {
     answerPreview: answerPreview(
       `## 结论\n**A 数据集准确率提高了两个百分点** [E1]。\n\n${answer}`,
     ),
-  });
-  insertRunTrace(db, {
+  }));
+  (await insertRunTrace(db, {
     userId: user.id,
     askedAt: timestamp,
     recordedAt: timestamp,
@@ -128,7 +128,7 @@ try {
       turn: 1,
       durationMs: 80,
     },
-  });
+  }));
 
   const config = { ...loadConfig(), deepseekApiKey: "fixture" };
   const models = createLabModels();
@@ -222,7 +222,7 @@ try {
   assert.equal(result.claims[2]!.evidence[0]!.quote, source);
   assert.equal(result.costUsd, 0.002);
   assert.deepEqual(
-    db.prepare("SELECT purpose, cost_usd FROM usage_events").get(),
+    (await db.prepare("SELECT purpose, cost_usd FROM usage_events").get()),
     Object.assign(Object.create(null), { purpose: "verify", cost_usd: 0.002 }),
   );
 
@@ -233,8 +233,8 @@ try {
   assert.equal(replay.reviewId, result.reviewId);
   assert.equal(calls, 1);
   const concurrent = await Promise.all(
-    [1, 2].map(() =>
-      reviewAnswer(
+    [1, 2].map(async () =>
+      (reviewAnswer(
         { db, config, models },
         {
           runId: "run",
@@ -243,15 +243,15 @@ try {
           signal,
           clientRequestId: "second-review",
         },
-      ),
+      )),
     ),
   );
   assert.equal(concurrent[0]!.reviewId, concurrent[1]!.reviewId);
   assert.equal(calls, 2);
   assert.notEqual(concurrent[0]!.reviewId, result.reviewId);
-  assert.equal(getRunTrace(db, "run")!.usageEvents.length, 2);
+  assert.equal((await getRunTrace(db, "run"))!.usageEvents.length, 2);
   assert.equal(
-    getRunTrace(db, "run")!.usageEvents.every(
+    (await getRunTrace(db, "run"))!.usageEvents.every(
       (event) =>
         event.parentRunId === "run" && event.reviewId && event.requestId,
     ),
@@ -266,7 +266,7 @@ try {
     { runId: "run", answer, user, signal, clientRequestId: "unknown-price" },
   );
   assert.equal(unknown.costUsd, null);
-  assert.equal(getRunTrace(db, "run")!.usageEvents.at(-1)!.costUsd, null);
+  assert.equal((await getRunTrace(db, "run"))!.usageEvents.at(-1)!.costUsd, null);
   await assert.rejects(
     reviewAnswer(
       { db, config, models },
@@ -280,11 +280,11 @@ try {
     ),
   );
 
-  const history = withAskRecordSources(
+  const history = (await withAskRecordSources(
     db,
-    listAskRecords(db, 20, askRecordScope(user)),
+    (await listAskRecords(db, 20, askRecordScope(user))),
     user,
-  );
+  ));
   assert.deepEqual(
     history[0]?.sources?.map((item) => item.title),
     ["基准论文"],
@@ -295,11 +295,11 @@ try {
   );
   assert.equal(history[0]?.answerPreview, "A 数据集准确率提高了两个百分点。");
   const mentor: AuthUser = { ...user, id: "mentor", role: "mentor" };
-  const mentorHistory = withAskRecordSources(
+  const mentorHistory = (await withAskRecordSources(
     db,
-    listAskRecords(db, 20, askRecordScope(mentor)),
+    (await listAskRecords(db, 20, askRecordScope(mentor))),
     mentor,
-  );
+  ));
   assert.equal(mentorHistory[0]?.answerPreview, null);
   assert.equal(
     answerPreview("| 项目 | 状态 |\n| --- | --- |\n| 论文 A [E1] | 已投稿 |"),
@@ -342,11 +342,11 @@ try {
   assert.deepEqual(outputCaps, [1200, 2400]);
   assert.equal(
     (
-      db
+      (await db
         .prepare(
           "SELECT COUNT(*) AS n FROM answer_review_calls WHERE review_id=?",
         )
-        .get(pilot.reviewId!) as { n: number }
+        .get(pilot.reviewId!)) as { n: number }
     ).n,
     2,
   );
@@ -371,7 +371,7 @@ try {
   assert.equal(calls, beforeCancelled);
 
   const beforeInvalidation = calls;
-  db.prepare("UPDATE documents SET index_version=2 WHERE id='target'").run();
+  (await db.prepare("UPDATE documents SET index_version=2 WHERE id='target'").run());
   await assert.rejects(
     reviewAnswer(
       { db, config, models },
@@ -383,5 +383,5 @@ try {
     "问答复核、稳定身份/去重/未知费用、旧版本拒绝及历史摘要回归通过。",
   );
 } finally {
-  db.close();
+  (await db.close());
 }

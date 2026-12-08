@@ -2,8 +2,8 @@ import { AppError } from '@knowpilot/shared';
 import type { Db } from '../../db/index.ts';
 import { meetingReminderDefaults, meetingReminderRanges, type MeetingReminderPreferences } from '@knowpilot/shared';
 
-export function preferenceFor(db: Db, user: string): MeetingReminderPreferences {
-  const r = db.prepare('SELECT * FROM meeting_notification_preferences WHERE user_id=?').get(user);
+export async function preferenceFor(db: Db, user: string): Promise<MeetingReminderPreferences> {
+  const r = (await db.prepare('SELECT * FROM meeting_notification_preferences WHERE user_id=?').get(user));
   if (!r) return { ...meetingReminderDefaults };
   return {
     record: Boolean(r['record']),recordAfterHours:Number(r['record_hours']),
@@ -21,7 +21,7 @@ function checkNumber(input: Record<string,unknown>, key: keyof typeof meetingRem
   return value;
 }
 
-export function savePreferences(db: Db, user: string, input: Record<string,unknown>): MeetingReminderPreferences {
+export async function savePreferences(db: Db, user: string, input: Record<string,unknown>): Promise<MeetingReminderPreferences> {
   const {record,progress,preparation}=input;
   if(typeof record!=='boolean'||typeof progress!=='boolean'||typeof preparation!=='boolean') {
     throw new AppError('invalid_argument','请提供三项提醒的开关。');
@@ -32,9 +32,9 @@ export function savePreferences(db: Db, user: string, input: Record<string,unkno
     progressAfterDays:checkNumber(input,'progressAfterDays'),
     preparationBeforeHours:checkNumber(input,'preparationBeforeHours'),
   };
-  db.prepare('INSERT INTO meeting_notification_preferences VALUES (?,?,?,?,?,?,?) '+
+  (await db.prepare('INSERT INTO meeting_notification_preferences VALUES (?,?,?,?,?,?,?) '+
     'ON CONFLICT(user_id) DO UPDATE SET record=excluded.record,record_hours=excluded.record_hours,progress=excluded.progress,'+
     'progress_days=excluded.progress_days,preparation=excluded.preparation,preparation_hours=excluded.preparation_hours')
-    .run(user,Number(record),result.recordAfterHours,Number(progress),result.progressAfterDays,Number(preparation),result.preparationBeforeHours);
+    .run(user,Number(record),result.recordAfterHours,Number(progress),result.progressAfterDays,Number(preparation),result.preparationBeforeHours));
   return result;
 }

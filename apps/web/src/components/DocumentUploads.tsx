@@ -5,9 +5,9 @@ import type {
 import { apiGet, apiPost, apiUploadForm, isAbort, toApiError } from '../api.ts';
 import { useAuth } from '../auth.tsx';
 import { describeParsingFailure } from '../document-parsing.ts';
-import { NavGlyph } from '../nav-icons.tsx';
-import { Modal } from './Modal.tsx';
+import { Link } from 'react-router-dom';
 import './document-uploads.css';
+import {DocumentParsePanel} from './knowledge/DocumentParsePanel.tsx';
 
 const JOBS_PATH = '/api/v1/document-ingest-jobs';
 const UPLOAD_CONCURRENCY = 2;
@@ -33,7 +33,8 @@ interface UploadContext {
   enqueue(files: readonly File[], material: Material, title: string): void;
   documentListRevision: string;
   refreshDocuments(): void;
-  button: ReactNode;
+  queuePanel: ReactNode;
+  pendingCount: number;
 }
 
 const Context = createContext<UploadContext | null>(null);
@@ -50,10 +51,10 @@ export function DocumentUploads({ children }: { children: ReactNode }) {
 }
 
 function UploadQueue({ children, enabled }: { children: ReactNode; enabled: boolean }) {
+  const [parseDocument,setParseDocument]=useState<string>();
   const [transfers, setTransfers] = useState<Transfer[]>([]);
   const [jobs, setJobs] = useState<readonly DocumentIngestJob[]>([]);
   const [duplicates, setDuplicates] = useState<readonly string[]>([]);
-  const [panel, setPanel] = useState(false);
   const [message, setMessage] = useState('');
   const [pollError, setPollError] = useState('');
   const [retryErrors, setRetryErrors] = useState<Record<string, string>>({});
@@ -117,7 +118,7 @@ function UploadQueue({ children, enabled }: { children: ReactNode; enabled: bool
       abort.abort();
       clearTimeout(timer);
     };
-  }, [enabled, hasPending, panel, pollRevision]);
+  }, [enabled, hasPending, pollRevision]);
 
   useEffect(() => () => {
     active.current.forEach((request) => request.abort());
@@ -190,23 +191,7 @@ function UploadQueue({ children, enabled }: { children: ReactNode; enabled: bool
 
   const pendingCount = transfers.filter((item) => item.status !== 'failed').length + jobs.filter(isPending).length;
   const documentListRevision = pollRevision + ':' + jobs.map((job) => job.documentId + job.status).sort().join('|');
-  const button = enabled && (
-    <button type="button" className="link-btn document-jobs-trigger" aria-label="后台任务"
-      aria-haspopup="dialog" onClick={() => setPanel(true)}>
-      <NavGlyph name="docs" size={17} />
-      <span className="document-jobs-label">后台任务</span>
-      {pendingCount > 0 && <span className="pill warn">{pendingCount}</span>}
-    </button>
-  );
-  return (
-    <Context.Provider value={{ enqueue, documentListRevision, refreshDocuments: refresh, button }}>
-      {children}
-      {enabled && (
-        <>
-          <Modal open={panel} title="文档后台任务" variant="drawer" onClose={() => setPanel(false)}>
-            <div className="document-jobs-panel-actions">
-              <button type="button" className="link-btn" onClick={() => setPanel(false)}>关闭</button>
-            </div>
+  const queuePanel = enabled ? <div className="document-jobs-queue">
             {pollError !== '' && <p className="notice err" role="alert">暂时无法更新解析状态。{pollError} <button onClick={refresh}>重新读取任务</button></p>}
             {transfers.length + jobs.length === 0 && pollError === '' && <p className="dim">暂无文档后台任务。</p>}
             <ul className="document-jobs-list">
@@ -235,10 +220,12 @@ function UploadQueue({ children, enabled }: { children: ReactNode; enabled: bool
                 <li key={job.jobId} className="document-jobs-item">
                   <strong>{job.fileName}</strong>
                   <span className={'pill ' + (job.status === 'COMPLETED' ? 'ok' : job.status === 'FAILED' ? 'err' : 'warn')}>
-                    {LABELS[job.status]}
+                    {job.parse?({resource_wait:'等待解析资源',preview_ready:'解析预览已就绪',needs_review:'解析需要核对',ready:'索引已就绪',cancelled:'已取消'} as Record<string,string>)[job.parse.state]??LABELS[job.status]:LABELS[job.status]}
                   </span>
                   {duplicates.includes(job.jobId) && <p className="dim">已复用相同内容的文档。</p>}
-                  {job.status === 'COMPLETED' && job.ingest !== null && (
+                  {job.parse&&<button type="button" className="link-btn" onClick={()=>setParseDocument(job.documentId)}>查看解析与分块</button>}
+                  {job.parse?.message&&<p className="dim">{job.parse.message}</p>}
+                  {job.status === 'COMPLETED' && (!job.parse||job.parse.state==='ready') && job.ingest !== null && (
                     <p className="dim">已索引 {job.ingest.chunkCount} 个片段。
                       {job.ingest.embeddedChunkCount < job.ingest.chunkCount && ' 语义向量未覆盖全部片段，仍可使用关键词检索。'}
                     </p>
@@ -247,7 +234,7 @@ function UploadQueue({ children, enabled }: { children: ReactNode; enabled: bool
                     <>
                       <p>{job.error}</p>
                       <div className="document-job-actions">
-                        <button type="button" className="link-btn" onClick={() => void retryJob(job)}>重试解析</button>
+                        {!['cancelled','superseded'].includes(job.parse?.state??'')&&<button type="button" className="link-btn" onClick={() => void retryJob(job)}>重试处理</button>}
                       </div>
                       {retryErrors[job.jobId] && <p role="alert">{retryErrors[job.jobId]}</p>}
                     </>
@@ -255,15 +242,10 @@ function UploadQueue({ children, enabled }: { children: ReactNode; enabled: bool
                 </li>
               ))}
             </ul>
-          </Modal>
-          {message !== '' && !panel && (
-            <div className="document-jobs-notice">
-              <span role="status">{message}</span>
-              <button type="button" className="link-btn" aria-label="关闭任务提示" onClick={() => setMessage('')}>关闭</button>
-            </div>
-          )}
-        </>
-      )}
-    </Context.Provider>
-  );
+  </div> : <p className="dim">当前账号没有文档上传权限；可查看检索索引与模型任务。</p>;
+  return <Context.Provider value={{enqueue, documentListRevision, refreshDocuments: refresh, queuePanel, pendingCount}}>
+    {children}
+    {parseDocument&&<DocumentParsePanel sourceId={parseDocument} onClose={()=>setParseDocument(undefined)} onConfirmed={refresh}/>}
+    {message !== '' && <div className="document-jobs-notice"><span role="status">{message}</span><Link to="/tasks?tab=upload" onClick={()=>setMessage('')}>查看任务</Link><button type="button" className="link-btn" aria-label="关闭任务提示" onClick={()=>setMessage('')}>关闭</button></div>}
+  </Context.Provider>;
 }

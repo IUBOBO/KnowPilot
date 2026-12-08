@@ -1,3 +1,4 @@
+import {ActionMenu,Button} from '../components/ui/controls.tsx';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -250,9 +251,8 @@ export function PatentsPage() {
                     </div>
                     <div className="patent-card-actions">
                       <span className={`patent-stage ${stage.tone}`}>{stage.label}</span>
-                      {(recordedByMe || canWriteAll) && <button type="button" className="patent-edit" onClick={() => setEditing(p)} aria-label={`编辑专利「${p.name}」`}>编辑</button>}
-                      {(recordedByMe || can('ledger.delete.all')) && <button type="button" className="sub-record-delete"
-                        aria-label={`删除专利「${p.name}」`} onClick={() => setDeleteTarget({ id: p.id, title: p.name })}>删除</button>}
+                      {(recordedByMe || canWriteAll) && <Button size="small" onClick={() => setEditing(p)} aria-label={`编辑专利「${p.name}」`}>编辑</Button>}
+                      {(recordedByMe || can('ledger.delete.all')) && <ActionMenu compact ariaLabel={'专利更多操作：'+p.name} items={[{label:'删除专利',danger:true,onSelect:()=>setDeleteTarget({id:p.id,title:p.name})}]}/>}
                     </div>
                   </div>
 

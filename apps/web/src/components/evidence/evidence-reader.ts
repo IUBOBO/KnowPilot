@@ -2,6 +2,8 @@ import {
   RETRIEVAL_RECORD_TYPES,
   citationEvidenceRequest,
   sameEvidenceLocator,
+  sourceRefKey,
+  type SourceRefV2,
   type Citation,
   type ChunkContextResponse,
   type DocumentEvidenceLocator,
@@ -10,9 +12,12 @@ import {
   type RecordRetrievalHit,
   type RetrievalResponseV1,
 } from '@knowpilot/shared';
-import { apiGet } from '../../api.ts';
+import { apiGet, apiPost } from '../../api.ts';
+import {exactQuoteRange} from './highlight-text.tsx';
 
 interface EvidenceReaderSource {
+  title?: string;
+  locationLabel?: string;
   request: EvidenceOpenRequest;
   recordHref?: string;
   sourcePath?: string;
@@ -29,9 +34,12 @@ export function answerEvidenceSources(
   return citations.flatMap((citation) => {
     const request = citationEvidenceRequest(runId, citation);
     if (request === null) return [];
-    if (citation.sourceType === 'document') return [{ request, quote: citation.quote ?? citation.excerpt }];
+    const title=citation.sourceType==='document'?citation.documentTitle:citation.sourceType==='knowledge'?citation.title:citation.recordTitle;
+    const page=citation.sourceType==='document'?citation.page:citation.sourceType==='knowledge'&&citation.source.kind==='document'?citation.source.locator.page:null;
+    const locationLabel=page?`第 ${page} 页`:`依据 ${citation.id}`;
+    if (citation.sourceType !== 'record') return [{ request, title, locationLabel, quote: citation.quote ?? citation.excerpt }];
     const recordHref = citation.sourceType === 'record' ? recordLink?.(citation) : undefined;
-    return recordHref === undefined ? [{ request }] : [{ request, recordHref }];
+    return recordHref === undefined ? [{ request, title, locationLabel }] : [{ request, title, locationLabel, recordHref }];
   });
 }
 
@@ -51,7 +59,7 @@ function exactRecordPath(locator: RecordEvidenceLocator): string | undefined {
 
 export function supportsEvidence(request: EvidenceOpenRequest): boolean {
   const locator = request.locator;
-  if (locator.kind === 'document') return true;
+  if (locator.kind === 'document' || locator.kind === 'knowledge') return true;
   return exactRecordPath(locator) !== undefined || RETRIEVAL_RECORD_TYPES.some((type) => type === locator.recordType);
 }
 
@@ -67,12 +75,13 @@ export function resolveEvidenceSource(sources: EvidenceReaderSources, request: E
 
 type SourceVersion = 'matched' | 'changed' | 'unknown';
 export type LoadedEvidence =
+  | { kind: 'knowledge'; source: SourceRefV2; title: string; body: string; metadata: Record<string, unknown>; highlight: readonly [number, number] | null }
   | { kind: 'document'; context: ChunkContextResponse; version: SourceVersion; highlight: readonly [number, number] | null }
   | { kind: 'record'; hit: RecordRetrievalHit; version: SourceVersion }
   | { kind: 'unavailable' };
 
 function compareVersion(expected: string, current: string | undefined): SourceVersion {
-  if (!current) return 'unknown';
+  if (!expected||!current) return 'unknown';
   return current === expected ? 'matched' : 'changed';
 }
 
@@ -88,10 +97,7 @@ function loadDocument(locator: DocumentEvidenceLocator, source: EvidenceReaderSo
       const version = compareVersion(locator.sourceVersion, currentVersion);
       if (source.requireMatchingVersion && version !== 'matched') return { kind: 'unavailable' };
       const text = context.chunk.text;
-      const start = version === 'matched' && quote?.trim() ? text.indexOf(quote) : -1;
-      const highlight = quote !== undefined && start >= 0 && text.indexOf(quote, start + 1) === -1
-        ? [start, start + quote.length] as const
-        : null;
+      const highlight=version==='matched'?exactQuoteRange(text,quote):null;
       return { kind: 'document', context, version, highlight };
     });
 }
@@ -99,6 +105,16 @@ function loadDocument(locator: DocumentEvidenceLocator, source: EvidenceReaderSo
 export async function loadEvidence(source: EvidenceReaderSource, signal: AbortSignal): Promise<LoadedEvidence> {
   const { locator } = source.request;
   try {
+    if (locator.kind === 'knowledge') {
+      if(source.request.evidenceReference){
+        const read=await apiPost<{source:SourceRefV2;title:string;body:string;metadata:Record<string,unknown>}>('/api/v3/evidence/resolve',{version:3,source:locator.source,quote:source.quote??'',...(source.request.evidenceReference.historical?{history:true,...source.request.citation}:{})},signal);
+        return {kind:'knowledge',...read,highlight:exactQuoteRange(read.body,source.quote)};
+      }
+      const read = await apiPost<{ source: SourceRefV2; title: string; body: string; metadata: Record<string, unknown> }>(
+        '/api/v2/sources/read', { version: 2, source: locator.source }, signal);
+      if (locator.sourceVersion !== locator.source.revision || sourceRefKey(read.source) !== sourceRefKey(locator.source)) return { kind: 'unavailable' };
+      return { kind: 'knowledge', ...read, highlight: exactQuoteRange(read.body, source.quote) };
+    }
     if (locator.kind === 'document') return await loadDocument(locator, source, signal);
     if (!supportsEvidence(source.request)) return { kind: 'unavailable' };
 

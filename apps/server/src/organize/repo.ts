@@ -31,8 +31,8 @@ export interface InsertPlanInput {
   createdBy: string | null;
 }
 
-export function insertPlan(db: Db, row: InsertPlanInput): void {
-  db.prepare(
+export async function insertPlan(db: Db, row: InsertPlanInput): Promise<void> {
+  (await db.prepare(
     `INSERT INTO organize_plans
        (id, asset_id, dataset_dir, summary, rules_json, status, planned_moves,
         moved, failed_count, note, created_by, created_at, executed_at)
@@ -48,7 +48,7 @@ export function insertPlan(db: Db, row: InsertPlanInput): void {
     row.note,
     row.createdBy,
     row.createdAt,
-  );
+  ));
 }
 
 /**
@@ -58,7 +58,7 @@ export function insertPlan(db: Db, row: InsertPlanInput): void {
  * "部分成功"。把它写成 `failed` 会抹掉"其实移动了 87 个"这件事，
  * 而用户下一步要做的判断（"我该不该重跑"）恰恰依赖这个数。
  */
-export function setPlanResult(
+export async function setPlanResult(
   db: Db,
   id: string,
   row: {
@@ -68,12 +68,12 @@ export function setPlanResult(
     note: string | null;
     executedAt: string;
   },
-): void {
-  db.prepare(
+): Promise<void> {
+  (await db.prepare(
     `UPDATE organize_plans
         SET status = ?, moved = ?, failed_count = ?, note = ?, executed_at = ?
       WHERE id = ?`,
-  ).run(row.status, row.moved, row.failedCount, row.note, row.executedAt, id);
+  ).run(row.status, row.moved, row.failedCount, row.note, row.executedAt, id));
 }
 
 export interface InsertActionInput {
@@ -98,8 +98,8 @@ export interface InsertActionInput {
   undoOf: string | null;
 }
 
-export function insertAction(db: Db, row: InsertActionInput): void {
-  db.prepare(
+export async function insertAction(db: Db, row: InsertActionInput): Promise<void> {
+  (await db.prepare(
     `INSERT INTO organize_actions
        (id, plan_id, ord, action, from_path, to_path, status, reason, created_at,
         size, mtime_ms, phase, undo_of)
@@ -118,7 +118,7 @@ export function insertAction(db: Db, row: InsertActionInput): void {
     row.mtimeMs,
     row.phase,
     row.undoOf,
-  );
+  ));
 }
 
 interface PlanRow {
@@ -151,8 +151,8 @@ interface PlanRow {
  * 老计划（v21 之前执行）没有指纹，虽然状态也是 executed，但不能撤销 ——
  * 界面不该靠"状态是 executed"去猜，判据只有这一处。
  */
-export function listPlans(db: Db, assetId: string, limit: number): readonly OrganizePlanSummary[] {
-  const rows = db
+export async function listPlans(db: Db, assetId: string, limit: number): Promise<readonly OrganizePlanSummary[]> {
+  const rows = (await db
     .prepare(
       `SELECT p.id, p.summary, p.status, p.planned_moves, p.moved, p.failed_count,
               p.note, p.created_at, p.executed_at, p.undone_at,
@@ -169,7 +169,7 @@ export function listPlans(db: Db, assetId: string, limit: number): readonly Orga
         ORDER BY p.created_at DESC
         LIMIT ?`,
     )
-    .all(assetId, limit);
+    .all(assetId, limit));
 
   return (rows as unknown as PlanRow[]).map((r) => {
     const doneMoves = Number(r.done_moves);
@@ -215,18 +215,18 @@ function undoBlockedReason(
 }
 
 /** 撤销前读计划：归属（asset）与状态必须一起核对。 */
-export function getPlanForUndo(
+export async function getPlanForUndo(
   db: Db,
   assetId: string,
   planId: string,
-): { id: string; status: string; datasetDir: string; undoneAt: string | null } | null {
-  const row = db
+): Promise<{ id: string; status: string; datasetDir: string; undoneAt: string | null } | null> {
+  const row = (await db
     .prepare(
       `SELECT id, status, dataset_dir, undone_at
          FROM organize_plans
         WHERE id = ? AND asset_id = ?`,
     )
-    .get(planId, assetId) as
+    .get(planId, assetId)) as
     | { id: string; status: string; dataset_dir: string; undone_at: string | null }
     | undefined;
   if (row === undefined) return null;
@@ -248,8 +248,8 @@ export interface UndoActionRow {
  * 如果先撤前面的、再撤后面的，原位置的占用关系会短暂地变复杂。倒着撤回去，
  * 每一步的原位置都恰好是上一步腾出来的那个。
  */
-export function listUndoActions(db: Db, planId: string): readonly UndoActionRow[] {
-  const rows = db
+export async function listUndoActions(db: Db, planId: string): Promise<readonly UndoActionRow[]> {
+  const rows = (await db
     .prepare(
       `SELECT a.id, a.from_path, a.to_path, a.size, a.mtime_ms
          FROM organize_actions a
@@ -260,7 +260,7 @@ export function listUndoActions(db: Db, planId: string): readonly UndoActionRow[
                    AND u.undo_of = a.id AND u.status = 'done')
         ORDER BY a.ord DESC`,
     )
-    .all(planId);
+    .all(planId));
   return (rows as unknown as {
     id: string;
     from_path: string | null;
@@ -277,7 +277,7 @@ export function listUndoActions(db: Db, planId: string): readonly UndoActionRow[
 }
 
 /** 回写撤销结果。原执行的 moved / failed_count / note 一个字不动。 */
-export function setUndoResult(
+export async function setUndoResult(
   db: Db,
   id: string,
   row: {
@@ -288,11 +288,11 @@ export function setUndoResult(
     failedCount: number;
     note: string | null;
   },
-): void {
-  db.prepare(
+): Promise<void> {
+  (await db.prepare(
     `UPDATE organize_plans
         SET status = 'undone', undone_at = ?, undone_by = ?,
             undo_moved = ?, undo_skipped = ?, undo_failed = ?, undo_note = ?
       WHERE id = ?`,
-  ).run(row.undoneAt, row.undoneBy, row.moved, row.skipped, row.failedCount, row.note, id);
+  ).run(row.undoneAt, row.undoneBy, row.moved, row.skipped, row.failedCount, row.note, id));
 }

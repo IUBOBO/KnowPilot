@@ -65,8 +65,8 @@ function toRule(row: RuleRow): PatrolRule {
  * 规则表里理论上可能有词表之外的档（历史遗留），那样重排会把它悄悄丢掉。
  * 这里用 CASE 兜底到 99，认不出的档排在最后但**不会被吞掉**。
  */
-export function listRules(db: Db): PatrolRule[] {
-  const rows = db
+export async function listRules(db: Db): Promise<PatrolRule[]> {
+  const rows = (await db
     .prepare(
       `SELECT ${RULE_COLUMNS} ${RULE_FROM}
        ORDER BY CASE r.status
@@ -76,7 +76,7 @@ export function listRules(db: Db): PatrolRule[] {
          WHEN 'accepted_pending' THEN 3
          ELSE 99 END`,
     )
-    .all() as unknown as RuleRow[];
+    .all()) as unknown as RuleRow[];
   return rows.map(toRule);
 }
 
@@ -90,19 +90,19 @@ export function listRules(db: Db): PatrolRule[] {
  * 状态本身不可改（它是主键，也是分档的判据）：要停用某一档就把 enabled 置 0，
  * 而不是把它的键改掉 —— 后者会让历史上的待办失去对应的规则。
  */
-export function updateRule(
+export async function updateRule(
   db: Db,
   status: PatrolSubjectStatus,
   patch: { thresholdDays?: number; enabled?: boolean },
   actorId: string,
   now: string,
-): PatrolRule | null {
-  const exists = db
+): Promise<PatrolRule | null> {
+  const exists = (await db
     .prepare('SELECT 1 AS x FROM patrol_rules WHERE status = ?')
-    .get(status) as unknown as { x: number } | undefined;
+    .get(status)) as unknown as { x: number } | undefined;
   if (exists === undefined) return null;
 
-  db.prepare(
+  (await db.prepare(
     `UPDATE patrol_rules
         SET threshold_days = COALESCE(?, threshold_days),
             enabled        = COALESCE(?, enabled),
@@ -115,14 +115,14 @@ export function updateRule(
     now,
     actorId,
     status,
-  );
-  return getRule(db, status);
+  ));
+  return (await getRule(db, status));
 }
 
-function getRule(db: Db, status: string): PatrolRule | null {
-  const row = db
+async function getRule(db: Db, status: string): Promise<PatrolRule | null> {
+  const row = (await db
     .prepare(`SELECT ${RULE_COLUMNS} ${RULE_FROM} WHERE r.status = ?`)
-    .get(status) as unknown as RuleRow | undefined;
+    .get(status)) as unknown as RuleRow | undefined;
   return row === undefined ? null : toRule(row);
 }
 
@@ -203,10 +203,10 @@ function toTask(row: TaskRow): PatrolTask {
   };
 }
 
-function loadTask(db: Db, id: string): PatrolTask | null {
-  const row = db
+async function loadTask(db: Db, id: string): Promise<PatrolTask | null> {
+  const row = (await db
     .prepare(`SELECT ${TASK_COLUMNS} ${TASK_FROM} WHERE t.id = ? AND s.deleted_at IS NULL`)
-    .get(id) as unknown as TaskRow | undefined;
+    .get(id)) as unknown as TaskRow | undefined;
   return row === undefined ? null : toTask(row);
 }
 
@@ -216,17 +216,17 @@ function loadTask(db: Db, id: string): PatrolTask | null {
  * 可见性在 WHERE 里收口（同 auth/scope.ts 顶部那条理由：先查再筛会让 LIMIT 变形）。
  * 这里手写谓词而不用 scopePredicate —— 见 PatrolViewer 上方的说明。
  */
-export function listTasks(db: Db, limit: number, viewer: PatrolViewer): PatrolTask[] {
+export async function listTasks(db: Db, limit: number, viewer: PatrolViewer): Promise<PatrolTask[]> {
   const rows = viewer.canManageAll
-    ? (db
+    ? ((await db
         .prepare(`SELECT ${TASK_COLUMNS} ${TASK_FROM} WHERE ${LIVE_TASK_WHERE} ${TASK_ORDER} LIMIT ?`)
-        .all(limit) as unknown as TaskRow[])
-    : (db
+        .all(limit)) as unknown as TaskRow[])
+    : ((await db
         .prepare(
           `SELECT ${TASK_COLUMNS} ${TASK_FROM}
             WHERE t.owner_id = ? AND ${LIVE_TASK_WHERE} ${TASK_ORDER} LIMIT ?`,
         )
-        .all(viewer.userId, limit) as unknown as TaskRow[]);
+        .all(viewer.userId, limit)) as unknown as TaskRow[]);
   return rows.map(toTask);
 }
 
@@ -237,14 +237,14 @@ export function listTasks(db: Db, limit: number, viewer: PatrolViewer): PatrolTa
  *   用户点过忽略之后那条会凭空消失，他会以为自己没点成功、再去点一次。
  *   `resolved` 的确实不必显示 —— 它已经不成立了。
  */
-export function listTasksByOwner(db: Db, ownerId: string, limit: number): PatrolTask[] {
-  const rows = db
+export async function listTasksByOwner(db: Db, ownerId: string, limit: number): Promise<PatrolTask[]> {
+  const rows = (await db
     .prepare(
       `SELECT ${TASK_COLUMNS} ${TASK_FROM}
         WHERE t.owner_id = ? AND ${LIVE_TASK_WHERE}
         ${TASK_ORDER} LIMIT ?`,
     )
-    .all(ownerId, limit) as unknown as TaskRow[];
+    .all(ownerId, limit)) as unknown as TaskRow[];
   return rows.map(toTask);
 }
 
@@ -258,16 +258,16 @@ export function listTasksByOwner(db: Db, ownerId: string, limit: number): Patrol
  * 已经 dismissed 的**再点一次是幂等的**（返回它原样）—— 界面上的双击、重试都会走到这里，
  * 报错只会让人以为哪里坏了。
  */
-export function dismissTask(
+export async function dismissTask(
   db: Db,
   taskId: string,
   viewer: PatrolViewer,
   reason: string | null,
   now: string,
-): PatrolTask | null {
-  const row = db
+): Promise<PatrolTask | null> {
+  const row = (await db
     .prepare('SELECT owner_id, status FROM patrol_tasks WHERE id = ?')
-    .get(taskId) as unknown as { owner_id: string | null; status: string } | undefined;
+    .get(taskId)) as unknown as { owner_id: string | null; status: string } | undefined;
   if (row === undefined) return null;
   if (row.status === 'resolved') return null;
 
@@ -275,13 +275,13 @@ export function dismissTask(
   if (!visible) return null;
 
   if (row.status === 'open') {
-    db.prepare(
+    (await db.prepare(
       `UPDATE patrol_tasks
           SET status = 'dismissed', dismissed_by = ?, dismissed_at = ?, dismiss_reason = ?
         WHERE id = ?`,
-    ).run(viewer.userId, now, reason, taskId);
+    ).run(viewer.userId, now, reason, taskId));
   }
-  return loadTask(db, taskId);
+  return (await loadTask(db, taskId));
 }
 
 // ── 巡检引擎（scan.ts）用的读写原语 ─────────────────────────────
@@ -302,10 +302,10 @@ export interface PatrolSubmissionInput {
  *   加档位时必漏一处。单实验室的台账是几十到几百行，全量取出来在 JS 里筛，
  *   换来的是一条判据、一个真相。
  */
-export function listPatrolSubmissionInputs(db: Db): PatrolSubmissionInput[] {
-  const rows = db
+export async function listPatrolSubmissionInputs(db: Db): Promise<PatrolSubmissionInput[]> {
+  const rows = (await db
     .prepare('SELECT id, user_id, status, updated_at FROM submissions WHERE deleted_at IS NULL')
-    .all() as unknown as { id: string; user_id: string | null; status: string; updated_at: string }[];
+    .all()) as unknown as { id: string; user_id: string | null; status: string; updated_at: string }[];
   return rows.map((r) => ({ id: r.id, userId: r.user_id, status: r.status, updatedAt: r.updated_at }));
 }
 
@@ -317,13 +317,13 @@ export interface LiveTask {
   observedUpdatedAt: string;
 }
 
-export function listLiveTasks(db: Db): LiveTask[] {
-  const rows = db
+export async function listLiveTasks(db: Db): Promise<LiveTask[]> {
+  const rows = (await db
     .prepare(
       `SELECT t.id, t.target_id, t.status, t.observed_updated_at
          ${TASK_FROM} WHERE ${LIVE_TASK_WHERE}`,
     )
-    .all() as unknown as {
+    .all()) as unknown as {
     id: string;
     target_id: string;
     status: 'open' | 'dismissed';
@@ -344,7 +344,7 @@ export function listLiveTasks(db: Db): LiveTask[] {
  * 数据库上的局部唯一索引 `idx_patrol_tasks_live` 会直接拒绝插入 ——
  * 那是一个**响亮**的失败，好过悄悄堆出一串重复待办。
  */
-export function insertPatrolTask(
+export async function insertPatrolTask(
   db: Db,
   input: {
     targetId: string;
@@ -354,8 +354,8 @@ export function insertPatrolTask(
     observedUpdatedAt: string;
   },
   now: string,
-): void {
-  db.prepare(
+): Promise<void> {
+  (await db.prepare(
     `INSERT INTO patrol_tasks
        (id, target_type, target_id, owner_id, status, threshold_days, overdue_days,
         observed_updated_at, created_at, notified_at)
@@ -369,22 +369,22 @@ export function insertPatrolTask(
     input.observedUpdatedAt,
     now,
     now,
-  );
+  ));
 }
 
 /** 消解一条待办：不再超期了，或它的投稿已经换了一版（旧版本被新版本取代）。 */
-export function resolvePatrolTask(db: Db, id: string, now: string): void {
-  db.prepare(
+export async function resolvePatrolTask(db: Db, id: string, now: string): Promise<void> {
+  (await db.prepare(
     `UPDATE patrol_tasks SET status = 'resolved', resolved_at = ?
       WHERE id = ? AND status IN ('open','dismissed')`,
-  ).run(now, id);
+  ).run(now, id));
 }
 
 /** 库里挂了多少条 open 待办。巡检结果里的 `stillOpen`。 */
-export function countOpenTasks(db: Db): number {
-  const row = db
+export async function countOpenTasks(db: Db): Promise<number> {
+  const row = (await db
     .prepare(`SELECT COUNT(*) AS n FROM patrol_tasks WHERE status = 'open'`)
-    .get() as unknown as { n: number };
+    .get()) as unknown as { n: number };
   return row.n;
 }
 
@@ -394,7 +394,7 @@ export function countOpenTasks(db: Db): number {
  * 只回答"配了没有"，不返回行内容 —— 管理端这一版只读展示，
  * 界面据此写"未设配额（只记录不阻断）"而不是显示一个会被读成"配额 0"的数字。
  */
-export function countUserQuotas(db: Db): number {
-  const row = db.prepare('SELECT COUNT(*) AS n FROM user_quotas').get() as unknown as { n: number };
+export async function countUserQuotas(db: Db): Promise<number> {
+  const row = (await db.prepare('SELECT COUNT(*) AS n FROM user_quotas').get()) as unknown as { n: number };
   return row.n;
 }

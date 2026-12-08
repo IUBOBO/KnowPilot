@@ -20,7 +20,7 @@ for (const role of ['admin','mentor','member']) db.prepare('INSERT INTO users(id
 for (const [id,status] of [['bad1','failed'],['bad2','failed'],['good','ready']]) db.prepare("INSERT INTO documents(id,material,title,content_hash,status,created_at) VALUES(?,'paper',?,?,?,?)").run(id,'样例资料'+id,id,status,t);
 for (const [run,rating] of [['issue','down'],['resolved','down'],['ok','up']]) db.prepare("INSERT INTO answer_feedback(run_id,user_id,rating,created_at,updated_at) VALUES(?,'member',?,?,?)").run(run,rating,t,t);
 db.prepare("INSERT INTO feedback_reviews(run_id,feedback_updated_at,reviewed_by,reviewed_at) VALUES('resolved',?,'admin',?)").run(t,t);
-const api=serve({hostname:'127.0.0.1',port:0,fetch:createApp({...d,schemaVersion:migration.toVersion,startedAt:Date.now()}).fetch});
+const api=serve({hostname:'127.0.0.1',port:0,fetch:(await createApp({...d,schemaVersion:migration.toVersion,startedAt:Date.now()})).fetch});
 if(!api.listening) await once(api,'listening');
 const target='http://127.0.0.1:'+api.address().port, {chromium}=await import(pathToFileURL(resolve(process.env.KP_UI_PLAYWRIGHT)).href);
 const web=await preview({root:fileURLToPath(new URL('../',import.meta.url)),...(process.env.GROWTH_WEB_DIST && {build:{outDir:process.env.GROWTH_WEB_DIST}}),preview:{host:'127.0.0.1',port:0,proxy:{'/api':target,'/health':target}}});
@@ -28,7 +28,7 @@ const origin='http://127.0.0.1:'+web.httpServer.address().port;
 const browser=await chromium.launch({headless:true,executablePath:process.env.KP_UI_BROWSER});
 async function access(role) {
   const ctx=await browser.newContext({baseURL:origin,reducedMotion:'reduce'});
-  const {token}=createSession(db,{userId:role,now:new Date(),idleDays:1,maxDays:1,ip:null,userAgent:null});
+  const {token}=await createSession(db,{userId:role,now:new Date(),idleDays:1,maxDays:1,ip:null,userAgent:null});
   await ctx.addCookies([{name:SESSION_COOKIE,value:token,url:origin,httpOnly:true}]);
   const p=await ctx.newPage();
   p.setDefaultTimeout(8000);
@@ -50,7 +50,7 @@ try {
   await p.screenshot({path:join(shots,'admin-attention.png')});
   await docs.click();
   await p.getByText('2 份失败材料').waitFor();
-  const listed=p.locator('main table');
+  const listed=p.getByRole('dialog').getByRole('table');
   await listed.getByText('样例资料bad1',{exact:true}).first().waitFor();
   await listed.getByText('样例资料bad2',{exact:true}).first().waitFor();
   assert.equal(await listed.getByText('样例资料good',{exact:true}).count(),0);
@@ -122,22 +122,23 @@ try {
   const jobs=()=>up.waitForResponse(r=>r.url().endsWith('/api/v1/document-ingest-jobs'));
   up.on('request',r=>{if(r.url().endsWith('/api/v1/document-ingest-jobs'))requests++;});
   await Promise.all([jobs(),up.goto('/')]);
-  await up.getByRole('button',{name:'后台任务',exact:true}).waitFor();
+  const taskCenter=up.getByRole('link',{name:'任务中心',exact:true});
+  await taskCenter.waitFor();
   const initial=requests;
   await up.clock.runFor(25000);
   assert.equal(requests,initial);
-  await Promise.all([jobs(),up.getByRole('button',{name:'后台任务',exact:true}).click()]);
+  await Promise.all([jobs(),taskCenter.click()]);
   const opened=requests;
   await up.clock.runFor(25000);
   assert.equal(requests,opened);
-  await up.getByRole('dialog').getByRole('button',{name:'关闭',exact:true}).last().click();
+  await up.goBack();
   // A second tab posts to the real upload endpoint while the first tab is idle.
   const second=await up.context().newPage();
   const res=await second.request.post('/api/v1/documents',{multipart:{material:'paper',consentConfirmed:'true',file:{name:'跨标签上传.txt',mimeType:'text/plain',buffer:Buffer.from('合成上传内容')}}});
   assert(res.ok(),await res.text());
   await Promise.all([jobs(),up.evaluate(()=>window.dispatchEvent(new Event('focus')))]);
-  await up.getByRole('button',{name:'后台任务',exact:true}).click();
-  await up.getByRole('dialog').getByText('跨标签上传.txt',{exact:true}).waitFor();
+  await taskCenter.click();
+  await up.getByText('跨标签上传.txt',{exact:true}).first().waitFor();
   const active=requests;
   await Promise.all([jobs(),up.clock.runFor(2000)]);
   assert(requests>active);

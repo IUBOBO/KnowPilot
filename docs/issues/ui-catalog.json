@@ -1,0 +1,99 @@
+{
+  "parent": 166,
+  "plan": "docs/plans/UI-REFRESH.md",
+  "approvedAt": "2026-12-07",
+  "branch": "codex/ui-workspace-refresh",
+  "status": "local_ready_awaiting_ui_review",
+  "items": [
+    {
+      "id": "UI-00",
+      "issue": 181,
+      "url": "https://github.com/IUBOBO/KnowPilot/issues/181",
+      "dependsOn": [],
+      "status": "local_ready",
+      "scope": "核对路由、权限和旧操作；保留已有未提交内容，建立独立本地工作分支及源码/配置备份。",
+      "acceptance": "58条路由登记；旧操作均有新入口；备份逐文件SHA校验；不改真实业务数据。"
+    },
+    {
+      "id": "UI-01",
+      "issue": 182,
+      "url": "https://github.com/IUBOBO/KnowPilot/issues/182",
+      "dependsOn": [
+        "UI-00"
+      ],
+      "status": "local_ready",
+      "scope": "统一字号、空间、按钮与菜单；重组导航；消息改按需抽屉，保留搜索和任务。",
+      "acceptance": "主要控件清晰；菜单键盘可用；导航权限和旧链接保留；明暗主题/减少动效可用。"
+    },
+    {
+      "id": "UI-02",
+      "issue": 183,
+      "url": "https://github.com/IUBOBO/KnowPilot/issues/183",
+      "dependsOn": [
+        "UI-01"
+      ],
+      "status": "local_ready",
+      "scope": "合并文档管理及目录/共享视图，迁入上传、批处理、失败重试、解析、版本、授权能力。",
+      "acceptance": "所有类型有导入入口；标题阅读/提问/更多清晰；旧文档独有功能可实际操作。"
+    },
+    {
+      "id": "UI-03",
+      "issue": 184,
+      "url": "https://github.com/IUBOBO/KnowPilot/issues/184",
+      "dependsOn": [
+        "UI-02"
+      ],
+      "status": "local_ready",
+      "scope": "回答常驻复制/保存笔记/更多；重组阅读器；统一历史；保留顶部输入及左侧计时。",
+      "acceptance": "完整文本定位高亮；旧引用/历史可读；重要缺口提示保留；菜单/悬停不触发模型或写入。"
+    },
+    {
+      "id": "UI-04",
+      "issue": 185,
+      "url": "https://github.com/IUBOBO/KnowPilot/issues/185",
+      "dependsOn": [
+        "UI-03"
+      ],
+      "status": "local_ready",
+      "scope": "整理生成、编辑、提案对比、审核、笔记新建/追加动作，复用公共控件。",
+      "acceptance": "按权限和状态显示主操作；草稿不自动发布；笔记默认私有；来源/历史保留。"
+    },
+    {
+      "id": "UI-05",
+      "issue": 186,
+      "url": "https://github.com/IUBOBO/KnowPilot/issues/186",
+      "dependsOn": [
+        "UI-01"
+      ],
+      "status": "local_ready",
+      "scope": "覆盖概览、成长、科研待办/组会、投稿/期刊、人员/成果、导入和数据集。",
+      "acceptance": "各主模板桌面/窄屏可用；查询/行操作统一；删除与整理等原确认流程保留。"
+    },
+    {
+      "id": "UI-06",
+      "issue": 187,
+      "url": "https://github.com/IUBOBO/KnowPilot/issues/187",
+      "dependsOn": [
+        "UI-01"
+      ],
+      "status": "local_ready",
+      "scope": "覆盖权限账号、用量预算、巡检、反馈、运行记录、配置、QQ、搜索、任务和登录。",
+      "acceptance": "主操作和状态清晰；角色权限不扩大；导航、设置和旧入口均可达。"
+    },
+    {
+      "id": "UI-07",
+      "issue": 188,
+      "url": "https://github.com/IUBOBO/KnowPilot/issues/188",
+      "dependsOn": [
+        "UI-02",
+        "UI-03",
+        "UI-04",
+        "UI-05",
+        "UI-06"
+      ],
+      "status": "local_ready",
+      "scope": "完成受影响Web检查、针对性浏览器用例、全路由模板和核心五档宽度截图。",
+      "acceptance": "Web类型检查/构建；权限、历史、引用、键盘及减少动效关键场景通过；截图/功能映射/限制如实登记。"
+    }
+  ]
+}

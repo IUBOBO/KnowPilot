@@ -26,10 +26,20 @@ export function formatElapsed(ms: number): string {
 export function LiveElapsedTime({ startedAt }: { startedAt: number }) {
   const [now, setNow] = useState(() => performance.now());
   useEffect(() => {
-    const id = window.setInterval(() => setNow(performance.now()), 30);
+    const id = window.setInterval(() => setNow(performance.now()), 250);
     return () => window.clearInterval(id);
   }, []);
   return formatElapsed(Math.max(0, now - startedAt));
+}
+
+function QueryTiming({process, elapsedMs, retrievalMs, runningSince}: AskProcessProps) {
+  const durations = process?.steps.filter(step => step.phase === 'retrieval' && step.state !== 'skipped' && step.durationMs !== undefined);
+  const retrieval = retrievalMs ?? (durations?.length ? durations.reduce((total, step) => total + step.durationMs!, 0) : undefined);
+  return <span className="ask-query-timing" aria-label="本次查询耗时">
+    {retrieval !== undefined && <span>检索 {formatElapsed(retrieval)}</span>}
+    {runningSince !== undefined ? <span>已用时 <LiveElapsedTime startedAt={runningSince}/></span>
+      : elapsedMs !== undefined && <span>总用时 {formatElapsed(elapsedMs)}</span>}
+  </span>;
 }
 
 const PHASE_LABEL: Record<AskProcessPhase, string> = {
@@ -68,27 +78,37 @@ export function activityLabel(event: AskStatusEvent): string {
 
 export interface AskProcessProps {
   steps: readonly TimelineStep[];
-  elapsedMs?: number;
+  elapsedMs?: number | undefined;
+  retrievalMs?: number | undefined;
   runningSince?: number | undefined;
   warnings?: readonly string[];
   process?: AskProcessV1 | undefined;
   endState?: 'cancelled' | 'failed' | undefined;
   showUnavailable?: boolean;
+  expanded?:boolean;
 }
 
-export function QueryDetails({ process, steps, elapsedMs, runningSince, warnings = [], endState, showUnavailable }: AskProcessProps) {
+export function ResearchProgress({process}:{process:AskProcessV1|undefined}){
+  if(!process?.steps.length)return null;
+  const latest=new Map(process.steps.map(step=>[step.phase,step]));
+  const states={running:'进行中',done:'已完成',failed:'失败',interrupted:'已中断',skipped:'未执行'};
+  return <ol className="research-progress-steps" aria-label="研究执行步骤">{[...latest.values()].toSorted((a,b)=>a.order-b.order).slice(-4).map(step=><li key={step.phase} className={step.state}><span aria-hidden="true">{step.state==='done'?'✓':step.state==='running'?'●':'○'}</span><span>{processLabel(step)}<small>{states[step.state]}</small></span></li>)}</ol>;
+}
+
+export function QueryDetails(props: AskProcessProps) {
+  const { process, steps, runningSince, warnings = [], endState, showUnavailable, expanded=false } = props;
+  const timing = <QueryTiming {...props}/>;
   if (process?.version !== 1 || !Array.isArray(process.steps) || !process.counts) {
     if (steps.length === 0) {
-      return showUnavailable || warnings.length > 0 ? (
-        <>
-          {showUnavailable && <p className="ask-query-details dim">查询过程不可用（此历史回答未保存执行事件）。</p>}
-          <AskWarningNotice warnings={warnings} />
-        </>
-      ) : null;
+      return <details className="ask-query-details" open={expanded || undefined}>
+        <summary>查询过程 {timing}</summary>
+        <p className="dim">{showUnavailable ? '此历史回答未保存执行事件。' : endState ? '没有更多执行记录。' : '等待查询进度…'}</p>
+        <AskWarningNotice warnings={warnings}/>
+      </details>;
     }
     return (
-      <details className="ask-query-details">
-        <summary>查询过程</summary>
+      <details className="ask-query-details" open={expanded||undefined}>
+        <summary>查询过程 {timing}</summary>
         <ol className="ask-query-steps">
           {steps.map((step, index) => (
             <li key={step.stepId ?? index}>
@@ -109,13 +129,13 @@ export function QueryDetails({ process, steps, elapsedMs, runningSince, warnings
   const candidateCount = counts.candidates ??
     (process.steps.some((step: AskProcessStep) => step.phase === 'retrieval' && step.state !== 'skipped') ? '未观察到' : '检索未执行');
   const summary = [
-    counts.documents === undefined ? undefined : `${counts.documents} 份文档`,
+    counts.documents === undefined ? undefined : `${counts.documents} 份资料`,
     counts.pooled === undefined ? undefined : `${counts.pooled} 条证据`,
-    elapsedMs === undefined ? undefined : formatElapsed(elapsedMs),
+
   ].filter((part) => part !== undefined);
   return (
-    <details className="ask-query-details">
-      <summary>查询过程{summary.length > 0 && ` · ${summary.join(' · ')}`}</summary>
+    <details className="ask-query-details" open={expanded||undefined}>
+      <summary>查询过程{summary.length > 0 && ` · ${summary.join(' · ')}`} {timing}</summary>
       <p className="ask-query-duration">
         候选（逐次合计）{candidateCount} · 入池 {counts.pooled ?? '未观察到'} ·
         {' '}模型上下文 {counts.modelVisible ?? '未观察到'} · 终稿引用 {counts.citations ?? '未生成'}

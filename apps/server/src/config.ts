@@ -13,9 +13,14 @@ import { fileURLToPath } from 'node:url';
 export interface AppConfig {
   /** Stable root for stored document source paths; defaults to repoRoot for existing installations. */
   documentSourceRoot?: string;
+  /** Private immutable structure store; isolated checks provide a tmp root. */
+  documentArtifactRoot?: string;
+  documentArtifactSourceRoot?:string;
   port: number;
   /** 绝对路径 */
   dbPath: string;
+  /** Server-only PG connection file; DB_PATH remains the stable legacy/Durable anchor. */
+  databaseConfigFile?: string;
   /** 绝对路径 */
   uploadDir: string;
   /** 仓库根目录，便于其它模块做路径锚定 */
@@ -313,7 +318,10 @@ export function loadConfig(): AppConfig {
   return {
     port,
     dbPath: anchor(repoRoot, process.env['DB_PATH'] ?? 'data/knowpilot.db'),
+    ...(trimmed(process.env['DATABASE_CONFIG_FILE']) ? {databaseConfigFile:anchor(repoRoot,process.env['DATABASE_CONFIG_FILE']!)} : {}),
     uploadDir: anchor(repoRoot, process.env['UPLOAD_DIR'] ?? 'data/uploads'),
+    ...(trimmed(process.env['DOCUMENT_ARTIFACT_ROOT']) ? {documentArtifactRoot:anchor(repoRoot,process.env['DOCUMENT_ARTIFACT_ROOT']!)} : {}),
+    ...(trimmed(process.env['DOCUMENT_ARTIFACT_SOURCE_ROOT']) ? {documentArtifactSourceRoot:anchor(repoRoot,process.env['DOCUMENT_ARTIFACT_SOURCE_ROOT']!)} : {}),
     ...(documentSourceRoot === undefined ? {} : {
       documentSourceRoot: anchor(repoRoot, documentSourceRoot),
     }),

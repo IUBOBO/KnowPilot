@@ -1,3 +1,6 @@
+import {SmartWorkspace} from './pages/SmartWorkspace.tsx';
+import {KnowledgeStudio} from './pages/KnowledgeStudio.tsx';
+import {LegacyKnowledgeRoute} from './components/LegacyKnowledgeRoute.tsx';
 /**
  * 路由表。
  *
@@ -17,11 +20,14 @@ import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { ADMIN_ENTRY_PERMISSIONS, RequireAnyPermission, RequireAuth, RequirePermission } from './auth.tsx';
 import { Layout } from './Layout.tsx';
 import { DocumentUploads } from './components/DocumentUploads.tsx';
+import {KnowledgeLibrary} from './pages/KnowledgeLibrary.tsx';
+import {KnowledgeProcessing} from './pages/KnowledgeProcessing.tsx';
+import {WorkspaceSettings} from './pages/WorkspaceSettings.tsx';
+import {QqSettings} from './pages/QqSettings.tsx';
 const AdminFeedbackPage = lazy(() => import('./pages/AdminFeedbackPage.tsx').then((m) => ({ default: m.AdminFeedbackPage })));
 const AdminHomePage = lazy(() => import('./pages/AdminHomePage.tsx').then((m) => ({ default: m.AdminHomePage })));
 const AdminTracePage = lazy(() => import('./pages/AdminTracePage.tsx').then((m) => ({ default: m.AdminTracePage })));
 const AdminTraceDetailPage = lazy(() => import('./pages/AdminTracePage.tsx').then((m) => ({ default: m.AdminTraceDetailPage })));
-const AsksPage = lazy(() => import('./pages/AsksPage.tsx').then((m) => ({ default: m.AsksPage })));
 const ChunkPage = lazy(() => import('./pages/ChunkPage.tsx').then((m) => ({ default: m.ChunkPage })));
 const CodePage = lazy(() => import('./pages/CodePage.tsx').then((m) => ({ default: m.CodePage })));
 const MyMeetingRecordPage = lazy(() => import('./pages/MyMeetingRecordPage.tsx'));
@@ -33,13 +39,10 @@ const MyProgressPage = lazy(() => import('./pages/MyProgressPage.tsx'));
 const ResearchTasksPage = lazy(() => import('./pages/ResearchTasksPage.tsx'));
 const MeetingsPage = lazy(() => import('./pages/MeetingsPage.tsx'));
 const MeetingNotificationsPage = lazy(() => import('./pages/MeetingNotificationsPage.tsx'));
-const DocumentsPage = lazy(() => import('./pages/DocumentsPage.tsx').then((m) => ({ default: m.DocumentsPage })));
 const SearchPage = lazy(() => import('./pages/SearchPage.tsx').then((m) => ({ default: m.SearchPage })));
 const HomePage = lazy(() => import('./pages/HomePage.tsx').then((m) => ({ default: m.HomePage })));
 const JournalsPage = lazy(() => import('./pages/JournalsPage.tsx').then((m) => ({ default: m.JournalsPage })));
-const KnowledgePage = lazy(() => import('./pages/KnowledgePage.tsx').then((m) => ({ default: m.KnowledgePage })));
 const ResearchNotesPage = lazy(() => import('./pages/ResearchNotesPage.tsx').then((m) => ({ default: m.ResearchNotesPage })));
-const KnowledgeReviewPage = lazy(() => import('./pages/KnowledgeReviewPage.tsx').then((m) => ({ default: m.KnowledgeReviewPage })));
 const LoginPage = lazy(() => import('./pages/LoginPage.tsx').then((m) => ({ default: m.LoginPage })));
 const OrganizePage = lazy(() => import('./pages/OrganizePage.tsx').then((m) => ({ default: m.OrganizePage })));
 const AdminUsagePage = lazy(() => import('./pages/AdminUsagePage.tsx').then((m) => ({ default: m.AdminUsagePage })));
@@ -64,16 +67,28 @@ export const router = createBrowserRouter([
       </RequireAuth>
     ),
     children: [
-      { index: true, element: <HomePage /> },
+      { index: true, element: <Navigate to="/workbench" replace/> },
+      { path: 'overview', element: <HomePage /> },
+      { path: 'workbench', element: <SmartWorkspace /> },
+      { path: 'library', element: <KnowledgeLibrary /> },
+      { path: 'wiki', element: <LegacyKnowledgeRoute to="/library" params={{kind:'wiki'}}/> },
+      { path: 'faq', element: <LegacyKnowledgeRoute to="/library" params={{kind:'faq'}}/> },
+      { path: 'drafts', element: <KnowledgeStudio /> },
+      { path: 'proposals', element: <LegacyKnowledgeRoute to="/drafts" params={{tab:'proposals'}}/> },
+      { path: 'tasks', element: <KnowledgeProcessing /> },
+      { path: 'processing', element: <LegacyKnowledgeRoute to="/tasks"/> },
+      { path: 'workspace-settings', element: <WorkspaceSettings /> },
+      { path: 'qq-settings', element: <QqSettings /> },
 
       // 用户区
-      { path: 'ask', element: null },
+      { path: 'ask', element: <LegacyKnowledgeRoute to="/workbench" params={{mode:'deep'}}/> },
       // 问答记录：服务端按可见范围过滤（成员看自己的、导师与管理员看全部），
       // 前端不假设"全是我的"。
-      { path: 'asks', element: <AsksPage /> },
+      { path: 'asks', element: <LegacyKnowledgeRoute to="/workbench" params={{mode:'history'}}/> },
       { path: 'me/usage', element: <UsagePage /> },
       { path: 'chunk/:chunkId', element: <ChunkPage /> },
-      { path: 'search', element: <SearchPage /> },
+      { path: 'find', element: <SearchPage /> },
+      { path: 'search', element: <LegacyKnowledgeRoute to="/find"/> },
       {path:'meeting-preparation/:occ/:owner',element:<RequirePermission permission="meeting.access"><MeetingPreparationPage/></RequirePermission>},
       { path: 'research-advice', element: <RequirePermission permission="meeting.access"><GrowthWorkspace advice/></RequirePermission> },
       { path: 'research-history', element: <RequirePermission permission="meeting.access"><GrowthWorkspace/></RequirePermission> },
@@ -86,7 +101,7 @@ export const router = createBrowserRouter([
       { path: 'meeting-notifications', element: <RequirePermission permission="meeting.access"><MeetingNotificationsPage /></RequirePermission> },
       { path: 'meetings/:id/submissions/:owner', element: <MyMeetingRecordPage /> },
       { path: 'meetings/:id', element: <MeetingsPage /> },
-      { path: 'docs', element: <DocumentsPage /> },
+      { path: 'docs', element: <LegacyKnowledgeRoute to="/library" params={{kind:'document'}}/> },
       // 这三条是**旧入口的保底**。它们原先各自是一个页面组件，只是把材料类型锁死，
       // 与 /docs 的差别只有"筛哪一类"；现在材料类型改由 /docs 页内的标签页切换，
       // 所以这里只做重定向 —— 旧书签与别人贴过的链接仍然能用。
@@ -135,7 +150,7 @@ export const router = createBrowserRouter([
       // 知识沉淀：用户提交白话、看草案、确认/驳回**自己**的那些。
       // 与 /submissions 同惯例不加路由闸门 —— 进得来不等于看得到，
       // 行级可见在服务端的 SQL 里收口（见 auth/scope.ts 的 knowledgeScope）。
-      { path: 'knowledge', element: <KnowledgePage /> },
+      { path: 'knowledge', element: <LegacyKnowledgeRoute to="/drafts" params={{tab:'experience'}}/> },
       { path: 'knowledge/notes', element: <ResearchNotesPage /> },
       // 旧占位入口。地址直接敲仍然到得了知识沉淀那一页 ——
       // 阶段 3/4 期间这一条是 <PlaceholderPage>，贴过的链接与书签不该失效。
@@ -164,7 +179,7 @@ export const router = createBrowserRouter([
         path: 'admin/review',
         element: (
           <RequirePermission permission="knowledge.review">
-            <KnowledgeReviewPage />
+            <LegacyKnowledgeRoute to="/drafts" params={{tab:'conflicts'}}/>
           </RequirePermission>
         ),
       },

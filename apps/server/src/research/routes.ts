@@ -1,3 +1,7 @@
+import {parseRagConsent} from '../retrieval/admission.ts';
+import {legacyResponse} from '../chat/service.ts';
+import {PgDatabase} from '../db/pg-database.ts';
+import { someAsync, everyAsync } from '../db/async-collections.ts';
 import {
   AppError,
   parseAskDocumentScope,
@@ -67,29 +71,29 @@ function revision(value: unknown): number {
     throw new AppError("invalid_argument", "缺少有效 revision。");
   return Number(value);
 }
-export function registerResearchRoutes(
+export async function registerResearchRoutes(
   app: Hono<Env>,
   deps: ResearchDeps,
-): void {
+): Promise<void> {
   const { db } = deps,
-    runtime = researchRuntime(deps);
-  const owner = (c: Context<Env>): AuthUser => {
+    runtime = (await researchRuntime(deps));
+  const owner = async (c: Context<Env>): Promise<AuthUser> => {
     const u = c.get("user");
     if (!u) throw new AppError("unauthenticated", "请先登录。");
-    return currentUser(db, u.id);
+    return (await currentUser(db, u.id));
   };
-  app.get(root, (c) => {
-    const u = owner(c),
+  app.get(root, async (c) => {
+    const u = (await owner(c)),
       at = offset(c),
-      items = listTopics(db, u.id, at);
+      items = (await listTopics(db, u.id, at));
     c.header("Cache-Control", "private, no-store");
     return c.json({ items, nextOffset: items.length === 30 ? at + 30 : null });
   });
   app.post(root, async (c) => {
-    const u = owner(c),
+    const u = (await owner(c)),
       b = await body(c);
-    const topic = createTopic(db, u.id, text(b.title, "主题名称", 120));
-    remember(
+    const topic = (await createTopic(db, u.id, text(b.title, "主题名称", 120)));
+    (await remember(
       db,
       u.id,
       topic.id,
@@ -100,20 +104,20 @@ export function registerResearchRoutes(
       },
       [],
       "user_confirmed",
-    );
+    ));
     return c.json(topic, 201);
   });
-  app.get(root + "/:topic", (c) => {
-    const u = owner(c);
+  app.get(root + "/:topic", async (c) => {
+    const u = (await owner(c));
     c.header("Cache-Control", "private, no-store");
-    return c.json(topicFor(db, u.id, c.req.param("topic")!));
+    return c.json((await topicFor(db, u.id, c.req.param("topic")!)));
   });
   app.patch(root + "/:topic", async (c) => {
-    const u = owner(c),
+    const u = (await owner(c)),
       b = await body(c),
       id = c.req.param("topic")!;
-    topicFor(db, u.id, id);
-    const changed = db
+    (await topicFor(db, u.id, id));
+    const changed = (await db
       .prepare(
         "UPDATE research_topics SET title=?,revision=revision+1,updated_at=? WHERE id=? AND owner_id=? AND revision=?",
       )
@@ -123,45 +127,51 @@ export function registerResearchRoutes(
         id,
         u.id,
         revision(b.revision),
-      ).changes;
+      )).changes;
     if (!changed)
       throw new AppError("invalid_argument", "主题已更新，请刷新。", {
         httpStatus: 409,
       });
-    return c.json(topicFor(db, u.id, id));
+    return c.json((await topicFor(db, u.id, id)));
   });
-  app.get(root + "/:topic/history", (c) => {
-    const u = owner(c),
+  app.get(root + "/:topic/history", async (c) => {
+    const u = (await owner(c)),
       at = offset(c);
-    const items = history(db, u.id, c.req.param("topic")!, at);
+    const thread=c.req.query('thread'),topic=c.req.param("topic")!;
+    const items = (await history(db, u.id, topic, at,thread));
+    const other=thread&&db instanceof PgDatabase&&!at?(await db.postgres.query<{id:string}>(`SELECT r.id FROM research_runs r LEFT JOIN chat_turns t ON t.id=r.id AND t.answer->>'format'='topic-session-v1'
+      WHERE r.topic_id=$1 AND r.owner_id=$2 AND coalesce(t.thread_id,'legacy')<>$3
+      AND r.status IN ('admitted','running','paused','failed') LIMIT 1`,[topic,u.id,thread]))[0]:undefined;
     c.header("Cache-Control", "private, no-store");
     return c.json({
-      items: items.map((r) => ({
+      items: await Promise.all(items.map(async (r) => ({
         ...r,
-        response: responseOf(r),
+        response: db instanceof PgDatabase && responseOf(r) ? await legacyResponse(db,deps.config,u,responseOf(r)!) : responseOf(r),
         response_json: undefined,
         evidence_json: undefined,
         projection_json: undefined,
-      })),
+        rag_profile_json: undefined,
+      }))),
       nextOffset: items.length === 30 ? at + 30 : null,
+      ...(other?{otherActiveRun:other.id}:{}),
     });
   });
   app.post(root + "/:topic/ask", async (c) => {
-    const u = owner(c),
+    const u = (await owner(c)),
       b = await body(c);
     if (b.consentConfirmed !== true)
       throw new AppError("invalid_argument", "提问前须确认云端处理。");
     const scope = parseAskDocumentScope(b.documentScope);
     if (b.documentScope !== undefined && !scope)
       throw new AppError("invalid_argument", "资料范围无效。");
-    const { run } = admitRun(
+    const { run } = (await admitRun(
       db,
       u,
       c.req.param("topic")!,
       text(b.clientRequestId, "请求标识", 128),
       text(b.question, "问题", 8000),
-      scope,
-    );
+      scope,parseRagConsent(b),b.historyThread===undefined?undefined:text(b.historyThread,"会话标识",36),
+    ));
     if (run.status === "admitted")
       void runtime.execute(u.id, run.id).catch(() => {});
     return c.json(
@@ -169,18 +179,18 @@ export function registerResearchRoutes(
       202,
     );
   });
-  app.get("/api/v1/ask-records/:runId/reviews", (c) => {
-    const u = owner(c),
+  app.get("/api/v1/ask-records/:runId/reviews", async (c) => {
+    const u = (await owner(c)),
       runId = c.req.param("runId")!;
-    const owned = db
+    const owned = (await db
       .prepare("SELECT 1 FROM ask_records WHERE run_id=? AND user_id=?")
-      .get(runId, u.id);
+      .get(runId, u.id));
     if (!owned) throw new AppError("not_found", "问答记录不存在。");
-    const rows = db
+    const rows = (await db
       .prepare(
         "SELECT * FROM answer_reviews WHERE parent_run_id=? AND owner_id=? ORDER BY created_at DESC,id DESC LIMIT 20",
       )
-      .all(runId, u.id) as unknown as {
+      .all(runId, u.id)) as unknown as {
       id: string;
       answer_hash: string;
       status: string;
@@ -190,23 +200,22 @@ export function registerResearchRoutes(
     }[];
     c.header("Cache-Control", "private, no-store");
     return c.json({
-      items: rows.map((row) => ({
+      items: (await Promise.all(rows.map(async (row) => ({
         reviewId: row.id,
         answerHash: row.answer_hash,
-        status: JSON.parse(row.source_versions_json).some(
-          (dep: SourceDependency) =>
-            !sourceValid(db, u, dep, deps.config.codeRoots),
-        )
+        status: (await someAsync(JSON.parse(row.source_versions_json), async (dep: SourceDependency) =>
+            !(await sourceValid(db, u, dep, deps.config.codeRoots)),
+        ))
           ? "stale"
           : row.status,
         result: row.result_json ? JSON.parse(row.result_json) : null,
         reason: row.reason,
-      })),
+      })))),
     });
   });
-  app.get("/api/v1/research-runs/:run", (c) => {
-    const u = owner(c),
-      r = runFor(db, u.id, c.req.param("run")!);
+  app.get("/api/v1/research-runs/:run", async (c) => {
+    const u = (await owner(c)),
+      r = (await runFor(db, u.id, c.req.param("run")!));
     c.header("Cache-Control", "private, no-store");
     return c.json({
       id: r.id,
@@ -214,22 +223,22 @@ export function registerResearchRoutes(
       status: r.status,
       revision: r.revision,
       error: r.error,
-      response: responseOf(r),
-      engineVersion: topicFor(db, u.id, r.topic_id).engine_version,
-      budget: db
+      response: db instanceof PgDatabase && responseOf(r) ? await legacyResponse(db,deps.config,u,responseOf(r)!) : responseOf(r),
+      engineVersion: (await topicFor(db, u.id, r.topic_id)).engine_version,
+      budget: (await db
         .prepare("SELECT * FROM research_budgets WHERE run_id=?")
-        .get(r.id),
-      requests: db
+        .get(r.id)),
+      requests: (await db
         .prepare(
           "SELECT id,purpose,status,reserved_tokens,actual_tokens,cost_usd FROM research_requests WHERE run_id=? ORDER BY started_at,id",
         )
-        .all(r.id),
+        .all(r.id)),
     });
   });
   app.post("/api/v1/research-runs/:run/resume", async (c) => {
-    const u = owner(c),
+    const u = (await owner(c)),
       b = await body(c),
-      r = runFor(db, u.id, c.req.param("run")!);
+      r = (await runFor(db, u.id, c.req.param("run")!));
     if (b.consentConfirmed !== true)
       throw new AppError("invalid_argument", "继续前须确认云端处理。");
     if (r.revision !== revision(b.revision))
@@ -244,36 +253,35 @@ export function registerResearchRoutes(
     return c.json({ id: r.id, status: "running" }, 202);
   });
   app.post("/api/v1/research-runs/:run/cancel", async (c) => {
-    const u = owner(c);
+    const u = (await owner(c));
     await runtime.cancel(u.id, c.req.param("run")!);
     return c.json({ cancelled: true });
   });
-  app.get(root + "/:topic/memories", (c) => {
-    const u = owner(c),
+  app.get(root + "/:topic/memories", async (c) => {
+    const u = (await owner(c)),
       at = offset(c),
-      items = listMemories(db, u.id, c.req.param("topic")!, at);
+      items = (await listMemories(db, u.id, c.req.param("topic")!, at));
     c.header("Cache-Control", "private, no-store");
     return c.json({
-      items: items.map((m) => ({
+      items: (await Promise.all(items.map(async (m) => ({
         ...m,
         body: JSON.parse(m.body_json),
         dependencies: JSON.parse(m.dependencies_json),
-        valid: (JSON.parse(m.dependencies_json) as SourceDependency[]).every(
-          (dep) => sourceValid(db, u, dep, deps.config.codeRoots),
-        ),
-      })),
+        valid: (await everyAsync((JSON.parse(m.dependencies_json) as SourceDependency[]), async (dep) => (await sourceValid(db, u, dep, deps.config.codeRoots)),
+        )),
+      })))),
       nextOffset: items.length === 50 ? at + 50 : null,
       retention:
         "停用后不再参与模型召回。历史执行记录和备份可能保留旧版本；此操作不等同于物理删除。",
     });
   });
   app.post(root + "/:topic/memories", async (c) => {
-    const u = owner(c),
+    const u = (await owner(c)),
       b = await body(c);
     if (!MEMORY_KINDS.includes(b.kind as MemoryKind) || b.kind === "summary")
       throw new AppError("invalid_argument", "记忆类型无效。");
     return c.json(
-      remember(
+      (await remember(
         db,
         u.id,
         c.req.param("topic")!,
@@ -281,17 +289,17 @@ export function registerResearchRoutes(
         { text: text(b.text, "记忆文本") },
         [],
         b.confirmed === true ? "user_confirmed" : "candidate",
-      ),
+      )),
       201,
     );
   });
   app.patch(root + "/:topic/memories/:memory", async (c) => {
-    const u = owner(c),
+    const u = (await owner(c)),
       b = await body(c);
     if (b.disabled !== undefined && typeof b.disabled !== "boolean")
       throw new AppError("invalid_argument", "停用状态无效。");
     return c.json(
-      editMemory(
+      (await editMemory(
         db,
         u.id,
         c.req.param("topic")!,
@@ -304,13 +312,13 @@ export function registerResearchRoutes(
             ? {}
             : { confirmed: b.confirmed === true }),
         },
-      ),
+      )),
     );
   });
-  app.post(root + "/:topic/compact", (c) => {
-    const u = owner(c);
+  app.post(root + "/:topic/compact", async (c) => {
+    const u = (await owner(c));
     return c.json(
-      compactResearch(db, u, c.req.param("topic")!, deps.config.codeRoots),
+      (await compactResearch(db, u, c.req.param("topic")!, deps.config.codeRoots)),
     );
   });
 }

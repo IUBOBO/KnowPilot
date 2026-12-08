@@ -31,13 +31,13 @@ const { db, migration } = openDb(':memory:');
 const now = new Date();
 db.prepare(`INSERT INTO users (id, username, display_name, role, password_hash, created_at, updated_at)
   VALUES ('uploader', 'uploader', '测试成员', 'member', 'fixture', ?, ?)`).run(now.toISOString(), now.toISOString());
-const { token } = createSession(db, {
+const { token } = await createSession(db, {
   userId: 'uploader', now, idleDays: 1, maxDays: 1, ip: null, userAgent: null,
 });
 const models = createLabModels();
 models.streamSimple = () => { throw new Error('Unexpected external model call'); };
 models.completeSimple = async () => { throw new Error('Unexpected external model call'); };
-const app = createApp({ db, config, models, schemaVersion: migration.toVersion, startedAt: Date.now() });
+const app = await createApp({ db, config, models, schemaVersion: migration.toVersion, startedAt: Date.now() });
 const server = serve({ hostname: '127.0.0.1', port: 0, fetch: app.fetch });
 const stopWorker = startDocumentIngestWorker(db, config);
 const webRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -192,7 +192,7 @@ try {
   await page.route('**' + apiPath, route => route.abort('connectionreset'), { times: 1 });
   await confirmation.getByRole('button', { name: '确认删除' }).click();
   await confirmation.getByRole('alert').waitFor();
-  const lease = acquireDirectIngestLease(db, sample.id);
+  const lease = await acquireDirectIngestLease(db, sample.id);
   try {
     const accepted = page.waitForResponse(response => response.url().endsWith(apiPath) && response.request().method() === 'DELETE');
     await confirmation.getByRole('button', { name: '确认删除' }).click();

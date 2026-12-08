@@ -8,15 +8,15 @@ import { saveSubmission } from '../../server/src/meetings/submissions/service.ts
 
 await withMeetingBrowser(async({principal,db})=>{
   const out=resolve(process.env.KP_UI_ARTIFACTS??'tmp/record-confirmation');await mkdir(out,{recursive:true});
-  const group=createMeetingGroup(db,'admin','合成研究组').id;
-  for(const userId of ['mentor-a','student-a','student-b'])changeMeetingAccess(db,'admin',group,{kind:'membership',enabled:true,userId});
-  changeMeetingAccess(db,'admin',group,{kind:'series-creator',enabled:true,userId:'mentor-a'});
-  changeMeetingAccess(db,'admin',group,{kind:'mentorship',enabled:true,mentorId:'mentor-a',studentId:'student-a'});
+  const group=(await createMeetingGroup(db,'admin','合成研究组')).id;
+  for(const userId of ['mentor-a','student-a','student-b'])await changeMeetingAccess(db,'admin',group,{kind:'membership',enabled:true,userId});
+  await changeMeetingAccess(db,'admin',group,{kind:'series-creator',enabled:true,userId:'mentor-a'});
+  await changeMeetingAccess(db,'admin',group,{kind:'mentorship',enabled:true,mentorId:'mentor-a',studentId:'student-a'});
   const when=new Date('2026-10-01T11:00Z');
-  const series=createMeetingSeries(db,group,'mentor-a',{title:'秋季组会',anchorDate:'2026-10-01',localTime:'09:00',timeZone:'Asia/Shanghai'},when);
-  const id=readSchedule(db,group,series.id,'mentor-a').occurrences[0].id;
-  changeOccurrence(db,group,series.id,id,'mentor-a',{action:'hold',expectedRevision:1},when);
-  saveSubmission(db,id,'student-a',{revision:0,action:'submit',text:'本周期进行了初步实验。'});
+  const series=await createMeetingSeries(db,group,'mentor-a',{title:'秋季组会',anchorDate:'2026-10-01',localTime:'09:00',timeZone:'Asia/Shanghai'},when);
+  const id=(await readSchedule(db,group,series.id,'mentor-a')).occurrences[0].id;
+  await changeOccurrence(db,group,series.id,id,'mentor-a',{action:'hold',expectedRevision:1},when);
+  await saveSubmission(db,id,'student-a',{revision:0,action:'submit',text:'本周期进行了初步实验。'});
   const a=await principal('student-a'),m=await principal('mentor-a');
   await a.goto('/meetings/'+id);await a.getByRole('link',{name:'我的会后提交'}).click();
   await m.goto('/meetings');await m.getByRole('link',{name:'student-a · 秋季组会'}).click();

@@ -8,7 +8,7 @@ import { researchRuntime } from './research/runtime.ts';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
-import { existsSync } from 'node:fs';
+import { existsSync,mkdirSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { createApp, SERVICE_NAME, SERVICE_VERSION } from './app.ts';
 import { createLabModels } from './agent/models.ts';
@@ -16,6 +16,13 @@ import { sweepExpiredSessions } from './auth/session.ts';
 import { ensureInitialAdmin } from './auth/users.ts';
 import { embeddingModelKey, loadConfig, type AppConfig } from './config.ts';
 import { openDb, type Db } from './db/index.ts';
+import { openApplicationDb } from './db/application.ts';
+import {PgDatabase} from './db/pg-database.ts';
+import {forActiveActors,forWorkspaceCurators} from './db/worker-context.ts';
+import {IndexWorker,startIndexWorker} from './indexing/worker.ts';
+import {startKnowledgeWorker} from './knowledge/model-workflow.ts';
+import {startQqWorker} from './im/qq/worker.ts';
+import {watchCheckpoint} from './operations/maintenance.ts';
 import { isModelReady, warmUp } from './documents/embed.ts';
 import { startDocumentIngestWorker } from './documents/ingest-worker.ts';
 import { countEmbeddings } from './documents/vector.ts';
@@ -29,6 +36,8 @@ import { sweepStaleSessions } from './uploads/store.ts';
 async function main(): Promise<void> {
   const startedAt = Date.now();
   const cfg = loadConfig();
+  const tempRoot=join(cfg.repoRoot,'tmp/run');mkdirSync(tempRoot,{recursive:true});
+  process.env['TEMP']=tempRoot;process.env['TMP']=tempRoot;process.env['TMPDIR']=tempRoot;
   const serveWeb = process.env['SERVE_WEB'] === '1';
   const webRoot = join(cfg.repoRoot, 'apps', 'web', 'dist');
   if (serveWeb && !existsSync(join(webRoot, 'index.html'))) {
@@ -36,24 +45,22 @@ async function main(): Promise<void> {
   }
 
   const releaseInstallation = await installationLease(cfg.dbPath);
-  const backupPath = await backupBeforeMigration(cfg.dbPath);
+  const backupPath = cfg.databaseConfigFile ? null : await backupBeforeMigration(cfg.dbPath);
   if (backupPath) console.log('迁移前联合备份：' + backupPath);
-  const { db, migration } = openDb(cfg.dbPath);
-  markStoppedResearchRuns(db);
-  retireMeetingNotifications(db);
+  const { db, migration } = await openApplicationDb(cfg);
+  await forActiveActors(db,()=>markStoppedResearchRuns(db));
+  await forWorkspaceCurators(db,()=>retireMeetingNotifications(db));
 
   if (migration.applied.length > 0) {
     console.log(`已应用 ${migration.applied.length} 条迁移：${migration.applied.join(', ')}`);
   }
-  console.log(
-    `数据库结构版本 v${migration.fromVersion} -> v${migration.toVersion}（${cfg.dbPath}）`,
-  );
+  console.log(db instanceof PgDatabase?'业务库：PostgreSQL；SQLite 路径仅作为旧数据及 Durable 稳定锚点。':`SQLite 数据库结构 v${migration.fromVersion} -> v${migration.toVersion}（${cfg.dbPath}）`);
 
-  reportSemanticStatus(cfg, db);
+  (await reportSemanticStatus(cfg, db));
 
   // 清理久未活动的未完成上传：把 .incoming 里那些没人再会续传的分片删掉。
   // 放在启动时而不是定时器里 —— 详见 uploads/store.ts 的 sweepStaleSessions。
-  const swept = sweepStaleSessions(cfg, db, new Date());
+  let swept=0;await forWorkspaceCurators(db,async()=>{swept+=await sweepStaleSessions(cfg,db,new Date());});
   if (swept > 0) {
     console.log(
       `清理了 ${swept} 个超过 ${cfg.uploadSessionTtlDays} 天没动静的上传会话（分片已释放）。`,
@@ -62,7 +69,7 @@ async function main(): Promise<void> {
 
   // 过期会话清理。与上面的上传清理同一个位置、同一个理由：
   // 启动是唯一没有并发请求的时刻（见 auth/session.ts 的 sweepExpiredSessions）。
-  const sessionsSwept = sweepExpiredSessions(db, new Date());
+  const sessionsSwept = (await sweepExpiredSessions(db, new Date()));
   if (sessionsSwept > 0) console.log(`清理了 ${sessionsSwept} 条已过期的登录会话。`);
 
   await reportAuthStatus(cfg, db);
@@ -71,19 +78,20 @@ async function main(): Promise<void> {
   // 每请求重建会让"进程里同时存在几套鉴权"变得说不清。
   const models = createLabModels();
 
-  const app = createApp({
+  const app = (await createApp({
     db,
     config: cfg,
     schemaVersion: migration.toVersion,
     startedAt,
     models,
-  });
+  }));
 
   // 页面放在外层路由，保持 API 内部的 matchedRoutes 权限判断不受 SPA 通配符影响。
   const web = new Hono();
   web.all('/api', (c) => app.fetch(c.req.raw, c.env));
   web.all('/api/*', (c) => app.fetch(c.req.raw, c.env));
   web.all('/health', (c) => app.fetch(c.req.raw, c.env));
+  web.all('/health/*', (c) => app.fetch(c.req.raw, c.env));
   if (serveWeb) {
     web.use('*', async (c, next) => {
       c.header('X-Content-Type-Options', 'nosniff');
@@ -111,22 +119,27 @@ async function main(): Promise<void> {
 
   // 巡检调度。放在 serve 之后：让 HTTP 先能接请求，巡检慢一点不影响可用性。
   // 它的定时器是 unref 的（见 scheduler.ts），不会妨碍下面的优雅退出。
-  const stopPrivateMaterials=startPrivateMaterialWorker(db,cfg);
-  const stopProgress=startProgressWorker(db,cfg);
-  const stopGrowth=startGrowthWorker({db,config:cfg,models});
-  const stopPatrol = startPatrolScheduler(db, cfg.patrolIntervalHours);
-  const stopDocumentIngest = startDocumentIngestWorker(db, cfg);
+  let stopConsumers:(()=>Promise<void>)|undefined;
+  async function startConsumers(){
+    if(stopConsumers)return;
+    const stops=[startPrivateMaterialWorker(db,cfg),startProgressWorker(db,cfg),startGrowthWorker({db,config:cfg,models}),startDocumentIngestWorker(db,cfg),
+      db instanceof PgDatabase?startIndexWorker(new IndexWorker(db,cfg)):async()=>{},startKnowledgeWorker({db,config:cfg,models}),startQqWorker(db,cfg)];
+    const stopPatrol=await startPatrolScheduler(db,cfg.patrolIntervalHours);
+    stopConsumers=async()=>{stopPatrol();await Promise.all(stops.map(stop=>stop()));};
+  }
+  async function drainConsumers(){const stop=stopConsumers;stopConsumers=undefined;await Promise.all([stop?.(),(await researchRuntime({db,config:cfg,models})).shutdown()]);}
+  await startConsumers();
+  const stopCheckpoint=watchCheckpoint(cfg.repoRoot,db instanceof PgDatabase?db:undefined,drainConsumers,startConsumers);
 
   // 优雅退出：先停止收新连接，再关库。
   // 不关库在 WAL 模式下可能丢失尚未 checkpoint 的写入。
-  const shutdown = (signal: string): void => {
+  const shutdown = async (signal: string): Promise<void> => {
     console.log(`收到 ${signal}，正在关闭...`);
-    stopPatrol();
-    const ingestStopped = Promise.all([researchRuntime({db,config:cfg,models}).shutdown(),stopDocumentIngest(),stopPrivateMaterials(),stopProgress(),stopGrowth()]);
+    const ingestStopped = stopCheckpoint().then(drainConsumers);
     server.close(async () => {
       await ingestStopped;
       try {
-        db.close();
+        (await db.close());
         await releaseInstallation();
       } catch (err) {
         console.error('关闭数据库时出错：', err);
@@ -137,8 +150,8 @@ async function main(): Promise<void> {
     setTimeout(() => process.exit(1), 10_000).unref();
   };
 
-  process.on('SIGINT', () => shutdown('SIGINT'));
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', async () => (await shutdown('SIGINT')));
+  process.on('SIGTERM', async () => (await shutdown('SIGTERM')));
 }
 
 /**
@@ -191,7 +204,7 @@ async function reportAuthStatus(cfg: AppConfig, db: Db): Promise<void> {
   );
 }
 
-function reportSemanticStatus(cfg: AppConfig, db: Db): void {
+async function reportSemanticStatus(cfg: AppConfig, db: Db): Promise<void> {
   const model = embeddingModelKey(cfg);
   if (!isModelReady(cfg)) {
     console.log(
@@ -201,11 +214,12 @@ function reportSemanticStatus(cfg: AppConfig, db: Db): void {
     return;
   }
 
-  warmUp(cfg);
-  console.log(`语义检索：已启用（${model}），模型正在后台加载。`);
+  if(process.env['KNOWPILOT_EMBED_WARMUP']==='1')warmUp(cfg);
+  console.log(`语义检索：已启用（${model}），${process.env['KNOWPILOT_EMBED_WARMUP']==='1'?'后台预热':'按需加载'}。`);
+  if(db instanceof PgDatabase)return;
 
-  const embedded = countEmbeddings(db, model);
-  const total = (db.prepare('SELECT COUNT(*) AS n FROM doc_chunks').get() as unknown as { n: number }).n;
+  const embedded = (await countEmbeddings(db, model));
+  const total = ((await db.prepare('SELECT COUNT(*) AS n FROM doc_chunks').get()) as unknown as { n: number }).n;
   if (embedded < total) {
     console.log(
       `  注意：${total} 个检索块中只有 ${embedded} 个有向量，语义检索覆盖不全。\n` +

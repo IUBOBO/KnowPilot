@@ -68,7 +68,7 @@ export async function generateDrafts(
   const cfg = deps.config;
   // 沉淀是"白话 → 提炼结构"的整理型任务，用**推理模型**（不是对话模型）。
   // 用量流水里记的也是推理模型的名字，费用按它算。
-  const settings = requireModelSettings(deps.db, cfg);
+  const settings = (await requireModelSettings(deps.db, cfg));
 
   const { model } = resolveRuntimeModel(
     deps.models,
@@ -121,13 +121,13 @@ export async function generateDrafts(
 
   deadline.signal.addEventListener('abort', () => agent.abort());
 
-  const unsubscribe = agent.subscribe((event: AgentEvent) => {
+  const unsubscribe = agent.subscribe(async (event: AgentEvent) => {
     if (event.type !== 'turn_end') return;
     if (event.message.role !== 'assistant') return;
     assistantTurns += 1;
     lastAssistant = event.message;
     usage = addUsage(usage, event.message.usage);
-    recordUsage(event.message.usage, assistantTurns);
+    (await recordUsage(event.message.usage, assistantTurns));
   });
 
   let failure: unknown;
@@ -190,9 +190,9 @@ export async function generateDrafts(
    * 与 ask-run / organize 同一套约定，唯一区别是**这里填真实 userId**（见文件头）。
    * 写不进去不许影响主流程：流水是辅助记录，不是事实来源。
    */
-  function recordUsage(messageUsage: Usage, turn: number): void {
+  async function recordUsage(messageUsage: Usage, turn: number): Promise<void> {
     try {
-      insertUsageEvent(deps.db, {
+      (await insertUsageEvent(deps.db, {
         eventId: `${runId}:${turn}`,
         runId,
         userId: input.userId,
@@ -205,7 +205,7 @@ export async function generateDrafts(
         costUsd: finiteOrNull(messageUsage.cost.total),
         durationMs: null,
         createdAt: new Date().toISOString(),
-      });
+      }));
     } catch (err) {
       console.error(`[${logId}] 用量流水落库失败（不影响本次沉淀）：`, err);
     }

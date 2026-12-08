@@ -20,12 +20,16 @@
  */
 import {
   RECORD_TYPE_LABELS,
+  sourceRefKey,
   type CitationField,
   type DocumentEvidenceLocator,
   type RecordEvidenceLocator,
   type Material,
   type MatchSource,
   type SearchHit,
+  type KnowledgeEvidenceLocator,
+  type RetrievalHitV2,
+  type EvidenceBundle,
 } from '@knowpilot/shared';
 import { renderRecordBody, recordSourceVersion, type RecordEvidenceInput } from '../retrieval/records.ts';
 
@@ -81,7 +85,19 @@ export interface RecordEvidence extends RecordEvidenceLocator {
  * 网页只是搜索接口给的摘要，我们既没抓正文、也控制不了那个页面 ——
  * 合并会让模型（和前端的卡片）把摘要当原文用。
  */
-export type Evidence = DocEvidence | RecordEvidence;
+export interface KnowledgeEvidence extends KnowledgeEvidenceLocator {
+  id: string;
+  title: string;
+  text: string;
+  originalChars: number;
+  score: number;
+  originRootIds: readonly string[];
+  material?: Material;
+  /** New evidence only; old snapshots retain their original shape and identity. */
+  bundle?: EvidenceBundle;
+}
+
+export type Evidence = DocEvidence | RecordEvidence | KnowledgeEvidence;
 
 export interface AddResult {
   evidence: Evidence;
@@ -160,9 +176,24 @@ export class EvidencePool {
   restore(entries: readonly Evidence[]): void {
     for (const entry of entries) {
       this.byId.set(entry.id, entry);
-      this.idByKey.set(entry.kind === 'document' ? `doc:${entry.chunkId}` : `rec:${entry.recordType}:${entry.recordId}`, entry.id);
+      this.idByKey.set(entry.kind === 'knowledge' ? entry.bundle?`bundle:${entry.bundle.id}`:`knowledge:${sourceRefKey(entry.source)}`
+        : entry.kind === 'document' ? `doc:${entry.chunkId}` : `rec:${entry.recordType}:${entry.recordId}`, entry.id);
       this.nextNumber = Math.max(this.nextNumber, Number(entry.id.slice(1)) + 1);
     }
+  }
+
+  addKnowledge(hit: RetrievalHitV2, text: string, material?: Material): AddResult {
+    const key = `knowledge:${sourceRefKey(hit.source)}`;
+    return this.add(key, (id): KnowledgeEvidence => ({
+      kind: 'knowledge', id, source: hit.source, sourceVersion: hit.source.revision,
+      title: hit.title, text, originalChars: text.length, score: hit.score,
+      originRootIds: hit.originRootIds ?? [hit.source.sourceId],
+      ...(material ? { material } : {}),
+    }), () => {});
+  }
+
+  addBundle(bundle:EvidenceBundle,score=0,material?:Material):AddResult{
+    return this.add(`bundle:${bundle.id}`,id=>({kind:'knowledge',id,source:bundle.source,sourceVersion:bundle.source.revision,title:bundle.title,text:bundle.text,originalChars:bundle.text.length,score,originRootIds:bundle.originRootIds,bundle,...(material?{material}:{})}),()=>{});
   }
 
   /** 收录一条文档命中。同一块重复命中时沿用原编号，并在这次分数更高时更新分数。 */
@@ -347,6 +378,11 @@ export function renderEvidenceForModel(ev: Evidence, window?: EvidenceWindow): s
         `${view.end < view.originalChars ? `后略 ${view.originalChars - view.end} 字` : '后文已到末尾'}`
       : `原文 ${view.originalChars} 字 · 全文可见（0–${view.originalChars}）`;
 
+  if (ev.kind === 'knowledge') {
+    const label = { document: '原始文档', wiki: 'Wiki 章节', faq: 'FAQ 标准问答', record: '业务记录' }[ev.source.kind];
+    return wrapEvidence(ev.id, `[${ev.id}] 【${label}】《${ev.title}》\n来源版本 ${ev.source.revision} · ${range}\n` +
+      `同源分组 ${JSON.stringify(ev.originRootIds)}（同一来源的派生知识不算独立佐证）\n${ev.bundle?.warnings?.length?ev.bundle.warnings.join('\n')+'\n':''}${view.text}`);
+  }
   if (ev.kind === 'record') {
     // 实时记录没有页码与章节，但**必须**把查询时点摆在最前面：
     // 模型要在正文里说"截至……"时，唯一可信的时点就是这里给的这一个。

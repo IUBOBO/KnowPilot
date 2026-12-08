@@ -1,3 +1,4 @@
+import { cursorColumn } from '../db/dialect.ts';
 import { randomUUID } from 'node:crypto';
 import {
   canManageGrowthArchive,
@@ -18,7 +19,7 @@ import { scopePredicate, submissionScope } from '../auth/scope.ts';
 import { absent, conflict, denied, field, invalid, personFor } from './access.ts';
 import { fileUrl, readEntries, saveFile, type Upload } from './records.ts';
 
-export function worksFor(db: Db, u: AuthUser, id: string, search?: string): GrowthWork[] {
+export async function worksFor(db: Db, u: AuthUser, id: string, search?: string): Promise<GrowthWork[]> {
   const scope = scopePredicate('s.user_id', submissionScope(u));
   // A contributor can differ from the ledger submitter/applicant. A manually
   // linked co-author needs a stable person ID and an accessible proof of credit.
@@ -33,7 +34,7 @@ export function worksFor(db: Db, u: AuthUser, id: string, search?: string): Grow
       : 'instr(s.title,?)>0';
   const patent =
     search === undefined ? `(k.applicant_person_id=? OR ${linked('专利', 'k')})` : 'instr(k.name,?)>0';
-  const rows = db
+  const rows = (await db
     .prepare(
       `SELECT s.id,'论文' AS kind,s.title,s.status,NULL AS patent_no,NULL AS substantive_exam_on
     FROM submissions s JOIN people p ON p.id=?
@@ -41,7 +42,7 @@ export function worksFor(db: Db, u: AuthUser, id: string, search?: string): Grow
     UNION ALL SELECT k.id,'专利',k.name, CASE WHEN k.granted_on IS NOT NULL THEN '已授权' WHEN k.substantive_exam_on IS NOT NULL THEN '实审中'
       WHEN k.published_on IS NOT NULL THEN '已公开' WHEN k.first_submitted_on IS NOT NULL THEN '已提交' ELSE '待核实' END,
       k.patent_no, k.substantive_exam_on
-    FROM patents k WHERE ${patent} AND k.deleted_at IS NULL AND (? OR k.owner_user_id IS ?) ORDER BY title,id ${search === undefined ? '' : 'LIMIT 50'}`,
+    FROM patents k WHERE ${patent} AND k.deleted_at IS NULL AND (? OR k.owner_user_id IS NOT DISTINCT FROM ?) ORDER BY title,id ${search === undefined ? '' : 'LIMIT 50'}`,
     )
     .all(
       id,
@@ -50,16 +51,16 @@ export function worksFor(db: Db, u: AuthUser, id: string, search?: string): Grow
       ...(search === undefined ? [id, id] : [search]),
       Number(hasPermission(u.role, 'patent.read.all')),
       u.id,
-    );
-  return rows.map((r) => {
+    ));
+  return (await Promise.all(rows.map(async (r) => {
     const kind = r.kind as GrowthWork['kind'],
       key = String(r.id);
-    const proof = db
+    const proof = (await db
       .prepare(
         `SELECT a.rank,f.id,f.name FROM growth_work_proofs a LEFT JOIN growth_files f ON f.id=a.file_id AND f.withdrawn=0
       WHERE a.person_id=? AND a.kind=? AND a.work_id=?`,
       )
-      .get(id, kind, key);
+      .get(id, kind, key));
     return {
       id: key,
       kind,
@@ -78,7 +79,7 @@ export function worksFor(db: Db, u: AuthUser, id: string, search?: string): Grow
         ? { id: String(proof.id), name: String(proof.name), href: fileUrl(id, String(proof.id)) }
         : null,
     };
-  });
+  })));
 }
 const stages = { 录用: ['已录用', '已发表'], 发表: ['已发表'], 实审: ['实审中', '已授权'], 授权: ['已授权'] };
 export function evaluate(rule: ProgramRule, all: GrowthWork[]) {
@@ -103,10 +104,10 @@ export function evaluate(rule: ProgramRule, all: GrowthWork[]) {
     count >= rule.count ? '已满足' : !works.length || count + unknown >= rule.count ? '材料不足' : '未满足';
   return { rule, state, count, works } as const;
 }
-function programs(db: Db): GrowthProgram[] {
-  return db
-    .prepare('SELECT * FROM growth_programs ORDER BY rowid DESC')
-    .all()
+async function programs(db: Db): Promise<GrowthProgram[]> {
+  return (await db
+    .prepare(`SELECT * FROM growth_programs ORDER BY ${cursorColumn(db)} DESC`)
+    .all())
     .map((r) => ({
       id: String(r.id),
       institution: String(r.institution),
@@ -117,9 +118,9 @@ function programs(db: Db): GrowthProgram[] {
       rules: JSON.parse(String(r.rules)) as ProgramRule[],
     }));
 }
-export function setProgram(db: Db, u: AuthUser, id: string, b: Record<string, unknown>) {
-  return withWriteTransaction(db, () => {
-    if (!canManageGrowthArchive(personFor(db, u, id))) denied();
+export async function setProgram(db: Db, u: AuthUser, id: string, b: Record<string, unknown>) {
+  return (await withWriteTransaction(db, async () => {
+    if (!canManageGrowthArchive((await personFor(db, u, id)))) denied();
     let key = b.id;
     if (key === undefined) {
       const fields = ['institution', 'degree', 'cohort', 'edition', 'reference'].map((k) =>
@@ -141,30 +142,30 @@ export function setProgram(db: Db, u: AuthUser, id: string, b: Record<string, un
         return { stage: r.stage, count: r.count, maxRank: r.maxRank, proof: r.proof };
       });
       if (
-        db
+        (await db
           .prepare(
             'SELECT id FROM growth_programs WHERE institution=? AND degree=? AND cohort=? AND edition=?',
           )
-          .get(...fields.slice(0, 4))
+          .get(...fields.slice(0, 4)))
       )
         conflict('该培养方案版本已经存在，可直接选用或登记新版本。');
       key = randomUUID();
-      db.prepare('INSERT INTO growth_programs VALUES(?,?,?,?,?,?,?)').run(
+      (await db.prepare('INSERT INTO growth_programs VALUES(?,?,?,?,?,?,?)').run(
         String(key),
         ...fields,
         JSON.stringify(rules),
-      );
+      ));
     } else if (
       key !== null &&
-      (typeof key !== 'string' || !db.prepare('SELECT 1 FROM growth_programs WHERE id=?').get(key))
+      (typeof key !== 'string' || !(await db.prepare('SELECT 1 FROM growth_programs WHERE id=?').get(key)))
     )
       invalid('方案版本不存在。');
-    db.prepare(
+    (await db.prepare(
       'INSERT INTO growth_archives(person_id,program_id) VALUES(?,?) ON CONFLICT(person_id) DO UPDATE SET program_id=excluded.program_id',
-    ).run(id, key === null ? null : String(key));
-  });
+    ).run(id, key === null ? null : String(key)));
+  }));
 }
-export function setProof(
+export async function setProof(
   db: Db,
   u: AuthUser,
   id: string,
@@ -174,37 +175,37 @@ export function setProof(
   file: Upload | null,
   linkTitle?: string,
 ) {
-  return withWriteTransaction(db, () => {
-    const p = personFor(db, u, id);
+  return (await withWriteTransaction(db, async () => {
+    const p = (await personFor(db, u, id));
     if (!canManageGrowthArchive(p) && p.access !== 'self') denied();
-    if (!worksFor(db, u, id).some((w) => w.id === work && w.kind === kind)) {
+    if (!(await worksFor(db, u, id)).some((w) => w.id === work && w.kind === kind)) {
       if (
         !linkTitle ||
         !rank ||
         !file ||
-        !worksFor(db, u, id, linkTitle).some((w) => w.id === work && w.kind === kind)
+        !(await worksFor(db, u, id, linkTitle)).some((w) => w.id === work && w.kind === kind)
       )
         absent();
     }
     if (rank !== '' && (!/^\d{1,2}$/.test(rank) || Number(rank) < 1)) invalid('请填写 1 至 99 的实际顺位。');
-    const previous = db
+    const previous = (await db
       .prepare('SELECT file_id FROM growth_work_proofs WHERE person_id=? AND kind=? AND work_id=?')
-      .get(id, kind, work);
-    const fileId = file ? saveFile(db, id, null, file) : (previous?.file_id ?? null);
+      .get(id, kind, work));
+    const fileId = file ? (await saveFile(db, id, null, file)) : (previous?.file_id ?? null);
     if (file && previous?.file_id)
-      db.prepare('UPDATE growth_files SET withdrawn=1 WHERE id=?').run(previous.file_id);
-    db.prepare(
+      (await db.prepare('UPDATE growth_files SET withdrawn=1 WHERE id=?').run(previous.file_id));
+    (await db.prepare(
       `INSERT INTO growth_work_proofs VALUES(?,?,?,?,?) ON CONFLICT(person_id,kind,work_id)
       DO UPDATE SET rank=excluded.rank,file_id=excluded.file_id`,
-    ).run(id, kind, work, rank === '' ? null : Number(rank), fileId);
-  });
+    ).run(id, kind, work, rank === '' ? null : Number(rank), fileId));
+  }));
 }
-function synthesize(db: Db, p: GrowthPerson, works: GrowthWork[], entries: GrowthEntry[]): ThesisDirection {
-  const thesis = db
+async function synthesize(db: Db, p: GrowthPerson, works: GrowthWork[], entries: GrowthEntry[]): Promise<ThesisDirection> {
+  const thesis = (await db
     .prepare(
       'SELECT * FROM theses WHERE person_id=? AND deleted_at IS NULL ORDER BY updated_at DESC,id LIMIT 1',
     )
-    .get(p.id);
+    .get(p.id));
   const latest = entries.find((e) => !e.versions[0]!.withdrawn);
   const source = latest?.versions[0],
     response = latest?.responses.at(-1);
@@ -255,12 +256,12 @@ function synthesize(db: Db, p: GrowthPerson, works: GrowthWork[], entries: Growt
     sources,
   };
 }
-export function conditions(db: Db, u: AuthUser, p: GrowthPerson, entries: GrowthEntry[]): GrowthConditions {
-  const works = worksFor(db, u, p.id),
-    all = programs(db),
-    selected = db.prepare('SELECT program_id FROM growth_archives WHERE person_id=?').get(p.id)?.program_id;
+export async function conditions(db: Db, u: AuthUser, p: GrowthPerson, entries: GrowthEntry[]): Promise<GrowthConditions> {
+  const works = (await worksFor(db, u, p.id)),
+    all = (await programs(db)),
+    selected = (await db.prepare('SELECT program_id FROM growth_archives WHERE person_id=?').get(p.id))?.program_id;
   const chosen = all.find((a) => a.id === selected),
-    base = synthesize(db, p, works, entries);
+    base = (await synthesize(db, p, works, entries));
   const allowed = new Set([
     ...base.sources.map((s) => s.href),
     ...entries
@@ -278,11 +279,11 @@ export function conditions(db: Db, u: AuthUser, p: GrowthPerson, entries: Growth
         ...e.responses.flatMap((r) => r.files.map((f) => f.href)),
       ]),
   ]);
-  const edits = db
+  const edits = (await db
     .prepare(
       'SELECT d.revision,d.content,d.at,u.display_name AS author FROM growth_directions d JOIN users u ON u.id=d.actor WHERE person_id=? ORDER BY revision DESC',
     )
-    .all(p.id)
+    .all(p.id))
     .flatMap((r) => {
       const c = JSON.parse(String(r.content)) as ThesisDirection;
       return c.sources.every((s) => allowed.has(s.href))
@@ -298,15 +299,15 @@ export function conditions(db: Db, u: AuthUser, p: GrowthPerson, entries: Growth
     edits,
   };
 }
-export function saveDirection(db: Db, u: AuthUser, id: string, b: Record<string, unknown>) {
-  return withWriteTransaction(db, () => {
-    const p = personFor(db, u, id),
-      c = conditions(db, u, p, readEntries(db, id));
+export async function saveDirection(db: Db, u: AuthUser, id: string, b: Record<string, unknown>) {
+  return (await withWriteTransaction(db, async () => {
+    const p = (await personFor(db, u, id)),
+      c = (await conditions(db, u, p, (await readEntries(db, id))));
     const revision = Number(
-      db.prepare('SELECT max(revision) AS n FROM growth_directions WHERE person_id=?').get(id)?.n ?? 0,
+      (await db.prepare('SELECT max(revision) AS n FROM growth_directions WHERE person_id=?').get(id))?.n ?? 0,
     );
     if ((c.edits[0]?.revision ?? 0) !== b.revision) conflict('大论文建议已更新，请重新读取。');
-    const base = synthesize(db, p, c.works, readEntries(db, id));
+    const base = (await synthesize(db, p, c.works, (await readEntries(db, id))));
     const content: ThesisDirection = {
       title: field(b.title, '论文方向', 250),
       chapters: field(b.chapters, '章节', 4000),
@@ -314,12 +315,12 @@ export function saveDirection(db: Db, u: AuthUser, id: string, b: Record<string,
       gaps: field(b.gaps, '待补证据', 3000),
       sources: base.sources,
     };
-    db.prepare('INSERT INTO growth_directions VALUES(?,?,?,?,?)').run(
+    (await db.prepare('INSERT INTO growth_directions VALUES(?,?,?,?,?)').run(
       id,
       revision + 1,
       JSON.stringify(content),
       u.id,
       new Date().toISOString(),
-    );
-  });
+    ));
+  }));
 }

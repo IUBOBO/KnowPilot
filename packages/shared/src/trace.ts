@@ -120,6 +120,7 @@ export interface TraceRecordEvidence {
 /** 正文实际引用到的证据。 */
 export interface TraceCitationRef {
   id: string;
+  source?: import('./sources-v2.ts').SourceRefV2;
   chunkId: string | null;
   recordId: string | null;
   /** Source identity and version for callers that reauthorize evidence before reading. */

@@ -26,20 +26,20 @@ const config = {
 const models = createLabModels();
 models.completeSimple = () => { throw new Error('Export must not request a model'); };
 models.streamSimple = () => { throw new Error('Export must not request a model'); };
-const app = createApp({ db, config, schemaVersion: migration.toVersion, startedAt: Date.now(), models });
+const app = (await createApp({ db, config, schemaVersion: migration.toVersion, startedAt: Date.now(), models }));
 
 async function account(username: string, role: Role) {
   const id = await insertUser(db, username, { role, password: 'fixture-credential-only', displayName: username }, now);
-  const session = createSession(db, { userId: id, now: new Date(), idleDays: 1, maxDays: 1, ip: null, userAgent: null });
+  const session = (await createSession(db, { userId: id, now: new Date(), idleDays: 1, maxDays: 1, ip: null, userAgent: null }));
   return { id, cookie: SESSION_COOKIE + '=' + session.token };
 }
 
-function seedRun(runId: string, userId: string) {
-  insertAskRecord(db, {
+async function seedRun(runId: string, userId: string) {
+  (await insertAskRecord(db, {
     runId, userId, question: '合成问题', askedAt: stamp, consentConfirmed: true,
     outcome: 'ok', citationCount: 0, gapCount: 0, rounds: 0, durationMs: 0, warnings: [],
     usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 },
-  });
+  }));
 }
 
 function get(id: string, format: string, actor?: { cookie: string }) {
@@ -78,14 +78,14 @@ try {
   const admin = await account('export-admin', 'admin');
   const sourceTitle = '合成试验指南';
   const sourceText = '原件正文不进入导出';
-  db.prepare('INSERT INTO documents(id,material,title,status,content_hash,created_at,index_version,source_path) VALUES(?,?,?,?,?,?,?,?)')
-    .run('fixture-doc', 'paper', sourceTitle, 'ready', 'fixture-hash', stamp, 2, 'private-source-path');
-  db.prepare('INSERT INTO doc_chunks(id,doc_id,ordinal,text,text_seg,token_count,page,section_path) VALUES(?,?,?,?,?,?,?,?)')
-    .run('fixture-chunk', 'fixture-doc', 0, sourceText, sourceText, 1, 5, '["方法","校准"]');
+  (await db.prepare('INSERT INTO documents(id,material,title,status,content_hash,created_at,index_version,source_path) VALUES(?,?,?,?,?,?,?,?)')
+    .run('fixture-doc', 'paper', sourceTitle, 'ready', 'fixture-hash', stamp, 2, 'private-source-path'));
+  (await db.prepare('INSERT INTO doc_chunks(id,doc_id,ordinal,text,text_seg,token_count,page,section_path) VALUES(?,?,?,?,?,?,?,?)')
+    .run('fixture-chunk', 'fixture-doc', 0, sourceText, sourceText, 1, 5, '["方法","校准"]'));
   const runId = 'fixture-export-run';
-  seedRun(runId, owner.id);
-  db.prepare("UPDATE ask_records SET citation_count = 1 WHERE run_id = ?").run(runId);
-  db.prepare(
+  (await seedRun(runId, owner.id));
+  (await db.prepare("UPDATE ask_records SET citation_count = 1 WHERE run_id = ?").run(runId));
+  (await db.prepare(
     "INSERT INTO ask_run_traces (run_id,user_id,asked_at,outcome,stop_reason,delivery_status,last_stage,model,prompt_hash,route," +
     "duration_ms,turn,evidence_count,context_chars,budget_json,tool_trace_json,retrieval_hits_json,record_evidence_json," +
     "citation_map_json,claim_checks_json,plan_json,rewrite_rounds,rewrite_events_json,warnings_json,errors_json,recorded_at)" +
@@ -93,9 +93,9 @@ try {
     "1,1,1,20,'{}','[]','[]','[]',?,'[]','{}',0,'[]','[]','[]',?)"
   ).run(runId, owner.id, stamp, JSON.stringify([
     { id: 'E1', documentId: 'fixture-doc', chunkId: 'fixture-chunk', sourceVersion: '2' },
-  ]), stamp);
+  ]), stamp));
   const noCitation = 'fixture-empty-run';
-  seedRun(noCitation, owner.id);
+  (await seedRun(noCitation, owner.id));
   const body = [
     '## 实验记录',
     '合成摘录须在撤回后消失[第 1 轮 · E1]',
@@ -134,8 +134,8 @@ try {
   ].join('\n');
   const title = '合成校准记录';
   const tag = '合成私有标签';
-  const note = createResearchNote(db, owner.id, { title, body, tags: [tag],
-    runs: [{ runId, mode: 'answer' }, { runId: noCitation, mode: 'reference' }] });
+  const note = (await createResearchNote(db, owner.id, { title, body, tags: [tag],
+    runs: [{ runId, mode: 'answer' }, { runId: noCitation, mode: 'reference' }] }));
 
   for (const ext of ['md', 'pdf']) {
     assert.equal((await get(note.id, ext)).status, 401);
@@ -196,16 +196,16 @@ try {
   }
   assert(x('嵌套条目') > x('同层条目'));
   assert(x('无边框值乙') > x('无边框值甲'));
-  const unsafe = createResearchNote(db, owner.id, { title: '../合成校准\r\nX-Fake: value', tags: [], body: '' });
+  const unsafe = (await createResearchNote(db, owner.id, { title: '../合成校准\r\nX-Fake: value', tags: [], body: '' }));
   const normalizedName = filename(await get(unsafe.id, 'md', owner));
   assert(!/[.]{2}|[\\\\/\r\n:]/u.test(normalizedName) && normalizedName.endsWith('.md'));
-  const safe = createResearchNote(db, owner.id, { title: 'CON.txt', tags: [], body: '' });
+  const safe = (await createResearchNote(db, owner.id, { title: 'CON.txt', tags: [], body: '' }));
   assert.equal(filename(await get(safe.id, 'md', owner)), '研究笔记.md');
 
   // A zero-citation run was fully exportable above. A positive count with the same
   // missing trace must suppress free text in both downloadable formats.
   const changeCitationCount = db.prepare('UPDATE ask_records SET citation_count = ? WHERE run_id = ?');
-  changeCitationCount.run(1, noCitation);
+  (await changeCitationCount.run(1, noCitation));
   const incomplete = await get(note.id, 'md', owner);
   const incompletePdf = await get(note.id, 'pdf', owner);
   assert.equal(incomplete.headers.get('X-KnowPilot-Export-Restricted'), 'true');
@@ -214,12 +214,12 @@ try {
     assert(output.includes('部分引用记录缺失，无法核验'));
     assert(!output.includes(title) && !output.includes(tag) && !output.includes('合成摘录须在撤回后消失'));
   }
-  changeCitationCount.run(0, noCitation);
+  (await changeCitationCount.run(0, noCitation));
   assert.equal((await get(note.id, 'md', owner)).headers.get('X-KnowPilot-Export-Restricted'), null);
 
   // A changed version and a revoked document each require a fresh decision.
-  db.prepare('UPDATE documents SET index_version = 3 WHERE id = ?').run('fixture-doc');
-  const guardedMedia = createResearchNote(db, owner.id, {
+  (await db.prepare('UPDATE documents SET index_version = 3 WHERE id = ?').run('fixture-doc'));
+  const guardedMedia = (await createResearchNote(db, owner.id, {
     title: '媒体描述', tags: [], body: [
       '```invalid`info',
       '<img src="https://example.invalid/html.png">',
@@ -231,13 +231,13 @@ try {
       'src="https://example.invalid/math.png">',
       '$$',
     ].join('\n'),
-  });
+  }));
   const guardedText = await (await get(guardedMedia.id, 'md', owner)).text();
   assert(guardedText.includes('&lt;img') && guardedText.includes('（图表：缩略图）'));
   assert(guardedText.includes('$x<y$') && guardedText.includes('$f&lt;x>y$'));
   assert(guardedText.includes('&lt;img\nsrc="https://example.invalid/math.png">'));
   assert(!guardedText.includes('<img') && !guardedText.includes('![缩略图]'));
-  const dedented = createResearchNote(db, owner.id, {
+  const dedented = (await createResearchNote(db, owner.id, {
     title: '列表代码与独立图片', tags: [], body: [
       '- 准备检查',
       '  ```markdown',
@@ -246,7 +246,7 @@ try {
       '<img src="https://example.invalid/after-dedent.png">',
       '![独立图片说明](https://example.invalid/after-dedent-2.png)',
     ].join('\n'),
-  });
+  }));
   const dedentedText = await (await get(dedented.id, 'md', owner)).text();
   assert(dedentedText.includes('内部示例代码') && dedentedText.includes('&lt;img'));
   assert(dedentedText.includes('（图表：独立图片说明）'));
@@ -257,7 +257,7 @@ try {
   assert.equal(changed.status, 200);
   assert.equal(changed.headers.get('X-KnowPilot-Export-Restricted'), 'true');
   assert((await changed.text()).includes('引用版本已变更'));
-  db.prepare('UPDATE documents SET status = ? WHERE id = ?').run('deleted', 'fixture-doc');
+  (await db.prepare('UPDATE documents SET status = ? WHERE id = ?').run('deleted', 'fixture-doc'));
   const revoked = await get(note.id, 'md', owner);
   assert.equal(revoked.headers.get('X-KnowPilot-Export-Restricted'), 'true');
   const revokedText = await revoked.text();
@@ -272,15 +272,15 @@ try {
   }
   assert(!filename(revokedPdf).includes('合成校准记录'));
 
-  db.prepare('DELETE FROM ask_records WHERE run_id = ?').run(runId);
+  (await db.prepare('DELETE FROM ask_records WHERE run_id = ?').run(runId));
   const missing = await get(note.id, 'md', owner);
   assert.equal(missing.headers.get('X-KnowPilot-Export-Restricted'), 'true');
   assert((await missing.text()).includes('问答记录已失效或无权访问'));
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM knowledge_entries').get()?.n, 0);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM knowledge_entries').get())?.n, 0);
 
   console.log('PASS: owner-only authenticated export, revision fidelity, no-store, UTF-8 fallback filename, version/permission recheck, and restricted Markdown/PDF.');
   console.log('PASS: ' + String(pages.length) + ' PDF pages with extractable Chinese, repeated table headers, long cell continuation, formulas, chart alt and qualified citations.');
 } finally {
-  db.close();
+  (await db.close());
   rmSync(root, { recursive: true, force: true });
 }

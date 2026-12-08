@@ -31,26 +31,26 @@ const config = { ...loadConfig(), repoRoot: root, dbPath, uploadDir: join(root, 
   deepseekApiKey: undefined, modelBaseUrl: undefined, embedModelDir: join(root, 'offline'), ocrEnabled: false, codeRoots: [] };
 const models = createLabModels();
 const deps = { db,config,models };
-const app = createApp({ ...deps, schemaVersion: migration.toVersion, startedAt: Date.now() });
+const app = (await createApp({ ...deps, schemaVersion: migration.toVersion, startedAt: Date.now() }));
 const now = new Date();
-function user(id: string, role: Role) {
-  db.prepare(`INSERT INTO users (id,username,display_name,password_hash,role,created_at,updated_at)
-    VALUES (?,?,?,'fixture-hash',?,?,?)`).run(id,id,id,role,now.toISOString(),now.toISOString());
+async function user(id: string, role: Role) {
+  (await db.prepare(`INSERT INTO users (id,username,display_name,password_hash,role,created_at,updated_at)
+    VALUES (?,?,?,'fixture-hash',?,?,?)`).run(id,id,id,role,now.toISOString(),now.toISOString()));
   return { id, username:id, displayName:id, role, groupId:null } satisfies AuthUser;
 }
-const author = user('g4-lifecycle-author','member');
-const reviewer = user('g4-lifecycle-reviewer','mentor');
-const other = user('g4-lifecycle-other','member');
-function request(path: string, viewer: AuthUser, body?: object, method = 'POST') {
-  const token = createSession(db,{ userId:viewer.id,now,idleDays:1,maxDays:1,ip:null,userAgent:null }).token;
+const author = (await user('g4-lifecycle-author','member'));
+const reviewer = (await user('g4-lifecycle-reviewer','mentor'));
+const other = (await user('g4-lifecycle-other','member'));
+async function request(path: string, viewer: AuthUser, body?: object, method = 'POST') {
+  const token = (await createSession(db,{ userId:viewer.id,now,idleDays:1,maxDays:1,ip:null,userAgent:null })).token;
   const headers = new Headers({cookie:SESSION_COOKIE+'='+token});
   if (body === undefined) return app.request(path,{headers});
   headers.set('content-type','application/json');
   return app.request(path,{method,headers,body:JSON.stringify(body)});
 }
-const formal = (term: string) => db.prepare('SELECT count(*) AS n FROM doc_chunks_fts WHERE doc_chunks_fts MATCH ?').get(term)?.n;
-const get = (entry: KnowledgeEntry) => {
-  const stored = findById(db, entry.id);
+const formal = async (term: string) => (await db.prepare('SELECT count(*) AS n FROM doc_chunks_fts WHERE doc_chunks_fts MATCH ?').get(term))?.n;
+const get = async (entry: KnowledgeEntry) => {
+  const stored = (await findById(db, entry.id));
   assert(stored);
   return stored;
 };
@@ -68,25 +68,25 @@ async function confirm(draft: Awaited<ReturnType<typeof create>>) {
   assert.equal(response.status,200);
   return (await response.json() as ConfirmKnowledgeGroupResponse).results[0];
 }
-function resolve(entry: KnowledgeEntry, resolution: string, actor = reviewer, mergedContent?: string) {
-  return request('/api/v1/knowledge/'+entry.id+'/resolve',actor,{resolution,...(mergedContent===undefined?{}:{mergedContent})});
+async function resolve(entry: KnowledgeEntry, resolution: string, actor = reviewer, mergedContent?: string) {
+  return (await request('/api/v1/knowledge/'+entry.id+'/resolve',actor,{resolution,...(mergedContent===undefined?{}:{mergedContent})}));
 }
 const base = [
   '主题：合成审查', '项目：合成台账', '条件：模拟常温', '版本：v1', '时间：模拟日期',
   '结论：允许继续标定', '第一项合成检查 g4baselineproof。',
 ].join('\n');
 const baseline = await create(base);
-assert.equal(formal('g4baselineproof'),0);
+assert.equal((await formal('g4baselineproof')),0);
 assert.equal((await confirm(baseline))?.outcome,'active');
-assert(Number(formal('g4baselineproof'))>0);
+assert(Number((await formal('g4baselineproof')))>0);
 const priorDecision = { kind:'supersede', by:reviewer.id, at:now.toISOString(), supersededEntryId:'older-audit-fixture' };
-db.prepare("UPDATE knowledge_entries SET note=json_set(note,'$.resolution',json(?)) WHERE id=?")
-  .run(JSON.stringify(priorDecision),baseline.entry.id);
+(await db.prepare("UPDATE knowledge_entries SET note=json_set(note,'$.resolution',json(?)) WHERE id=?")
+  .run(JSON.stringify(priorDecision),baseline.entry.id));
 const duplicate = await create(base,other);
 assert.equal((await create(base,other)).groupId,duplicate.groupId);
 assert.match((await confirm(duplicate))!.message,/完全重复/u);
-assert.equal(get(duplicate.entry).status,'proposed');
-assert.equal(Number(formal('g4baselineproof')),1);
+assert.equal((await get(duplicate.entry)).status,'proposed');
+assert.equal(Number((await formal('g4baselineproof'))),1);
 
 const supplement = await create(base+'\n第二项合成检查 g4supplementproof。');
 const submittedBody = supplement.entry.content+'\n作者补记供审核复核的步骤 g4submissionsnapshot。';
@@ -94,17 +94,17 @@ const edited = await request('/api/v1/knowledge/'+supplement.entry.id+'/draft',a
   revision:supplement.entry.note?.revision, kind:supplement.entry.kind, content:submittedBody,
 },'PATCH');
 assert.equal(edited.status,200);
-assert.equal(get(supplement.entry).note?.revision,2);
+assert.equal((await get(supplement.entry)).note?.revision,2);
 assert.equal((await confirm(supplement))?.outcome,'conflicted');
-assert.equal(get(supplement.entry).note?.lifecycle?.kind,'supplement');
-assert.equal(formal('g4supplementproof'),0);
-assert.equal(get(baseline.entry).status,'active');
+assert.equal((await get(supplement.entry)).note?.lifecycle?.kind,'supplement');
+assert.equal((await formal('g4supplementproof')),0);
+assert.equal((await get(baseline.entry)).status,'active');
 assert.equal((await resolve(supplement.entry,'merge',author,'没有审核权限的输入。')).status,403);
 assert.equal((await resolve(supplement.entry,'merge')).status,400);
 const newest = db.prepare(`INSERT INTO knowledge_entries
   (id,kind,status,content,source_type,observed_at,created_by,group_id)
   VALUES(?,'fact','active','仅供列表分页的合成行。','manual','2099-01-01',?,?)`);
-for (let i=0;i<201;i++) newest.run('recent-fixture-'+i,author.id,'recent-fixture-group-'+i);
+for (let i=0;i<201;i++) (await newest.run('recent-fixture-'+i,author.id,'recent-fixture-group-'+i));
 const list = await request('/api/v1/knowledge?limit=200',reviewer);
 assert.equal((await list.json() as { items: KnowledgeEntry[] }).items.some((entry)=>entry.id===baseline.entry.id),false);
 const queue = await request('/api/v1/knowledge/review',reviewer);
@@ -118,40 +118,40 @@ assert.equal(queued.note?.draftSource,undefined);
 assert.equal(queued.content,submittedBody);
 assert.equal(queueBody.sources?.[queued.id]?.verification,'submitted');
 assert.equal(queueBody.sources?.[queued.id]?.version,undefined);
-db.prepare("DELETE FROM knowledge_entries WHERE id LIKE 'recent-fixture-%'").run();
+(await db.prepare("DELETE FROM knowledge_entries WHERE id LIKE 'recent-fixture-%'").run());
 
 assert.equal((await resolve(supplement.entry,'merge',reviewer,base.replace('主题：合成审查','主题：合成审查  '))).status,409);
 const merged = base.replace('第一项合成检查 g4baselineproof。','人工合并两项检查 g4mergedproof。');
 const beforeFiles = readdirSync(config.uploadDir).sort();
-db.exec(`CREATE TEMP TRIGGER g4_fail_supersede BEFORE UPDATE ON knowledge_entries
-  WHEN NEW.status='superseded' BEGIN SELECT RAISE(ABORT, 'fixture lifecycle write failure'); END`);
+(await db.exec(`CREATE TEMP TRIGGER g4_fail_supersede BEFORE UPDATE ON knowledge_entries
+  WHEN NEW.status='superseded' BEGIN SELECT RAISE(ABORT, 'fixture lifecycle write failure'); END`));
 try {
   const failed = await resolve(supplement.entry,'merge',reviewer,merged);
   assert.equal(failed.status,500);
-  assert.equal(get(baseline.entry).status,'active');
-  assert.equal(get(supplement.entry).status,'conflicted');
-  assert.equal(get(supplement.entry).content,submittedBody);
-  assert.equal(get(supplement.entry).note?.reviewSubmission,undefined);
-  assert.equal(formal('g4mergedproof'),0);
+  assert.equal((await get(baseline.entry)).status,'active');
+  assert.equal((await get(supplement.entry)).status,'conflicted');
+  assert.equal((await get(supplement.entry)).content,submittedBody);
+  assert.equal((await get(supplement.entry)).note?.reviewSubmission,undefined);
+  assert.equal((await formal('g4mergedproof')),0);
   assert.deepEqual(readdirSync(config.uploadDir).sort(),beforeFiles);
-} finally { db.exec('DROP TRIGGER g4_fail_supersede'); }
+} finally { (await db.exec('DROP TRIGGER g4_fail_supersede')); }
 const delayedReviewer = new DatabaseSync(dbPath, { enableForeignKeyConstraints: true });
-assert.equal(findById(delayedReviewer,supplement.entry.id)?.status,'conflicted');
+assert.equal((await findById(delayedReviewer,supplement.entry.id))?.status,'conflicted');
 const approvedMerge = await resolve(supplement.entry,'merge',reviewer,merged);
-assert.equal(markRejected(delayedReviewer,supplement.entry.id,null,'conflicted'),false);
-delayedReviewer.close();
+assert.equal((await markRejected(delayedReviewer,supplement.entry.id,null,'conflicted')),false);
+(await delayedReviewer.close());
 assert.equal(approvedMerge.status,200,await approvedMerge.clone().text());
 const mergeResult = await approvedMerge.json() as ResolveKnowledgeResponse;
 assert.equal(mergeResult.entry.content,merged);
 assert.equal(mergeResult.entry.note?.lifecycle?.mode,'merge');
 assert.equal(mergeResult.supersededEntryId,baseline.entry.id);
-assert.equal(get(baseline.entry).content,base);
-assert.deepEqual(get(baseline.entry).note?.resolution,priorDecision);
-assert.equal(get(baseline.entry).note?.replacement?.entryId,supplement.entry.id);
+assert.equal((await get(baseline.entry)).content,base);
+assert.deepEqual((await get(baseline.entry)).note?.resolution,priorDecision);
+assert.equal((await get(baseline.entry)).note?.replacement?.entryId,supplement.entry.id);
 assert.equal(mergeResult.entry.note?.draftDetails?.claim,'reviewed_merge');
 assert.equal(mergeResult.entry.note?.revision,3);
 assert.equal(mergeResult.entry.note?.reviewSubmission,undefined);
-assert.deepEqual(get(supplement.entry).note?.reviewSubmission,{revision:2,content:submittedBody,details:{claim:'edited'}});
+assert.deepEqual((await get(supplement.entry)).note?.reviewSubmission,{revision:2,content:submittedBody,details:{claim:'edited'}});
 const publishedMine = await request('/api/v1/knowledge?limit=200',author);
 const mine = (await publishedMine.json() as {items:KnowledgeEntry[]}).items.find((entry)=>entry.id===supplement.entry.id);
 assert.equal(mine?.note?.reviewSubmission?.content,submittedBody);
@@ -161,27 +161,27 @@ assert.equal(visible?.content,merged);
 assert.equal(visible?.note?.reviewSubmission,undefined);
 const publishedOther = await request('/api/v1/knowledge?limit=200',other);
 assert(!(await publishedOther.text()).includes('g4submissionsnapshot'));
-assert.equal(formal('g4submissionsnapshot'),0);
+assert.equal((await formal('g4submissionsnapshot')),0);
 const download = await request('/api/v1/documents/'+mergeResult.entry.documentId+'/file',other);
 assert.equal(download.status,200);
 const content = await download.text();
 assert.match(content,/内容性质：审核者合并/u);
 assert.doesNotMatch(content,/内容性质：用户经验|g4submissionsnapshot/u);
-assert.equal(get(baseline.entry).status,'superseded');
-assert.equal(formal('g4baselineproof'),0);
-assert(Number(formal('g4mergedproof'))>0);
+assert.equal((await get(baseline.entry)).status,'superseded');
+assert.equal((await formal('g4baselineproof')),0);
+assert(Number((await formal('g4mergedproof')))>0);
 console.log('PASS new and duplicate, queued supplement, authorization and transactional merge rollback/retry');
 
 const versionText = merged.replace('v1','v2').replace('g4mergedproof','g4versionproof');
 const version = await create(versionText);
 assert.equal((await confirm(version))?.outcome,'conflicted');
-assert.equal(get(version.entry).note?.lifecycle?.kind,'version');
-const targetDoc = get(supplement.entry).documentId!;
-db.prepare('UPDATE documents SET index_version=index_version+1 WHERE id=?').run(targetDoc);
+assert.equal((await get(version.entry)).note?.lifecycle?.kind,'version');
+const targetDoc = (await get(supplement.entry)).documentId!;
+(await db.prepare('UPDATE documents SET index_version=index_version+1 WHERE id=?').run(targetDoc));
 const stale = await resolve(version.entry,'supersede');
 assert.equal(stale.status,409);
-assert.equal(formal('g4versionproof'),0);
-assert(Number(formal('g4mergedproof'))>0);
+assert.equal((await formal('g4versionproof')),0);
+assert(Number((await formal('g4mergedproof')))>0);
 assert.match(await stale.text(),/先驳回/u);
 assert.equal((await resolve(version.entry,'reject')).status,200);
 const replay = await request('/api/v1/knowledge/'+version.entry.id+'/resubmit',author,{});
@@ -189,38 +189,38 @@ assert.equal(replay.status,200);
 const refreshed = (await replay.json() as {entry:KnowledgeEntry}).entry;
 assert.equal((await confirm({groupId:refreshed.groupId,entry:refreshed,actor:author}))?.outcome,'conflicted');
 assert.equal((await resolve(refreshed,'supersede')).status,200);
-assert.equal(get(refreshed).note?.lifecycle?.mode,'update');
-assert.equal(get(supplement.entry).status,'superseded');
-assert.equal(formal('g4mergedproof'),0);
-assert(Number(formal('g4versionproof'))>0);
+assert.equal((await get(refreshed)).note?.lifecycle?.mode,'update');
+assert.equal((await get(supplement.entry)).status,'superseded');
+assert.equal((await formal('g4mergedproof')),0);
+assert(Number((await formal('g4versionproof')))>0);
 
 const conflicting = await create(versionText.replace('允许继续标定','不允许继续标定').replace('g4versionproof','g4conflictproof'));
 assert.equal((await confirm(conflicting))?.outcome,'conflicted');
-assert.equal(get(conflicting.entry).note?.lifecycle?.kind,'conflict');
-assert.equal(formal('g4conflictproof'),0);
+assert.equal((await get(conflicting.entry)).note?.lifecycle?.kind,'conflict');
+assert.equal((await formal('g4conflictproof')),0);
 assert.equal((await resolve(conflicting.entry,'reject')).status,200);
-assert.equal(get(conflicting.entry).note?.lifecycle?.mode,'reject');
-assert(Number(formal('g4versionproof'))>0);
+assert.equal((await get(conflicting.entry)).note?.lifecycle?.mode,'reject');
+assert(Number((await formal('g4versionproof')))>0);
 const incomplete = await create(versionText.replace('时间：模拟日期\n','').replace('g4versionproof','g4missingproof'));
 const incompleteResult = await confirm(incomplete);
 assert.match(incompleteResult!.message,/材料相似.*写清研究对象和适用条件/u);
-assert.deepEqual(incompleteResult?.comparison,{excerpt:get(refreshed).content,chunkId:get(refreshed).firstChunkId});
-assert.equal(formal('g4missingproof'),0);
+assert.deepEqual(incompleteResult?.comparison,{excerpt:(await get(refreshed)).content,chunkId:(await get(refreshed)).firstChunkId});
+assert.equal((await formal('g4missingproof')),0);
 const ambiguous = await create(versionText.replace('条件：模拟常温','条件：模拟常温\n条件：其他实验温度')
   .replace('允许继续标定','不允许继续标定').replace('g4versionproof','g4ambiguousproof'));
 assert.equal((await confirm(ambiguous))?.outcome,'skipped');
-assert.equal(get(ambiguous.entry).status,'proposed');
-assert.equal(formal('g4ambiguousproof'),0);
+assert.equal((await get(ambiguous.entry)).status,'proposed');
+assert.equal((await formal('g4ambiguousproof')),0);
 const independent = await create(versionText.replace('模拟常温','第二种条件').replace('允许继续标定','不允许继续标定')
   .replace('g4versionproof','g4independentproof'));
 assert.equal((await confirm(independent))?.outcome,'active');
-assert(Number(formal('g4independentproof'))>0);
+assert(Number((await formal('g4independentproof')))>0);
 const secretTime = '私有时间标记secretfixturetime';
 const noteBody = versionText.replace('版本：v2','版本：v9').replace('时间：模拟日期','时间：'+secretTime);
-const original = createResearchNote(db,author.id,{title:'合成撤权审核',body:noteBody,tags:[],runs:[]});
+const original = (await createResearchNote(db,author.id,{title:'合成撤权审核',body:noteBody,tags:[],runs:[]}));
 const privateReview = await create(noteBody,author,{kind:'note',id:original.id,revision:original.revision});
 assert.equal((await confirm(privateReview))?.outcome,'conflicted');
-assert.equal(get(privateReview.entry).note?.lifecycle?.incomingContext.time,secretTime);
+assert.equal((await get(privateReview.entry)).note?.lifecycle?.incomingContext.time,secretTime);
 const privateSources = await request('/api/v1/knowledge/review',reviewer);
 const privateProjection = await privateSources.json() as KnowledgeReviewQueueResponse;
 const privateStatus = privateProjection.sources?.[privateReview.entry.id];
@@ -229,7 +229,7 @@ assert.equal(privateStatus?.version,String(original.revision));
 assert.equal(privateStatus?.document,undefined);
 assert(!JSON.stringify(privateProjection).includes(original.id));
 assert.equal((await request('/api/v1/knowledge/review/'+privateReview.entry.id+'/source',reviewer)).status,404);
-db.prepare('UPDATE research_notes SET revision=revision+1 WHERE id=?').run(original.id);
+(await db.prepare('UPDATE research_notes SET revision=revision+1 WHERE id=?').run(original.id));
 const revokedQueue = await request('/api/v1/knowledge/review',reviewer);
 const revokedBody = await revokedQueue.text();
 assert.match(revokedBody,/来源已失效/u);
@@ -238,25 +238,25 @@ assert.deepEqual((JSON.parse(revokedBody) as KnowledgeReviewQueueResponse).sourc
   {kind:'note',verification:'unavailable'});
 assert.equal((await resolve(privateReview.entry,'supersede')).status,409);
 assert.equal((await request('/api/v1/knowledge/'+refreshed.id+'/withdraw',author,{reason:'合成撤回验证'})).status,200);
-assert.equal(get(refreshed).status,'withdrawn');
-assert.equal(formal('g4versionproof'),0);
-assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+assert.equal((await get(refreshed)).status,'withdrawn');
+assert.equal((await formal('g4versionproof')),0);
+assert.deepEqual((await db.prepare('PRAGMA foreign_key_check').all()),[]);
 console.log('PASS version update, stale target recovery, privacy redaction, conflict rejection, insufficient evidence, different conditions and withdrawal');
 
 const legacy = await create(base.replace('合成审查','旧版结构化草稿').replace('合成台账','旧版单独项目'));
-db.prepare("UPDATE knowledge_entries SET note=json_remove(note,'$.lifecycleVersion') WHERE id=?").run(legacy.entry.id);
+(await db.prepare("UPDATE knowledge_entries SET note=json_remove(note,'$.lifecycleVersion') WHERE id=?").run(legacy.entry.id));
 assert.match((await confirm(legacy))!.message,/未做冲突检测/u);
 const plain = await create('实验室流程要求样品经过复核后才能进入下一阶段，复核负责人需要记录复核结果。');
 assert.equal((await confirm(plain))?.outcome,'active');
 const plainConflict = await create('实验室流程要求样品无需经过复核就能进入下一阶段，复核负责人无需记录复核结果。');
 assert.match((await confirm(plainConflict))!.message,/材料相似.*写清研究对象和适用条件/u);
-assert.equal(get(plainConflict.entry).status,'proposed');
-const documentBody = get(independent.entry).content+'\n作为原资料的合成依据。';
+assert.equal((await get(plainConflict.entry)).status,'proposed');
+const documentBody = (await get(independent.entry)).content+'\n作为原资料的合成依据。';
 const upload = new FormData();
 upload.set('file',new File([documentBody],'review-source-fixture.txt',{type:'text/plain'}));
 upload.set('material','paper');
 upload.set('consentConfirmed','true');
-const cookie = SESSION_COOKIE+'='+createSession(db,{userId:author.id,now,idleDays:1,maxDays:1,ip:null,userAgent:null}).token;
+const cookie = SESSION_COOKIE+'='+(await createSession(db,{userId:author.id,now,idleDays:1,maxDays:1,ip:null,userAgent:null})).token;
 const result = await app.request('/api/v1/documents',{method:'POST',headers:{cookie},body:upload});
 assert.equal(result.status,201);
 const queuedUpload = await result.json() as UploadDocumentResponse;
@@ -303,7 +303,7 @@ const originalFile = await request(sourcePath+'/file',reviewer);
 assert.equal(originalFile.status,200);
 assert.match(await originalFile.text(),/作为原资料的合成依据/u);
 assert.equal(originalFile.headers.get('Cache-Control'),'private, no-store');
-db.prepare('UPDATE documents SET index_version=index_version+1 WHERE id=?').run(rawDocument.id);
+(await db.prepare('UPDATE documents SET index_version=index_version+1 WHERE id=?').run(rawDocument.id));
 assert.equal((await request(sourcePath,reviewer)).status,404);
 assert.equal((await request(sourcePath+'/file',reviewer)).status,404);
 assert.equal((await resolve(documentDraft.entry,'supersede')).status,409);
@@ -314,65 +314,65 @@ const scopedVectorOnly = await create([
   '不具备可核对结论的合成正文 g4scopedvectorprobe。',
 ].join('\n'));
 let detectorCalls = 0;
-await assert.rejects(checkDraftPublication(db,config,author,get(scopedVectorOnly.entry),async (_db,_config,_entry,eligible) => {
+await assert.rejects(checkDraftPublication(db,config,author,(await get(scopedVectorOnly.entry)),async (_db,_config,_entry,eligible) => {
   detectorCalls++;
   assert.equal(eligible?.(independent.entry.id),false);
   assert.equal(eligible?.(plain.entry.id),true);
   return {kind:'conflict',conflict:{ model:'synthetic-vector', score:0.95, threshold:0.7, neighborEntryId:plain.entry.id,
-    neighborDocumentId:get(plain.entry).documentId!, neighborExcerpt:'授权合成资料' }};
+    neighborDocumentId:(await get(plain.entry)).documentId!, neighborExcerpt:'授权合成资料' }};
 }),/还无法判断两条是否属于同一事实/u);
 assert.equal(detectorCalls,1);
-assert.equal(get(scopedVectorOnly.entry).status,'proposed');
-assert.equal(formal('g4scopedvectorprobe'),0);
+assert.equal((await get(scopedVectorOnly.entry)).status,'proposed');
+assert.equal((await formal('g4scopedvectorprobe')),0);
 console.log('PASS fully labeled lexical-new draft still checks vectors; known different conditions are excluded');
 
-const clearWhileStaged = await checkDraftPublication(db,config,author,get(scopedVectorOnly.entry),async () => ({kind:'clear'}));
+const clearWhileStaged = await checkDraftPublication(db,config,author,(await get(scopedVectorOnly.entry)),async () => ({kind:'clear'}));
 assert(clearWhileStaged.vectorRevision);
-assert.doesNotThrow(() => assertStillDirectPublication(db,author,get(scopedVectorOnly.entry),clearWhileStaged.vectorRevision));
+await assert.doesNotReject(async () => (await assertStillDirectPublication(db,author,(await get(scopedVectorOnly.entry)),clearWhileStaged.vectorRevision)));
 const unavailableVector = async () => ({kind:'skipped' as const, reason:'隔离模型暂不可用'});
-const skippedWhileStaged = await checkDraftPublication(db,config,author,get(scopedVectorOnly.entry),unavailableVector);
+const skippedWhileStaged = await checkDraftPublication(db,config,author,(await get(scopedVectorOnly.entry)),unavailableVector);
 assert.equal(skippedWhileStaged.check.kind,'skipped');
 assert(skippedWhileStaged.vectorRevision);
-assert.doesNotThrow(() => assertStillDirectPublication(db,author,get(scopedVectorOnly.entry),skippedWhileStaged.vectorRevision));
+await assert.doesNotReject(async () => (await assertStillDirectPublication(db,author,(await get(scopedVectorOnly.entry)),skippedWhileStaged.vectorRevision)));
 const anotherPublication = await create('合成报告用无关词汇记录本期独立试验流程 g4concurrentpublication。');
 assert.equal((await confirm(anotherPublication))?.outcome,'active');
-assert.throws(() => assertStillDirectPublication(db,author,get(scopedVectorOnly.entry),clearWhileStaged.vectorRevision),
+await assert.rejects(async () => (await assertStillDirectPublication(db,author,(await get(scopedVectorOnly.entry)),clearWhileStaged.vectorRevision)),
   /正式知识在处理期间发生变化/u);
-assert.throws(() => assertStillDirectPublication(db,author,get(scopedVectorOnly.entry),skippedWhileStaged.vectorRevision),
+await assert.rejects(async () => (await assertStillDirectPublication(db,author,(await get(scopedVectorOnly.entry)),skippedWhileStaged.vectorRevision)),
   /正式知识在处理期间发生变化/u);
-assert.equal(get(scopedVectorOnly.entry).status,'proposed');
-assert.equal(formal('g4scopedvectorprobe'),0);
-const beforeBackfill = await checkDraftPublication(db,config,author,get(scopedVectorOnly.entry),async () => ({kind:'clear'}));
+assert.equal((await get(scopedVectorOnly.entry)).status,'proposed');
+assert.equal((await formal('g4scopedvectorprobe')),0);
+const beforeBackfill = await checkDraftPublication(db,config,author,(await get(scopedVectorOnly.entry)),async () => ({kind:'clear'}));
 assert(beforeBackfill.vectorRevision);
-const skippedBeforeBackfill = await checkDraftPublication(db,config,author,get(scopedVectorOnly.entry),unavailableVector);
+const skippedBeforeBackfill = await checkDraftPublication(db,config,author,(await get(scopedVectorOnly.entry)),unavailableVector);
 assert(skippedBeforeBackfill.vectorRevision);
-const newChunk = get(anotherPublication.entry).firstChunkId!;
-db.prepare('INSERT INTO chunk_embeddings(chunk_id,model,dim,vec,created_at) VALUES(?,?,?,?,?)')
-  .run(newChunk,'fixture-other-model',1,Buffer.from(new Float32Array([1]).buffer),now.toISOString());
-assert.doesNotThrow(() => assertStillDirectPublication(db,author,get(scopedVectorOnly.entry),beforeBackfill.vectorRevision));
-assert.doesNotThrow(() => assertStillDirectPublication(db,author,get(scopedVectorOnly.entry),skippedBeforeBackfill.vectorRevision));
-db.prepare('UPDATE chunk_embeddings SET model=? WHERE chunk_id=?').run(embeddingModelKey(config),newChunk);
-assert.throws(() => assertStillDirectPublication(db,author,get(scopedVectorOnly.entry),beforeBackfill.vectorRevision),
+const newChunk = (await get(anotherPublication.entry)).firstChunkId!;
+(await db.prepare('INSERT INTO chunk_embeddings(chunk_id,model,dim,vec,created_at) VALUES(?,?,?,?,?)')
+  .run(newChunk,'fixture-other-model',1,Buffer.from(new Float32Array([1]).buffer),now.toISOString()));
+await assert.doesNotReject(async () => (await assertStillDirectPublication(db,author,(await get(scopedVectorOnly.entry)),beforeBackfill.vectorRevision)));
+await assert.doesNotReject(async () => (await assertStillDirectPublication(db,author,(await get(scopedVectorOnly.entry)),skippedBeforeBackfill.vectorRevision)));
+(await db.prepare('UPDATE chunk_embeddings SET model=? WHERE chunk_id=?').run(embeddingModelKey(config),newChunk));
+await assert.rejects(async () => (await assertStillDirectPublication(db,author,(await get(scopedVectorOnly.entry)),beforeBackfill.vectorRevision)),
   /正式知识在处理期间发生变化/u);
-assert.throws(() => assertStillDirectPublication(db,author,get(scopedVectorOnly.entry),skippedBeforeBackfill.vectorRevision),
+await assert.rejects(async () => (await assertStillDirectPublication(db,author,(await get(scopedVectorOnly.entry)),skippedBeforeBackfill.vectorRevision)),
   /正式知识在处理期间发生变化/u);
-assert.equal(formal('g4scopedvectorprobe'),0);
+assert.equal((await formal('g4scopedvectorprobe')),0);
 console.log('PASS staged publication rechecks candidate revisions after admission or model backfill, including skipped vector checks');
 
 const vectorOnly = await create('采用另一整套合成说明描述完全不同的术语向量用例 vectoronlyfixture。');
 const vectorCheck: ConflictCheck = { kind:'conflict', conflict:{
   model:'synthetic-vector', score:0.99, threshold:0.7, neighborEntryId:refreshed.id,
-  neighborDocumentId:get(refreshed).documentId!, neighborExcerpt:'合成相似摘要',
+  neighborDocumentId:(await get(refreshed)).documentId!, neighborExcerpt:'合成相似摘要',
 } };
-await assert.rejects(checkDraftPublication(db,config,author,get(vectorOnly.entry),async () => vectorCheck),
+await assert.rejects(checkDraftPublication(db,config,author,(await get(vectorOnly.entry)),async () => vectorCheck),
   /还无法判断两条是否属于同一事实/u);
-assert.equal(get(vectorOnly.entry).status,'proposed');
-assert.equal(formal('vectoronlyfixture'),0);
-markConflicted(db,vectorOnly.entry.id,{ ...get(vectorOnly.entry).note, conflict:vectorCheck.conflict });
+assert.equal((await get(vectorOnly.entry)).status,'proposed');
+assert.equal((await formal('vectoronlyfixture')),0);
+(await markConflicted(db,vectorOnly.entry.id,{ ...(await get(vectorOnly.entry)).note, conflict:vectorCheck.conflict }));
 assert.equal((await resolve(vectorOnly.entry,'supersede')).status,409);
-assert.equal(get(vectorOnly.entry).status,'conflicted');
-assert.equal(get(refreshed).status,'withdrawn');
-assert.equal(formal('vectoronlyfixture'),0);
+assert.equal((await get(vectorOnly.entry)).status,'conflicted');
+assert.equal((await get(refreshed)).status,'withdrawn');
+assert.equal((await formal('vectoronlyfixture')),0);
 assert.equal((await resolve(vectorOnly.entry,'reject')).status,200);
 console.log('PASS legacy confirmation, ambiguous conditions and vector-only candidates stay private, unversioned replacement is denied');
 
@@ -385,7 +385,7 @@ const { documentId:paperId } = await uploadDocument(db,config,{
   material:'paper', uploadedBy:author.id, consentConfirmedBy:author.id,
 });
 await ingestDocument(db,config,paperId);
-const paper = db.prepare('SELECT c.id,d.index_version FROM doc_chunks c JOIN documents d ON c.doc_id=d.id WHERE d.id=?').get(paperId);
+const paper = (await db.prepare('SELECT c.id,d.index_version FROM doc_chunks c JOIN documents d ON c.doc_id=d.id WHERE d.id=?').get(paperId));
 assert(paper);
 const paperSource = {kind:'document',id:paperId,chunkId:String(paper.id),version:String(paper.index_version)} as const;
 const paperFacts = [
@@ -402,7 +402,7 @@ async function checkedPaperFact(fact: typeof paperFacts[number]) {
     revision:entry.note?.revision,kind:'fact',content:fact.content,evidence:fact.evidence,evidenceReviewed:true,
   },'PATCH');
   assert.equal(response.status,200);
-  return get(entry);
+  return (await get(entry));
 }
 async function confirmPaperFact(entry: KnowledgeEntry) {
   const response = await request('/api/v1/knowledge/groups/'+paperDrafts.groupId+'/confirm/'+entry.id,author,
@@ -418,17 +418,17 @@ const grantResult = await checkDraftPublication(db,config,author,grantDraft,asyn
   assert.equal(eligible?.(contactDraft.id),false);
   return {kind:'clear'};
 });
-assertStillDirectPublication(db,author,grantDraft,grantResult.vectorRevision);
+(await assertStillDirectPublication(db,author,grantDraft,grantResult.vectorRevision));
 await confirmPaperFact(grantDraft);
 const secondDraft = await checkedPaperFact(paperFacts[2]);
 await confirmPaperFact(secondDraft);
-const similar = {...get(grantDraft),content:'合成论文《'+heading+'》的资助来源为'+firstGrant+'。'};
-const comparable = (entry: KnowledgeEntry) => vectorCandidates(db,author,entry.content,embeddingModelKey(config),documentFact(entry)).ids;
-assert(comparable(similar).has(grantDraft.id));
-assert(!comparable(similar).has(secondDraft.id));
-assert(!comparable(similar).has(contactDraft.id));
-assert(comparable({...similar,content:'《'+heading+'》仅受'+firstGrant+'资助。'}).has(secondDraft.id));
+const similar = {...(await get(grantDraft)),content:'合成论文《'+heading+'》的资助来源为'+firstGrant+'。'};
+const comparable = async (entry: KnowledgeEntry) => (await vectorCandidates(db,author,entry.content,embeddingModelKey(config),documentFact(entry))).ids;
+assert((await comparable(similar)).has(grantDraft.id));
+assert(!(await comparable(similar)).has(secondDraft.id));
+assert(!(await comparable(similar)).has(contactDraft.id));
+assert((await comparable({...similar,content:'《'+heading+'》仅受'+firstGrant+'资助。'})).has(secondDraft.id));
 const unsupported = {...similar,content:similar.content.replace('TEST202601','TEST203001')};
-assert(comparable(unsupported).has(contactDraft.id));
+assert((await comparable(unsupported)).has(contactDraft.id));
 console.log('PASS 同一论文内有原文依据的不同项目及通讯信息分别入库，仍比较同一项目及无法确定的表述');
-db.close();
+(await db.close());

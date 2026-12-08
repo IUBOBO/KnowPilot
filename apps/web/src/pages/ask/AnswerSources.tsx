@@ -19,6 +19,7 @@ export function AnswerSources({ citations, citationOpen }: {
 }
 
 export function sourceHref(citation: Citation): string | undefined {
+  if (citation.sourceType === 'knowledge') return `/library?read=${encodeURIComponent(citation.source.sourceId)}&revision=${encodeURIComponent(citation.source.revision)}`;
   if (citation.sourceType === 'document') return `/chunk/${encodeURIComponent(citation.chunkId)}`;
   const id = encodeURIComponent(citation.recordId);
   const title = encodeURIComponent(citation.recordTitle);
@@ -70,7 +71,7 @@ function CitationMark({ cite, href, context }: { cite: Citation; href: string; c
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const label = cite.id.slice(1);
-  const title = cite.sourceType === 'document' ? cite.documentTitle : cite.recordTitle;
+  const title = cite.sourceType === 'knowledge' ? cite.title : cite.sourceType === 'document' ? cite.documentTitle : cite.recordTitle;
   return <span className="cite-wrap" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
     <Link className="cite-mark" data-citation-id={cite.id} to={href} aria-label={'来源 ' + label + '：' + title}
       onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onClick={(event) => {
@@ -112,6 +113,11 @@ function CitationPreview({ citation, runId, compact }: {
   if (evidence.kind === 'unavailable') return <span className="cite-pop-text">此证据不可读取。</span>;
 
   const size = compact ? 140 : 240;
+  if (evidence.kind === 'knowledge') return <>
+    <span className="cite-pop-title">{evidence.title}</span>
+    <span className="cite-pop-meta">{{document:'原始文档',wiki:'Wiki',faq:'FAQ',record:'业务记录'}[evidence.source.kind]} · 版本 {evidence.source.revision}</span>
+    <span className="cite-pop-text">{evidence.body.slice(0,size)}{evidence.body.length>size?'…':''}</span>
+  </>;
   if (evidence.kind === 'record') {
     const { hit, version } = evidence;
     return <>
@@ -145,7 +151,7 @@ function CitationCard({ citation, citationOpen }: { citation: Citation; citation
       <span className="pill">{citation.id.slice(1)}</span>
       {href !== undefined && <Link className="side-link" to={href} onClick={(event) => {
         if (citationOpen !== undefined) openCitation(event, citation, citationOpen);
-      }}>{citation.sourceType === 'document' ? '查看原文' : '查看记录'}</Link>}
+      }}>{citation.sourceType === 'record' ? '查看记录' : '查看原文'}</Link>}
     </p>
     <div className="cite-preview">
       <CitationPreview citation={citation} runId={citationOpen?.runId} compact={false} />

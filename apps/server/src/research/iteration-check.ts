@@ -49,9 +49,9 @@ const at = new Date().toISOString(),
     groupId: null,
   };
 for (const id of ["owner", "other"])
-  db.prepare(
+  (await db.prepare(
     "INSERT INTO users(id,username,display_name,password_hash,role,created_at,updated_at) VALUES(?,?,?,'unused','member',?,?)",
-  ).run(id, id, id, at, at);
+  ).run(id, id, id, at, at));
 let calls = 0;
 const models = mockResearchModels({
     onCall: () => {
@@ -60,21 +60,21 @@ const models = mockResearchModels({
   }),
   deps = { db, config, models };
 const runtime = new ResearchRuntime(deps);
-const app = createApp({
+const app = (await createApp({
   ...deps,
   schemaVersion: migration.toVersion,
   startedAt: Date.now(),
-});
+}));
 const cookies = new Map<string, string>();
 for (const id of ["owner", "other"]) {
-  const { token } = createSession(db, {
+  const { token } = (await createSession(db, {
     userId: id,
     now: new Date(),
     idleDays: 1,
     maxDays: 1,
     ip: null,
     userAgent: null,
-  });
+  }));
   cookies.set(id, `${SESSION_COOKIE}=${token}`);
 }
 const api = (path: string, method = "GET", body?: unknown, who = "owner") =>
@@ -84,7 +84,7 @@ const api = (path: string, method = "GET", body?: unknown, who = "owner") =>
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
 try {
-  const topic = createTopic(db, owner.id, "durable topic");
+  const topic = (await createTopic(db, owner.id, "durable topic"));
   check(
     (
       await api(
@@ -96,18 +96,18 @@ try {
     ).status === 404,
     "foreign topic is 404",
   );
-  const { run } = admitRun(db, owner, topic.id, "stable", "fixture question");
+  const { run } = (await admitRun(db, owner, topic.id, "stable", "fixture question"));
   await Promise.all([
     runtime.execute(owner.id, run.id),
     runtime.execute(owner.id, run.id),
   ]);
   check(calls === 1, "duplicate submit makes one physical request");
-  check(history(db, owner.id, topic.id).length === 1, "one business turn");
+  check((await history(db, owner.id, topic.id)).length === 1, "one business turn");
   check(
     (
-      db
+      (await db
         .prepare("SELECT COUNT(*) AS n FROM ask_run_traces WHERE run_id=?")
-        .get(run.id) as { n: number }
+        .get(run.id)) as { n: number }
     ).n === 1,
     "one trace projection",
   );
@@ -124,38 +124,38 @@ try {
   );
   check(
     (
-      db
+      (await db
         .prepare("SELECT actual_tokens FROM research_requests WHERE run_id=?")
-        .get(run.id) as { actual_tokens: number }
+        .get(run.id)) as { actual_tokens: number }
     ).actual_tokens === 120,
     "provider usage settles reservation",
   );
   check(
     (
-      db
+      (await db
         .prepare("SELECT cost_usd FROM research_requests WHERE run_id=?")
-        .get(run.id) as { cost_usd: number | null }
+        .get(run.id)) as { cost_usd: number | null }
     ).cost_usd === 0,
     "catalog fixture price may be known zero",
   );
-  const budgets = db
+  const budgets = (await db
     .prepare("SELECT COUNT(*) AS n FROM research_requests WHERE run_id=?")
-    .get(run.id) as { n: number };
+    .get(run.id)) as { n: number };
   new ResearchRuntime(deps);
-  listTopics(db, owner.id);
-  history(db, owner.id, topic.id);
+  (await listTopics(db, owner.id));
+  (await history(db, owner.id, topic.id));
   check(
     calls === 1 && budgets.n === 1,
     "read-only browsing never starts scheduler",
   );
-  const outboxTopic = createTopic(db, owner.id, "projection fault"),
-    outbox = admitRun(
+  const outboxTopic = (await createTopic(db, owner.id, "projection fault")),
+    outbox = (await admitRun(
       db,
       owner,
       outboxTopic.id,
       "outbox",
       "fixture outbox",
-    ).run;
+    )).run;
   const faulty = new ResearchRuntime(deps, {
     afterDurableResult: () => {
       throw new Error("fault between durable and projection");
@@ -164,7 +164,7 @@ try {
   await assert.rejects(faulty.execute(owner.id, outbox.id));
   const callsBeforeReplay = calls;
   check(
-    !db.prepare("SELECT 1 FROM ask_records WHERE run_id=?").get(outbox.id),
+    !(await db.prepare("SELECT 1 FROM ask_records WHERE run_id=?").get(outbox.id)),
     "failed projection not half written",
   );
   await runtime.execute(owner.id, outbox.id, true);
@@ -173,11 +173,11 @@ try {
     "durable outbox replay makes no additional model request",
   );
   check(
-    runFor(db, owner.id, outbox.id).projected === 1,
+    (await runFor(db, owner.id, outbox.id)).projected === 1,
     "projection repaired after reopen",
   );
-  const crashTopic = createTopic(db, owner.id, "hard crash"),
-    crash = admitRun(db, owner, crashTopic.id, "crash", "fixture crash").run;
+  const crashTopic = (await createTopic(db, owner.id, "hard crash")),
+    crash = (await admitRun(db, owner, crashTopic.id, "crash", "fixture crash")).run;
   const child = spawn(
     process.execPath,
     [
@@ -209,19 +209,19 @@ try {
   child.kill("SIGKILL");
   await once(child, "exit");
   check(
-    runFor(db, owner.id, crash.id).status === "running",
+    (await runFor(db, owner.id, crash.id)).status === "running",
     "hard crash leaves recoverable business identity",
   );
-  markStoppedResearchRuns(db);
+  (await markStoppedResearchRuns(db));
   check(
-    runFor(db, owner.id, crash.id).status === "paused",
+    (await runFor(db, owner.id, crash.id)).status === "paused",
     "startup shows paused state without opening a Harness",
   );
-  const reservation = db
+  const reservation = (await db
     .prepare(
       "SELECT actual_tokens,reserved_tokens FROM research_requests WHERE run_id=?",
     )
-    .get(crash.id) as { actual_tokens: number | null; reserved_tokens: number };
+    .get(crash.id)) as { actual_tokens: number | null; reserved_tokens: number };
   check(
     reservation.actual_tokens === null && reservation.reserved_tokens > 0,
     "in-flight usage remains unknown and reserved",
@@ -238,25 +238,25 @@ try {
   }
   await runtime.execute(owner.id, crash.id, true);
   check(
-    runFor(db, owner.id, crash.id).status === "completed",
+    (await runFor(db, owner.id, crash.id)).status === "completed",
     "explicit resume recovers actual Durable SQLite after SIGKILL",
   );
   check(
     (
-      db
+      (await db
         .prepare("SELECT COUNT(*) AS n FROM research_requests WHERE run_id=?")
-        .get(crash.id) as { n: number }
+        .get(crash.id)) as { n: number }
     ).n === 2,
     "old unknown spend plus one new request retained",
   );
-  const cancelTopic = createTopic(db, owner.id, "cancel"),
-    cancelRun = admitRun(
+  const cancelTopic = (await createTopic(db, owner.id, "cancel")),
+    cancelRun = (await admitRun(
       db,
       owner,
       cancelTopic.id,
       "cancel",
       "fixture cancel",
-    ).run;
+    )).run;
   let started!: () => void;
   const inFlight = new Promise<void>((resolve) => {
     started = resolve;
@@ -265,22 +265,22 @@ try {
     ...deps,
     models: mockResearchModels({ hang: true, onCall: () => started() }),
   });
-  const pending = hanging.execute(owner.id, cancelRun.id);
+  const pending = (hanging.execute(owner.id, cancelRun.id));
   const rejection = assert.rejects(pending);
   await inFlight;
   await hanging.cancel(owner.id, cancelRun.id);
   await rejection;
   check(
-    runFor(db, owner.id, cancelRun.id).status === "cancelled",
+    (await runFor(db, owner.id, cancelRun.id)).status === "cancelled",
     "explicit cancel does not become resumable",
   );
   await assert.rejects(hanging.execute(owner.id, cancelRun.id, true));
-  const memory = remember(db, owner.id, topic.id, "object", {
+  const memory = (await remember(db, owner.id, topic.id, "object", {
     text: "论文 A 条件为低温",
     aliases: ["论文 A"],
     conditions: ["温度不高于 5 C"],
-  });
-  const summary = compactResearch(db, owner, topic.id);
+  }));
+  const summary = (await compactResearch(db, owner, topic.id));
   check(
     summary.body_json.includes("5 C") && summary.level === "candidate",
     "compaction preserves condition and candidate level",
@@ -302,71 +302,71 @@ try {
     "stale memory revision is 409",
   );
   check(
-    !recall(db, owner, topic.id, "低温").some((m) => m.id === summary.id),
+    !(await recall(db, owner, topic.id, "低温")).some((m) => m.id === summary.id),
     "old derived summary removed from recall",
   );
-  db.prepare(
+  (await db.prepare(
     "INSERT INTO documents(id,title,material,content_hash,index_version,status,created_at) VALUES('doc','private evidence','paper','hash',1,'ready',?)",
-  ).run(at);
-  db.prepare(
+  ).run(at));
+  (await db.prepare(
     "INSERT INTO doc_chunks(id,doc_id,ordinal,text,text_seg,page,section_path,token_count) VALUES('chunk','doc',0,?,?,1,'[]',30)",
   ).run(
     "本页包含需要撤销的 SECRET_OLD。",
     segmentForIndex("本页包含需要撤销的 SECRET_OLD。"),
-  );
+  ));
   const dep = {
     kind: "document" as const,
     documentId: "doc",
     chunkId: "chunk",
     sourceVersion: "1",
   };
-  const sourced = remember(
+  const sourced = (await remember(
     db,
     owner.id,
     topic.id,
     "claim",
     { text: "SECRET_OLD" },
     [dep],
-  );
+  ));
   check(
-    recall(db, owner, topic.id, "SECRET_OLD").some((m) => m.id === sourced.id),
+    (await recall(db, owner, topic.id, "SECRET_OLD")).some((m) => m.id === sourced.id),
     "current source can recall candidate",
   );
-  db.prepare("UPDATE documents SET index_version=2 WHERE id='doc'").run();
+  (await db.prepare("UPDATE documents SET index_version=2 WHERE id='doc'").run());
   check(
-    !sourceValid(db, currentUser(db, owner.id), dep),
+    !(await sourceValid(db, (await currentUser(db, owner.id)), dep)),
     "source version guard",
   );
   check(
-    !recall(db, owner, topic.id, "SECRET_OLD").some((m) => m.id === sourced.id),
+    !(await recall(db, owner, topic.id, "SECRET_OLD")).some((m) => m.id === sourced.id),
     "changed source and derived claim excluded",
   );
   // The SDK payload hook runs after auth/payload assembly and before the simulated HTTP acceptance.
-  const guardedTopic = createTopic(db, owner.id, "final outbound guard");
-  db.prepare("UPDATE documents SET index_version=1 WHERE id='doc'").run();
-  remember(
+  const guardedTopic = (await createTopic(db, owner.id, "final outbound guard"));
+  (await db.prepare("UPDATE documents SET index_version=1 WHERE id='doc'").run());
+  (await remember(
     db,
     owner.id,
     guardedTopic.id,
     "constraint",
     { text: "SECRET_OUTBOUND" },
     [dep],
-  );
-  const guardedRun = admitRun(
+  ));
+  const guardedRun = (await admitRun(
     db,
     owner,
     guardedTopic.id,
     "guarded",
     "独立问题",
-  ).run;
+  )).run;
   let accepted = 0,
     firstPayload = true;
   const acceptedContexts: unknown[] = [];
   const guardedModels = mockResearchModels({
-    beforePayload: () => {
+    beforePayload: async () => {
       if (firstPayload) {
         firstPayload = false;
-        db.prepare("UPDATE documents SET index_version=2 WHERE id='doc'").run();
+        (await db.prepare("UPDATE documents SET index_version=2 WHERE id='doc'").run());
       }
     },
     onCall: (context) => {
@@ -383,14 +383,14 @@ try {
       !JSON.stringify(acceptedContexts).includes("SECRET_OUTBOUND"),
     "resumption excludes raw and derived revoked text",
   );
-  const clarifiedTopic = createTopic(db, owner.id, "ambiguous reference");
-  const clarified = admitRun(
+  const clarifiedTopic = (await createTopic(db, owner.id, "ambiguous reference"));
+  const clarified = (await admitRun(
     db,
     owner,
     clarifiedTopic.id,
     "ambiguous",
     "那篇的资助项目是什么？",
-  ).run;
+  )).run;
   const beforeClarification = calls;
   const clarification = await runtime.execute(owner.id, clarified.id);
   check(
@@ -398,21 +398,21 @@ try {
       clarification.answer.answer.includes("明确"),
     "missing research object requests clarification with zero model calls",
   );
-  const offTopic = createTopic(db, owner.id, "feature rollback"),
-    offRun = admitRun(db, owner, offTopic.id, "off", "feature disabled").run;
+  const offTopic = (await createTopic(db, owner.id, "feature rollback")),
+    offRun = (await admitRun(db, owner, offTopic.id, "off", "feature disabled")).run;
   const beforeOff = calls;
   process.env["PI_RESEARCH_ENABLED"] = "0";
   await assert.rejects(runtime.execute(owner.id, offRun.id));
   delete process.env["PI_RESEARCH_ENABLED"];
   check(
-    calls === beforeOff && history(db, owner.id, topic.id).length > 0,
+    calls === beforeOff && (await history(db, owner.id, topic.id)).length > 0,
     "execution switch preserves readable history and makes no request",
   );
   await runtime.cancel(owner.id, offRun.id);
   const settledId = (
-    db
+    (await db
       .prepare("SELECT id FROM research_requests WHERE run_id=?")
-      .get(run.id) as { id: string }
+      .get(run.id)) as { id: string }
   ).id;
   const correctedUsage = {
     input: 150,
@@ -422,8 +422,8 @@ try {
     totalTokens: 170,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
   };
-  settleRequest(db, settledId, owner.id, "fixture", correctedUsage, true, 2);
-  settleRequest(
+  (await settleRequest(db, settledId, owner.id, "fixture", correctedUsage, true, 2));
+  (await settleRequest(
     db,
     settledId,
     owner.id,
@@ -431,20 +431,20 @@ try {
     { ...correctedUsage, input: 1 },
     true,
     1,
-  );
+  ));
   check(
     (
-      db
+      (await db
         .prepare("SELECT actual_tokens FROM research_requests WHERE id=?")
-        .get(settledId) as { actual_tokens: number }
+        .get(settledId)) as { actual_tokens: number }
     ).actual_tokens === 170,
     "late usage correction is monotonic and deduplicated",
   );
   check(
     (
-      db
+      (await db
         .prepare("SELECT COUNT(*) AS n FROM usage_events WHERE event_id=?")
-        .get(settledId) as { n: number }
+        .get(settledId)) as { n: number }
     ).n === 1,
     "usage correction never inserts a second physical call",
   );
@@ -457,14 +457,14 @@ try {
       ),
     "same-folder business databases have distinct Durable roots",
   );
-  const restoreTopic = createTopic(db, owner.id, "restore pending outbox"),
-    restoreRun = admitRun(
+  const restoreTopic = (await createTopic(db, owner.id, "restore pending outbox")),
+    restoreRun = (await admitRun(
       db,
       owner,
       restoreTopic.id,
       "restore-outbox",
       "恢复投影",
-    ).run;
+    )).run;
   const restoreFault = new ResearchRuntime(deps, {
     afterDurableResult: () => {
       throw new Error("fixture pending projection");
@@ -482,14 +482,14 @@ try {
     manifest.files.length >= 4,
     "joint backup contains business and private Durable partitions",
   );
-  const restoredPath = await restoreInstallation(
+  const restoredPath = (await (restoreInstallation(
     backupPath,
     join(root, "restored"),
-  );
+  )));
   const restored = openDb(restoredPath);
   check(
     (
-      restored.db.prepare("SELECT COUNT(*) AS n FROM research_runs").get() as {
+      (await restored.db.prepare("SELECT COUNT(*) AS n FROM research_runs").get()) as {
         n: number;
       }
     ).n >= 4,
@@ -506,29 +506,29 @@ try {
     "restored Durable partition replays canonical outbox without another model call",
   );
   await restoredRuntime.shutdown();
-  restored.db.close();
+  (await restored.db.close());
   await assert.rejects(restoreInstallation(backupPath, join(root, "restored")));
   check(true, "restore refuses overwrite");
   const legacyPath = join(root, "legacy-v60.sqlite"),
     legacy = new DatabaseSync(legacyPath);
-  legacy.exec(
+  (await legacy.exec(
     "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,checksum TEXT NOT NULL,applied_at TEXT NOT NULL)",
-  );
+  ));
   for (const migration of MIGRATIONS.filter((m) => m.version <= 60)) {
-    legacy.exec(migration.sql);
+    (await legacy.exec(migration.sql));
     const checksum = createHash("sha256")
       .update(migration.sql.replace(/\s+/g, " ").trim())
       .digest("hex");
-    legacy
+    (await legacy
       .prepare("INSERT INTO schema_migrations VALUES(?,?,?,?)")
-      .run(migration.version, migration.name, checksum, at);
+      .run(migration.version, migration.name, checksum, at));
   }
-  legacy
+  (await legacy
     .prepare(
       "INSERT INTO users(id,username,display_name,password_hash,role,created_at,updated_at) VALUES('legacy','legacy','Legacy','unused','member',?,?)",
     )
-    .run(at, at);
-  legacy.close();
+    .run(at, at));
+  (await legacy.close());
   const releaseLegacy = await installationLease(legacyPath);
   const legacyBackup = await backupBeforeMigration(legacyPath);
   await releaseLegacy();
@@ -536,10 +536,10 @@ try {
   check(
     upgraded.migration.fromVersion === 60 &&
       upgraded.migration.toVersion === 61 &&
-      !!upgraded.db.prepare("SELECT 1 FROM users WHERE id='legacy'").get(),
+      !!(await upgraded.db.prepare("SELECT 1 FROM users WHERE id='legacy'").get()),
     "real v60 schema migrates once without replacing users",
   );
-  upgraded.db.close();
+  (await upgraded.db.close());
   check(
     legacyBackup !== null,
     "startup migration creates a pre-migration backup",
@@ -551,18 +551,18 @@ try {
   const oldDb = new DatabaseSync(oldRestored, { readOnly: true });
   check(
     (
-      oldDb
+      (await oldDb
         .prepare("SELECT MAX(version) AS v FROM schema_migrations")
-        .get() as { v: number }
+        .get()) as { v: number }
     ).v === 60,
     "rollback restores the actual v60 schema into a new directory",
   );
-  oldDb.close();
+  (await oldDb.close());
   console.log(
     `PI integration passed: ${assertions} assertions; actual SQLite/Harness, mock model, no external model requests.`,
   );
 } finally {
   await runtime.shutdown();
-  db.close();
+  (await db.close());
   rmSync(root, { recursive: true, force: true });
 }

@@ -1,3 +1,4 @@
+import { withWriteTransaction } from '../db/index.ts';
 /**
  * 确认一条草案 → 物化成一份真正的知识库文档 → 回写 `knowledge_entries`。
  *
@@ -74,7 +75,7 @@ export async function admitEntry(
   const model = embeddingModelKey(cfg);
   const candidate = args.revalidate === undefined ? undefined : await prepareDocumentUpload(cfg, upload);
   args.revalidate?.();
-  const duplicate = candidate === undefined ? undefined : findByContentHash(db, candidate.contentHash, model);
+  const duplicate = candidate === undefined ? undefined : (await findByContentHash(db, candidate.contentHash, model));
   const prepared = duplicate === undefined ? candidate : undefined;
   const up = candidate === undefined ? await uploadDocument(db, cfg, upload) :
     { documentId: duplicate?.id ?? candidate.id, duplicated: duplicate !== undefined };
@@ -84,15 +85,15 @@ export async function admitEntry(
   //   duplicated 直接跳过索引，条目却标成 active —— 于是"确认成功但搜不到"。
   //   所以判据改成"这份文档此刻是不是就绪"，而不是"我这次是不是新建的"。
   //   真要跑的仍只有没就绪的那种，重复索引不会发生。
-  const needsIngest = !up.duplicated || !isDocumentReady(db, cfg, up.documentId);
-  const finish = () => {
-    markActive(db, {
+  const needsIngest = !up.duplicated || !(await isDocumentReady(db, cfg, up.documentId));
+  const finish = async () => {
+    (await markActive(db, {
       id: entry.id,
       confirmedBy: actor.id,
       confirmedAt: new Date().toISOString(),
       documentId: up.documentId,
       note: args.note,
-    });
+    }));
     args.onPublished?.();
   };
 
@@ -109,17 +110,13 @@ export async function admitEntry(
     stagedOriginal?.dispose();
   }
   if (publication === undefined) {
-    finish();
+    (await finish());
   } else if (ingest === null) {
-    db.exec('BEGIN IMMEDIATE');
-    try {
+    await withWriteTransaction(db, async () => {
       publication.validate();
-      finish();
-      db.exec('COMMIT');
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    }
+      (await finish());
+
+    });
   } else if (ingest.chunkCount === 0) {
     throw new AppError('invalid_argument', '知识草稿没有生成可检索的内容，请修改后重试。');
   }
@@ -133,12 +130,12 @@ export async function admitEntry(
  *   一个字都没切出来的文档也会是 ready（空文件、纯图无文字层的扫描件）。
  *   而我们要判的是"它现在能不能被搜到"，那取决于块，不取决于状态字段。
  */
-function isDocumentReady(db: Db, cfg: AppConfig, documentId: string): boolean {
-  const row = findDocument(db, documentId, embeddingModelKey(cfg));
+async function isDocumentReady(db: Db, cfg: AppConfig, documentId: string): Promise<boolean> {
+  const row = (await findDocument(db, documentId, embeddingModelKey(cfg)));
   if (row === undefined) return false;
-  const counted = db
+  const counted = (await db
     .prepare('SELECT COUNT(*) AS n FROM doc_chunks WHERE doc_id = ?')
-    .get(documentId) as unknown as { n: number };
+    .get(documentId)) as unknown as { n: number };
   return counted.n > 0;
 }
 

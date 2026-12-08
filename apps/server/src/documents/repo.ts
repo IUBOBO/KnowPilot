@@ -72,21 +72,21 @@ export function toSummary(row: DocRow): DocumentSummary {
   };
 }
 
-export function getDocumentSummary(db: Db, id: string, model: string): DocumentSummary | null {
-  const row = db
+export async function getDocumentSummary(db: Db, id: string, model: string): Promise<DocumentSummary | null> {
+  const row = (await db
     .prepare(`SELECT ${COLUMNS} FROM documents d WHERE d.id = ?`)
-    .get(model, id) as unknown as DocRow | undefined;
+    .get(model, id)) as unknown as DocRow | undefined;
   return row === undefined ? null : toSummary(row);
 }
 
-export function listDocuments(
+export async function listDocuments(
   db: Db,
   limit: number,
   model: string,
   material?: Material,
   failedOnly = false,
   offset = 0,
-): DocumentSummary[] {
+): Promise<DocumentSummary[]> {
   // 材料过滤放在 SQL 里而不是取回来再筛：筛在前端就意味着"先取最近 limit 条再过滤"，
   // 当某个类型的文档恰好都不在最近 limit 条里时，那个页面会显示成空的 ——
   // 明明有数据却看不到，且没有任何迹象提示是被截断了。
@@ -95,9 +95,9 @@ export function listDocuments(
   // 参数顺序 = SQL 里占位符出现的顺序：SELECT 里的 model → WHERE 的 material → LIMIT
   const params: (string | number)[] =
     material !== undefined ? [model, material, limit] : [model, limit];
-  const rows = db
+  const rows = (await db
     .prepare(`SELECT ${COLUMNS} FROM documents d ${where} ORDER BY d.created_at DESC,d.id LIMIT ? OFFSET ?`)
-    .all(...params, offset) as unknown as DocRow[];
+    .all(...params, offset)) as unknown as DocRow[];
   return rows.map(toSummary);
 }
 
@@ -119,13 +119,13 @@ export interface DocumentTitleHit {
   firstChunkId: string | null;
 }
 
-export function searchDocumentTitles(
+export async function searchDocumentTitles(
   db: Db,
   keyword: string,
   limit: number,
   material?: Material,
   documentId?: string,
-): DocumentTitleHit[] {
+): Promise<DocumentTitleHit[]> {
   // 转义规则与 submissions/repo.ts 同源：`%` / `_` / `\` 不转义就会把
   // "100%_实验" 变成通配符。
   const like = `%${keyword.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
@@ -134,7 +134,7 @@ export function searchDocumentTitles(
     documentId === undefined ? '' : 'AND d.id = ?',
   ].join(' ');
   const params = [material, documentId].filter((value) => value !== undefined);
-  const rows = db
+  const rows = (await db
     .prepare(
       `SELECT d.id, d.material, d.title,
         (SELECT c.id FROM doc_chunks c WHERE c.doc_id = d.id ORDER BY c.ordinal LIMIT 1) AS first_chunk_id
@@ -142,7 +142,7 @@ export function searchDocumentTitles(
         WHERE (d.title LIKE ? ESCAPE '\\' OR d.file_name LIKE ? ESCAPE '\\') ${filters}
         ORDER BY d.created_at DESC LIMIT ?`,
     )
-    .all(like, like, ...params, limit) as unknown as {
+    .all(like, like, ...params, limit)) as unknown as {
     id: string;
     material: string;
     title: string;
@@ -164,31 +164,31 @@ export function searchDocumentTitles(
  *   "我做过什么"，所以是严格的 `uploaded_by = 我`，不含公共历史数据（那些是 NULL）。
  *   两个问题不能共用一个谓词，否则首页会把"大家的历史资料"算成"我的动态"。
  */
-export function listDocumentsByUploader(
+export async function listDocumentsByUploader(
   db: Db,
   userId: string,
   limit: number,
   model: string,
-): DocumentSummary[] {
-  const rows = db
+): Promise<DocumentSummary[]> {
+  const rows = (await db
     .prepare(
       `SELECT ${COLUMNS} FROM documents d
         WHERE d.uploaded_by = ? ORDER BY d.created_at DESC LIMIT ?`,
     )
-    .all(model, userId, limit) as unknown as DocRow[];
+    .all(model, userId, limit)) as unknown as DocRow[];
   return rows.map(toSummary);
 }
 
-export function findByContentHash(db: Db, hash: string, model: string): DocRow | undefined {
-  return db
+export async function findByContentHash(db: Db, hash: string, model: string): Promise<DocRow | undefined> {
+  return (await db
     .prepare(`SELECT ${COLUMNS} FROM documents d WHERE d.content_hash = ? LIMIT 1`)
-    .get(model, hash) as unknown as DocRow | undefined;
+    .get(model, hash)) as unknown as DocRow | undefined;
 }
 
-export function findById(db: Db, id: string, model: string): DocRow | undefined {
-  return db
+export async function findById(db: Db, id: string, model: string): Promise<DocRow | undefined> {
+  return (await db
     .prepare(`SELECT ${COLUMNS} FROM documents d WHERE d.id = ?`)
-    .get(model, id) as unknown as DocRow | undefined;
+    .get(model, id)) as unknown as DocRow | undefined;
 }
 
 /** 恢复检查点时要用的块+文档元数据（不包含任何回答正文）。 */
@@ -207,18 +207,18 @@ export interface ChunkEvidenceRow {
  * 按块 id 读回"重建证据所需的全部元数据"。
  * 检查点只存 chunkId+版本；恢复时用这个函数从库里重读原文与标题/页码/章节。
  */
-export function loadChunkEvidenceRows(db: Db, ids: readonly string[]): Map<string, ChunkEvidenceRow> {
+export async function loadChunkEvidenceRows(db: Db, ids: readonly string[]): Promise<Map<string, ChunkEvidenceRow>> {
   if (ids.length === 0) return new Map();
   const unique = [...new Set(ids)];
   const placeholders = unique.map(() => '?').join(', ');
-  const rows = db
+  const rows = (await db
     .prepare(
       `SELECT c.id AS chunk_id, c.doc_id, c.text, c.page, c.section_path,
               d.title, d.material, d.index_version
          FROM doc_chunks c JOIN documents d ON d.id = c.doc_id
         WHERE c.id IN (${placeholders})`,
     )
-    .all(...unique) as unknown as {
+    .all(...unique)) as unknown as {
     chunk_id: string;
     doc_id: string;
     text: string;
@@ -290,23 +290,23 @@ interface SiblingRow {
  *
  * 为什么必须带同页邻居：只给被引的那一块，用户看到的是一个孤立片段，
  * 没法确认"它的上下文是不是这个意思"——而核对上下文正是点进原文的全部目的。
- * 无页码或历史片段只返回该块。历史表仅保留被替换的块，索引版本也不能标识一次文档修订。
+ * 无页码按本节扩展，长节限25块且包含命中块。历史只读当时留存片段，不混入新版本。
  */
-export function getChunkContext(db: Db, chunkId: string): ChunkContextResponse | null {
-  const current = db
+export async function getChunkContext(db: Db, chunkId: string): Promise<ChunkContextResponse | null> {
+  const current = (await db
     .prepare(
       `SELECT c.id, c.doc_id, c.ordinal, c.text, c.page, c.section_path,
               d.title, d.material, d.file_name, d.index_version
        FROM doc_chunks c JOIN documents d ON d.id = c.doc_id
        WHERE c.id = ?`,
     )
-    .get(chunkId) as unknown as ChunkContextRow | undefined;
+    .get(chunkId)) as unknown as ChunkContextRow | undefined;
   const archive = current === undefined
-    ? db.prepare(
+    ? (await db.prepare(
         `SELECT id, doc_id, ordinal, text, page, section_path,
                 doc_title AS title, material, file_name, index_version
            FROM archived_doc_chunks WHERE id = ?`,
-      ).get(chunkId) as ChunkContextRow | undefined
+      ).get(chunkId)) as ChunkContextRow | undefined
     : undefined;
   const row = current ?? archive;
   if (row === undefined) return null;
@@ -319,15 +319,20 @@ export function getChunkContext(db: Db, chunkId: string): ChunkContextResponse |
     sectionPath: parseSectionPath(r.section_path),
   });
 
-  // 无页码时不查邻居：`page IS NULL` 会把整份 Word 文档的所有块都当成"同页"，
-  // 那不是用户要的上下文，而是一个几百段的墙。
-  const siblings: SiblingRow[] =
-    row.page === null || archive !== undefined
-      ? [row]
-      : (db.prepare(
+  let siblings:SiblingRow[];let readingContext:NonNullable<ChunkContextResponse['readingContext']>;
+  if(archive!==undefined){siblings=[row];readingContext={scope:'archived',complete:false,totalChunks:1};}
+  else if(row.page!==null){
+    siblings=(await db.prepare(
           `SELECT id, ordinal, text, page, section_path FROM doc_chunks
            WHERE doc_id = ? AND page = ? ORDER BY ordinal`,
-        ).all(row.doc_id, row.page) as unknown as SiblingRow[]);
+        ).all(row.doc_id, row.page)) as unknown as SiblingRow[];
+    readingContext={scope:'page',complete:true,totalChunks:siblings.length};
+  }else{
+    const path=row.section_path??'[]';
+    const total=await db.prepare("SELECT count(*) AS n FROM doc_chunks WHERE doc_id=? AND coalesce(section_path,'[]')=?").get(row.doc_id,path) as {n:number};
+    siblings=(await db.prepare("SELECT id,ordinal,text,page,section_path FROM doc_chunks WHERE doc_id=? AND coalesce(section_path,'[]')=? ORDER BY abs(ordinal-?),ordinal LIMIT 25").all(row.doc_id,path,row.ordinal)) as unknown as SiblingRow[];
+    siblings.sort((a,b)=>a.ordinal-b.ordinal);readingContext={scope:path==='[]'?'nearby':'section',complete:siblings.length===total.n,totalChunks:total.n};
+  }
 
   return {
     sourceVersion: String(row.index_version),
@@ -339,6 +344,7 @@ export function getChunkContext(db: Db, chunkId: string): ChunkContextResponse |
       fileName: row.file_name,
     },
     chunk: toView(row),
+    readingContext,
     siblings: siblings.map(toView),
   };
 }
@@ -346,21 +352,23 @@ export function getChunkContext(db: Db, chunkId: string): ChunkContextResponse |
 /** 下载原件需要的字段。`sourcePath` 只在服务端内部使用，不进 HTTP 响应体。 */
 export interface DocumentFileRow {
   id: string;
+  indexVersion: number;
   title: string;
   fileName: string | null;
   material: string;
   sourcePath: string | null;
 }
 
-export function getDocumentFile(db: Db, id: string): DocumentFileRow | null {
-  const row = db
-    .prepare('SELECT id, title, file_name, material, source_path FROM documents WHERE id = ?')
-    .get(id) as unknown as
-    | { id: string; title: string; file_name: string | null; material: string; source_path: string | null }
+export async function getDocumentFile(db: Db, id: string): Promise<DocumentFileRow | null> {
+  const row = (await db
+    .prepare('SELECT id, title, file_name, material, source_path, index_version FROM documents WHERE id = ?')
+    .get(id)) as unknown as
+    | { id: string; title: string; file_name: string | null; material: string; source_path: string | null; index_version: number }
     | undefined;
   if (row === undefined) return null;
   return {
     id: row.id,
+    indexVersion: row.index_version,
     title: row.title,
     fileName: row.file_name,
     material: row.material,

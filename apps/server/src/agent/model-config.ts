@@ -63,10 +63,10 @@ function pickValue(table: Map<string, string>, key: string, fallback: string | u
 }
 
 /** 一次性把 `system_config` 读成 Map。每次 run 一次，避免四次要四个查询。 */
-export function readConfigTable(db: Db): Map<string, string> {
-  const rows = db
+export async function readConfigTable(db: Db): Promise<Map<string, string>> {
+  const rows = (await db
     .prepare('SELECT key, value FROM system_config')
-    .all() as unknown as { key: string; value: string }[];
+    .all()) as unknown as { key: string; value: string }[];
   return new Map(rows.map((r) => [r.key, r.value]));
 }
 
@@ -86,11 +86,12 @@ function pickWithDefault(
  * 解析当前生效的大模型接口设置（含来源）。**任何情况下都返回一个对象**，
  * "能不能用"看 `available` —— 管理端要显示"为什么不可用"，那也需要值本身。
  */
-export function resolveModelSettings(
+export async function resolveModelSettings(
   db: Db,
   cfg: AppConfig,
-  table = readConfigTable(db),
-): ResolvedModelSettings {
+  suppliedTable?: Map<string, string>,
+): Promise<ResolvedModelSettings> {
+  const table = suppliedTable ?? await readConfigTable(db);
   const baseUrlPick = pickWithDefault(table, MODEL_CONFIG_KEYS.baseUrl, cfg.modelBaseUrl, DEFAULT_BASE_URL);
   const chatPick = pickWithDefault(table, MODEL_CONFIG_KEYS.chat, cfg.modelChat, DEFAULT_CHAT_MODEL);
   const reasonerPick = pickWithDefault(
@@ -118,8 +119,8 @@ export function resolveModelSettings(
  * 解析结果缺席（没配 key）时的报错。**由调用方在 run 开始处调用**，
  * 这样"没配"是在提问/整理**开始前**就说清楚，而不是让 Agent 跑到一半才炸。
  */
-export function requireModelSettings(db: Db, cfg: AppConfig): ResolvedModelSettings {
-  const resolved = resolveModelSettings(db, cfg);
+export async function requireModelSettings(db: Db, cfg: AppConfig): Promise<ResolvedModelSettings> {
+  const resolved = (await resolveModelSettings(db, cfg));
   if (!resolved.available) {
     throw new AppError(
       'invalid_argument',
@@ -148,8 +149,8 @@ export function catalogEntries(models: MutableModels): ModelCatalogEntry[] {
  *   **自动把它也带出去**，而没人会想起来回来看这一行。逐字段构造的默认是"不外传"，
  *   新增字段要泄漏必须显式写一行 —— 这是两种相反的错误代价。
  */
-export function modelStatus(db: Db, cfg: AppConfig, models: MutableModels): EffectiveModelSettings {
-  const r = resolveModelSettings(db, cfg);
+export async function modelStatus(db: Db, cfg: AppConfig, models: MutableModels): Promise<EffectiveModelSettings> {
+  const r = (await resolveModelSettings(db, cfg));
   const catalog = catalogEntries(models);
   const inCatalog = (id: string): boolean => catalog.some((m) => m.id === id);
   return {

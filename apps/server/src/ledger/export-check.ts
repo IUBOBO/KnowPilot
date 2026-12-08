@@ -34,18 +34,18 @@ const adminId = await insertUser(db, 'exp-admin', { password: 'exp-pw-1234', rol
 const mentorId = await insertUser(db, 'exp-mentor', { password: 'exp-pw-1234', role: 'mentor' }, NOW);
 const memberId = await insertUser(db, 'exp-member', { password: 'exp-pw-1234', role: 'member' }, NOW);
 
-const personA = insertPerson(
+const personA = (await insertPerson(
   db,
   { name: '导出同学甲', studentNo: '03001', groupId: null, status: 'active', userId: memberId, note: null, createdBy: adminId },
   NOW.toISOString(),
-);
-insertPerson(
+));
+(await insertPerson(
   db,
   { name: '导出同学乙', studentNo: '03002', groupId: null, status: 'active', userId: null, note: null, createdBy: adminId },
   NOW.toISOString(),
-);
+));
 
-const subA = createSubmission(
+const subA = (await createSubmission(
   db,
   {
     title: '导出论文 A', algorithmAbbr: 'EX-A', submitterName: '导出同学甲',
@@ -54,8 +54,8 @@ const subA = createSubmission(
     statusSince: '2026-09-02', submissionNumber: 'EX-001', notes: null, userId: memberId,
   },
   NOW.toISOString(),
-).id;
-const subB = createSubmission(
+)).id;
+const subB = (await createSubmission(
   db,
   {
     title: '导出论文 B', algorithmAbbr: null, submitterName: null,
@@ -64,9 +64,9 @@ const subB = createSubmission(
     statusSince: null, submissionNumber: null, notes: null, userId: adminId,
   },
   NOW.toISOString(),
-).id;
+)).id;
 
-createPatent(
+(await createPatent(
   db,
   {
     name: '导出专利 A', patentNo: 'EX-PAT-001', applicantName: '导出同学甲',
@@ -75,8 +75,8 @@ createPatent(
     ownerUserId: memberId, createdBy: memberId,
   },
   NOW.toISOString(),
-);
-createPatent(
+));
+(await createPatent(
   db,
   {
     name: '导出专利 B', patentNo: 'EX-PAT-002', applicantName: '导出同学乙',
@@ -85,24 +85,24 @@ createPatent(
     ownerUserId: mentorId, createdBy: mentorId,
   },
   NOW.toISOString(),
-);
+));
 
-const thesisA = insertThesis(
+const thesisA = (await insertThesis(
   db,
   {
     personId: personA, authorName: '导出同学甲', direction: '遥感',
     title: '导出大论文 A', grade: 'EX-GRADE-1', notes: null, createdBy: adminId,
   },
   NOW.toISOString(),
-);
-insertThesis(
+));
+(await insertThesis(
   db,
   {
     personId: null, authorName: '导出同学乙', direction: '医学影像',
     title: '导出大论文 B', grade: 'EX-GRADE-2', notes: null, createdBy: adminId,
   },
   NOW.toISOString(),
-);
+));
 
 console.log('模板');
 {
@@ -135,15 +135,15 @@ console.log('填写示例');
 
 console.log('成员导出');
 {
-  const subs = [getSubmission(db, subA), getSubmission(db, subB)];
+  const subs = [(await getSubmission(db, subA)), (await getSubmission(db, subB))];
   if (subs.some((s) => s === null)) throw new Error('submission missing');
-  const people = listPeople(db, { keyword: undefined, limit: 100 }, {
+  const people = (await listPeople(db, { keyword: undefined, limit: 100 }, {
     userId: memberId, canReadSensitive: hasPermission('member', 'people.read.sensitive'), canManage: false,
-  }).items;
-  const patents = listPatents(db, { keyword: undefined, limit: 100 }, { userId: memberId, canReadAll: true });
-  const theses = listTheses(db, { keyword: undefined, limit: 100 }, {
+  })).items;
+  const patents = (await listPatents(db, { keyword: undefined, limit: 100 }, { userId: memberId, canReadAll: true }));
+  const theses = (await listTheses(db, { keyword: undefined, limit: 100 }, {
     userId: memberId, canReadGrade: hasPermission('member', 'thesis.read.grade'),
-  }).items;
+  })).items;
   const built = await buildDataWorkbook({
     submissions: subs.filter((s): s is NonNullable<typeof s> => s !== null),
     patents,
@@ -177,16 +177,16 @@ console.log('成员导出');
 
 console.log('导师/管理员导出');
 {
-  const allPeople = listPeople(db, { keyword: undefined, limit: 100 }, {
+  const allPeople = (await listPeople(db, { keyword: undefined, limit: 100 }, {
     userId: mentorId, canReadSensitive: true, canManage: false,
-  }).items;
-  const thesisIds = db.prepare('SELECT id FROM theses').all() as unknown as { id: string }[];
-  const thesisRows = thesisIds
-    .map((t) => getThesis(db, t.id, { userId: mentorId, canReadGrade: true }))
+  })).items;
+  const thesisIds = (await db.prepare('SELECT id FROM theses').all()) as unknown as { id: string }[];
+  const thesisRows = (await Promise.all(thesisIds
+    .map(async (t) => (await getThesis(db, t.id, { userId: mentorId, canReadGrade: true })))))
     .filter((t): t is NonNullable<typeof t> => t !== null);
-  const allPatents = listPatents(db, { keyword: undefined, limit: 100 }, { userId: mentorId, canReadAll: true });
+  const allPatents = (await listPatents(db, { keyword: undefined, limit: 100 }, { userId: mentorId, canReadAll: true }));
   const built = await buildDataWorkbook({
-    submissions: [getSubmission(db, subA)!, getSubmission(db, subB)!],
+    submissions: [(await getSubmission(db, subA))!, (await getSubmission(db, subB))!],
     patents: allPatents,
     people: allPeople,
     theses: thesisRows,

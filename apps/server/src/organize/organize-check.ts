@@ -110,13 +110,13 @@ async function main(): Promise<void> {
 
   const cfg = buildConfig();
   const { db, migration } = openDb(cfg.dbPath);
-  const app = createApp({
+  const app = (await createApp({
     db,
     config: cfg,
     schemaVersion: migration.toVersion,
     startedAt: Date.now(),
     models: createLabModels(),
-  });
+  }));
 
   // ── 会话 ───────────────────────────────────────────────────
   //
@@ -136,14 +136,14 @@ async function main(): Promise<void> {
     new Date(),
   );
   {
-    const { token } = createSession(db, {
+    const { token } = (await createSession(db, {
       userId: verifierId,
       now: new Date(),
       idleDays: cfg.sessionIdleDays,
       maxDays: cfg.sessionMaxDays,
       ip: null,
       userAgent: null,
-    });
+    }));
     sessionCookie = `${SESSION_COOKIE}=${token}`;
   }
 
@@ -342,9 +342,9 @@ async function main(): Promise<void> {
     assert.equal(latest.plannedMoves, 5);
     assert.equal(latest.moved, 5);
     assert.equal(latest.failedCount, 0);
-    const n = db
+    const n = (await db
       .prepare('SELECT COUNT(*) AS n FROM organize_actions WHERE plan_id = ?')
-      .get(latest.id) as unknown as { n: number };
+      .get(latest.id)) as unknown as { n: number };
     assert.equal(Number(n.n), 2 + 5, '2 条 mkdir + 5 条 move');
   });
 
@@ -551,7 +551,7 @@ async function main(): Promise<void> {
     // 模拟 v21 之前执行的老行：没有 size / mtime_ms。
     const p = (await plansOf(idX))[0];
     assert.ok(p);
-    db.prepare('UPDATE organize_actions SET size = NULL, mtime_ms = NULL WHERE plan_id = ?').run(p.id);
+    (await db.prepare('UPDATE organize_actions SET size = NULL, mtime_ms = NULL WHERE plan_id = ?').run(p.id));
 
     const listed = (await plansOf(idX))[0];
     assert.ok(listed);
@@ -623,7 +623,7 @@ async function main(): Promise<void> {
   });
 
   // ── 结果 ───────────────────────────────────────────────────
-  db.close();
+  (await db.close());
   const total = passed + failures.length;
   console.log(`\n${passed}/${total} 通过`);
   if (failures.length > 0) {

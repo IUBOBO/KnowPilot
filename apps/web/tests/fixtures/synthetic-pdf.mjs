@@ -48,6 +48,15 @@ export const mainPdf = pdf([
   `${raster}\n${line(48, 724, 'Invisible OCR from the index.', 3)}`,
 ], '/PageLabels << /Nums [0 << /S /r >> 1 << /S /D /St 12 >>] >>');
 export const otherPdf = pdf([line(48, 724, 'Second document with independent text')]);
+// Numbered rows and columns make a reader's position visible in before/after screenshots.
+export const readingPositionPdf = pdf([
+  line(48, 740, 'Preview navigation fixture'),
+  line(48, 610, 'Office uses a standard text layer.'),
+  Array.from({length: 23}, (_, i) => [
+    line(40, 740 - i * 30, `Row ${String(i + 1).padStart(2, '0')}  |  Left observation`),
+    line(342, 740 - i * 30, `Column B  |  Sample ${i + 1}`),
+  ].join('\n')).join('\n'),
+]);
 const numberedFraction = [
   line(204, 390, 'F ='), line(250, 396, 'TP'), line(238, 384, 'TP+FP'), line(500, 390, '\\(13\\)'),
 ].join('\n');

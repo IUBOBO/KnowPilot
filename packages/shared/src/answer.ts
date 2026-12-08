@@ -19,6 +19,8 @@ import { mapAnswerProse } from './answer-math.ts';
 import type { Material, MatchSource, SearchMode } from './documents.ts';
 import type { ApiErrorBody } from './errors.ts';
 import type { AskProcessEventV1, AskProcessV1 } from './ask-process.ts';
+import type { SourceRefV2 } from './sources-v2.ts';
+import type {EvidenceReferenceV3,EvidenceCoverage} from './rag-evidence.ts';
 export type { AskProcessCounts, AskProcessEventV1, AskProcessLookup, AskProcessPhase, AskProcessSource, AskProcessStep, AskProcessV1 } from './ask-process.ts';
 
 /**
@@ -35,7 +37,7 @@ export type { AskProcessCounts, AskProcessEventV1, AskProcessLookup, AskProcessP
  *   没有可用的搜索 API，那套 provider 适配、外部引用与证据类型一并删除。
  *   相应地这里的判别联合少了一支 —— 模型能引用的出处只剩"库里的东西"。
  */
-export type CitationSourceType = 'document' | 'record';
+export type CitationSourceType = 'document' | 'record' | 'knowledge';
 
 /**
  * 实时查询的来源标识（设计文档 02 号 §2.3 的 `record_type`）。
@@ -84,6 +86,9 @@ interface CitationBase {
    * 长证据被截断时，用户至少要能知道"这是哪一版"。
    */
   sourceVersion: string;
+  /** Server-issued v3 extension; absent on all old stored answers. */
+  evidenceReference?:EvidenceReferenceV3;
+  coverage?:EvidenceCoverage;
 }
 
 /** 一条可核对的**文档**出处。除 `quote` 外全部字段由服务端从证据池填充，模型无法伪造。 */
@@ -148,7 +153,17 @@ export interface RecordCitation extends CitationBase {
   fields: readonly CitationField[];
 }
 
-export type Citation = DocumentCitation | RecordCitation;
+/** Native V2 identity keeps FAQ/Wiki and original documents readable without fake chunk IDs. */
+export interface KnowledgeCitation extends CitationBase {
+  sourceType: 'knowledge';
+  source: SourceRefV2;
+  title: string;
+  score: number;
+  quote?: string;
+  material?: Material;
+}
+
+export type Citation = DocumentCitation | RecordCitation | KnowledgeCitation;
 
 /**
  * Claim（可核查的最小事实单元）的判定结果。
@@ -301,6 +316,8 @@ export interface Answer {
    * （不含提交答案这类不查库的动作）。
    */
   rounds: number;
+  /** Measured lookup/tool time; absent on older answers rather than inferred from total time. */
+  retrievalDurationMs?: number;
   durationMs: number;
 }
 
@@ -544,9 +561,14 @@ export interface AskRecord {
 }
 
 export interface AskRecordSource {
-  type: 'document' | RecordType;
+  type: 'document' | 'wiki' | 'faq' | RecordType;
   id: string;
   title: string;
+  source?: SourceRefV2;
+  /** Identity resolved from the saved chunk. Older traces may lack version and citation IDs. */
+  documentId?: string;
+  sourceVersion?: string;
+  citationId?: string;
 }
 
 export interface AskHistoryRecord extends AskRecord {

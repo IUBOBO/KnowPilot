@@ -58,7 +58,7 @@ try {
   const { db } = openDb(cfg.dbPath);
   let toolDemo;
   try {
-    seedMaterials(db);
+    (await seedMaterials(db));
     const pool = new EvidencePool();
     const deps = { db, config: cfg, pool, documentId: 'D1', validateScope: () => new Set(['D1']) };
     const retrieve = createRetrieveTool(deps);
@@ -85,20 +85,20 @@ try {
       { documentId: 'D1', sourceVersion: '1', key: `funding:${b.value}` },
     ), true);
     assert.equal(documentFactAnchor('仅受基金项目（SYNTH202601）资助。'), undefined);
-    db.prepare('UPDATE documents SET index_version=2 WHERE id=?').run('D1');
+    (await db.prepare('UPDATE documents SET index_version=2 WHERE id=?').run('D1'));
     await assert.rejects(readPaper.execute('stale-demo', { evidence_id: anchor.id, scope: 'full' }), /版本已更新/u);
     const denied = createReadPaperTool({ ...deps, validateScope: () => new Set<string>() });
     await assert.rejects(denied.execute('scope-demo', { evidence_id: anchor.id, scope: 'full' }), /不在当前选定资料/u);
     toolDemo = { status: 'PASS', tools: [retrieve.name, readPaper.name], documentId: 'D1', sourceVersion: '1', page: 1, grantIds: [a.value, b.value], staleVersionRejected: true, scopeMismatchRejected: true };
-  } finally { db.close(); }
+  } finally { (await db.close()); }
 
   const statePath = join(root, 'state-fixture.sqlite');
   const stateDb = new DatabaseSync(statePath);
   try {
-    stateDb.exec('CREATE TABLE pi_fixture_snapshots(owner_id TEXT, research_thread TEXT, state_json TEXT, PRIMARY KEY(owner_id,research_thread))');
-    stateDb.prepare('INSERT INTO pi_fixture_snapshots VALUES(?,?,?)')
-      .run(RESEARCH_STATE_FIXTURE.ownerId, RESEARCH_STATE_FIXTURE.researchThread, JSON.stringify(RESEARCH_STATE_FIXTURE));
-  } finally { stateDb.close(); }
+    (await stateDb.exec('CREATE TABLE pi_fixture_snapshots(owner_id TEXT, research_thread TEXT, state_json TEXT, PRIMARY KEY(owner_id,research_thread))'));
+    (await stateDb.prepare('INSERT INTO pi_fixture_snapshots VALUES(?,?,?)')
+      .run(RESEARCH_STATE_FIXTURE.ownerId, RESEARCH_STATE_FIXTURE.researchThread, JSON.stringify(RESEARCH_STATE_FIXTURE)));
+  } finally { (await stateDb.close()); }
   const worker = fileURLToPath(new URL('./state-worker.ts', import.meta.url));
   const readSnapshot = (owner: string, thread: string) => {
     const child = spawnSync(process.execPath, ['--import', 'tsx', worker, statePath, owner, thread], { cwd: repoRoot, encoding: 'utf8', timeout: 20_000 });
@@ -113,7 +113,7 @@ try {
   assert.equal(readSnapshot('user-a', 'T2'), null);
   const deletion = await checkLegacyDeletion(join(root, 'deletion'));
 
-  const manifest = JSON.parse(readFileSync(join(repoRoot, 'docs/plans/pi-iteration/evidence/PI-01/baseline.json'), 'utf8')) as { commit: string; files: Record<string, string> };
+  const manifest = JSON.parse(readFileSync(join(repoRoot, 'apps/server/src/eval/pi-iteration/fixtures/frozen-baseline.json'), 'utf8')) as { commit: string; files: Record<string, string> };
   const changedFrozenPaths = Object.entries(manifest.files).flatMap(([path, hash]) =>
     createHash('sha256').update(readFileSync(join(repoRoot, path))).digest('hex') === hash ? [] : [path]);
   if (process.argv.includes('--require-frozen')) assert.deepEqual(changedFrozenPaths, [], 'Frozen production baseline changed');

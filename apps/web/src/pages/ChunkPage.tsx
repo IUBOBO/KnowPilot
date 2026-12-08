@@ -1,3 +1,4 @@
+import {DocumentContext} from '../components/evidence/DocumentContext.tsx';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
@@ -42,12 +43,12 @@ export function ChunkPage() {
     return () => ac.abort();
   }, [chunkId]);
 
-  const back = <Link className="chunk-back" to="/ask">← 返回知识问答</Link>;
+  const back = <Link className="chunk-back" to="/workbench?mode=deep">← 返回研究分析</Link>;
   if (loading) return <>{back}<p className="dim" role="status">正在读取原文…</p></>;
   if (error !== null) return <>{back}<ErrorNotice error={error} /></>;
   if (context === null || context.chunk.id !== chunkId) return null;
 
-  const { document: doc, chunk, siblings } = context;
+  const { document: doc, chunk } = context;
 
   return (
     <>
@@ -91,31 +92,19 @@ export function ChunkPage() {
         <div className="notice">
           <p className="notice-body" style={{ margin: 0 }}>
             这份材料没有页码（Word / 纯文本按段落切块，没有"页"的概念），
-            下面显示的是被引用的那一段本身。
+            下面按所属章节或相邻段落展开上下文，黄色标出引用所在段。
           </p>
         </div>
       )}
 
       <section className="card chunk-reader" aria-label="原文内容">
         <div className="chunk-reader-head">
-          <h2>原文片段（引用段落）</h2>
+          <h2>原文与引用上下文</h2>
           <button type="button" className="link-btn" onClick={() => {
             void navigator.clipboard.writeText(chunk.text).then(() => setCopied(true)).catch(() => setCopied(false));
           }}>{copied ? '已复制' : '复制片段'}</button>
         </div>
-        <div className="chunk-target"><p className="answer-body">{chunk.text}</p></div>
-        {context.archivedIndexVersion === undefined && siblings.length > 1 && (
-          <div className="chunk-context">
-            <h2>上下文内容</h2>
-            {siblings.map((sib) => (
-              <div key={sib.id} className={sib.id === chunk.id ? 'chunk-context-row current' : 'chunk-context-row'}>
-                <span className="chunk-context-label">{sib.id === chunk.id ? '当前片段' : sib.ordinal < chunk.ordinal ? '上一段' : '下一段'}</span>
-                <p className="answer-body">{sib.text}</p>
-              </div>
-            ))}
-            <p className="dim chunk-context-note">同页 {siblings.length} 段，按原文顺序排列。</p>
-          </div>
-        )}
+        <DocumentContext context={context}/>
       </section>
     </>
   );

@@ -97,7 +97,7 @@ export async function runOrganize(
   const cfg = deps.config;
   // 整理是"白话 → 拟规则 → 人确认 → 执行"的规划型任务，用**推理模型**（不是对话模型）。
   // 用量流水里记的也是推理模型的名字，费用按它算。
-  const settings = requireModelSettings(deps.db, cfg);
+  const settings = (await requireModelSettings(deps.db, cfg));
 
   const { model } = resolveRuntimeModel(
     deps.models,
@@ -150,7 +150,7 @@ export async function runOrganize(
       model,
       tools: [listTool, readTool, submitTool] as AgentTool<any, any>[],
     },
-    beforeToolCall: (ctx): Promise<BeforeToolCallResult | undefined> => {
+    beforeToolCall: async (ctx): Promise<BeforeToolCallResult | undefined> => {
       // 提交计划永远放行。若把它也算进上限，模型探满之后就再也交不出计划了 ——
       // 那等于把"到上限"变成"整轮失败"，而我们要的是"停下，输出已有结论"。
       if (ctx.toolCall.name === ORGANIZE_SUBMIT_PLAN) return Promise.resolve(undefined);
@@ -190,11 +190,11 @@ export async function runOrganize(
 
   deadline.signal.addEventListener('abort', () => agent.abort());
 
-  const unsubscribe = agent.subscribe((event: AgentEvent) => {
-    handleEvent(event);
+  const unsubscribe = agent.subscribe(async (event: AgentEvent) => {
+    (await handleEvent(event));
   });
 
-  function handleEvent(event: AgentEvent): void {
+  async function handleEvent(event: AgentEvent): Promise<void> {
     switch (event.type) {
       case 'tool_execution_start':
         hooksStatus(event.toolName);
@@ -204,7 +204,7 @@ export async function runOrganize(
           assistantTurns += 1;
           lastAssistant = event.message;
           usage = addUsage(usage, event.message.usage);
-          recordUsage(event.message.usage, assistantTurns);
+          (await recordUsage(event.message.usage, assistantTurns));
         }
         return;
       default:
@@ -270,9 +270,9 @@ export async function runOrganize(
    * 与 ask-run 里那份是同一套约定，只是这里**没有 run 级记录表要落**。
    * 写不进去不许影响主流程：流水是辅助记录，不是事实来源。
    */
-  function recordUsage(messageUsage: Usage, turn: number): void {
+  async function recordUsage(messageUsage: Usage, turn: number): Promise<void> {
     try {
-      insertUsageEvent(deps.db, {
+      (await insertUsageEvent(deps.db, {
         eventId: `${runId}:${turn}`,
         runId,
         // 阶段 1–3 没有登录，与 documents.uploaded_by 同一个判断：宁可留空。
@@ -286,7 +286,7 @@ export async function runOrganize(
         costUsd: finiteOrNull(messageUsage.cost.total),
         durationMs: null,
         createdAt: new Date().toISOString(),
-      });
+      }));
     } catch (err) {
       console.error(`[${logId}] 用量流水落库失败（不影响本次整理）：`, err);
     }

@@ -8,31 +8,31 @@ function required(value: unknown, max = 128): string {
 }
 function missing(): never { throw new AppError('not_found', '无法访问此组会对象。'); }
 
-function audit(db: Db, actor: string, group: string, action: string, target: object) {
-  db.prepare('INSERT INTO meeting_access_audit(actor_id,group_id,action,target_json,created_at) VALUES (?,?,?,?,?)')
-    .run(actor, group, action, JSON.stringify(target), new Date().toISOString());
+async function audit(db: Db, actor: string, group: string, action: string, target: object) {
+  (await db.prepare('INSERT INTO meeting_access_audit(actor_id,group_id,action,target_json,created_at) VALUES (?,?,?,?,?)')
+    .run(actor, group, action, JSON.stringify(target), new Date().toISOString()));
 }
-export function createMeetingGroup(db: Db, actor: string, input: unknown): MeetingGroup {
+export async function createMeetingGroup(db: Db, actor: string, input: unknown): Promise<MeetingGroup> {
   const name = required(input, 120);
-  return withWriteTransaction(db, () => {
-    if (db.prepare('SELECT 1 FROM meeting_groups WHERE name=?').get(name)) throw new AppError('invalid_argument', '该组名已存在。', { httpStatus: 409 });
+  return (await withWriteTransaction(db, async () => {
+    if ((await db.prepare('SELECT 1 FROM meeting_groups WHERE name=?').get(name))) throw new AppError('invalid_argument', '该组名已存在。', { httpStatus: 409 });
     const id = randomUUID();
-    db.prepare('INSERT INTO meeting_groups VALUES (?,?)').run(id,name);
-    audit(db,actor,id,'group.create',{ name });
+    (await db.prepare('INSERT INTO meeting_groups VALUES (?,?)').run(id,name));
+    (await audit(db,actor,id,'group.create',{ name }));
     return {id,name};
-  });
+  }));
 }
 
-export function listMeetingGroups(db: Db, user: AuthUser): MeetingGroupAccess[] {
-  const rows = db.prepare(`SELECT g.id,g.name,coalesce(m.can_create_series,0) AS can_create
+export async function listMeetingGroups(db: Db, user: AuthUser): Promise<MeetingGroupAccess[]> {
+  const rows = (await db.prepare(`SELECT g.id,g.name,coalesce(m.can_create_series,0) AS can_create
     FROM meeting_groups g LEFT JOIN meeting_memberships m ON m.group_id=g.id AND m.user_id=?
-    WHERE ? OR m.user_id IS NOT NULL ORDER BY g.name`).all(user.id, Number(user.role === 'admin'));
+    WHERE ? OR m.user_id IS NOT NULL ORDER BY g.name`).all(user.id, Number(user.role === 'admin')));
   return rows.map(row => ({ id: String(row.id), name: String(row.name), canCreateSeries: row.can_create === 1 }));
 }
-export function listMeetingSubjects(db: Db, viewerId: string, group: string): MeetingSubject[] {
-  if (!db.prepare('SELECT 1 FROM meeting_subject_access WHERE viewer_id=? AND group_id=?').get(viewerId,group)) missing();
-  return db.prepare('SELECT group_id AS groupId,student_id AS studentId,relationship FROM meeting_subject_access WHERE viewer_id=? AND group_id=? ORDER BY student_id')
-    .all(viewerId,group) as unknown as MeetingSubject[];
+export async function listMeetingSubjects(db: Db, viewerId: string, group: string): Promise<MeetingSubject[]> {
+  if (!(await db.prepare('SELECT 1 FROM meeting_subject_access WHERE viewer_id=? AND group_id=?').get(viewerId,group))) missing();
+  return (await db.prepare("SELECT group_id AS \"groupId\",student_id AS \"studentId\",relationship FROM meeting_subject_access WHERE viewer_id=? AND group_id=? ORDER BY student_id")
+    .all(viewerId,group)) as unknown as MeetingSubject[];
 }
 
 /**
@@ -46,18 +46,18 @@ export const MEETING_RECORD_VISIBLE = `EXISTS (
      AND (a.relationship='owner' OR r.mentor_visible=1)
 )`;
 
-export function assertActiveMeetingMember(db: Db, group: string, userId: string): void {
-  if (!db.prepare("SELECT 1 FROM meeting_memberships m JOIN users u ON u.id=m.user_id WHERE m.group_id=? AND m.user_id=? AND m.active=1 AND u.status='active'").get(group,userId)) missing();
+export async function assertActiveMeetingMember(db: Db, group: string, userId: string): Promise<void> {
+  if (!(await db.prepare("SELECT 1 FROM meeting_memberships m JOIN users u ON u.id=m.user_id WHERE m.group_id=? AND m.user_id=? AND m.active=1 AND u.status='active'").get(group,userId))) missing();
 }
-export function assertSeriesManager(db: Db, group: string, series: string, userId: string): void {
-  assertActiveMeetingMember(db,group,userId);
-  if (!db.prepare('SELECT 1 FROM meeting_series_managers WHERE group_id=? AND series_id=? AND user_id=?').get(group,series,userId)) missing();
+export async function assertSeriesManager(db: Db, group: string, series: string, userId: string): Promise<void> {
+  (await assertActiveMeetingMember(db,group,userId));
+  if (!(await db.prepare('SELECT 1 FROM meeting_series_managers WHERE group_id=? AND series_id=? AND user_id=?').get(group,series,userId))) missing();
 }
 // Called inside the series-creation transaction; a later failure rolls back identity and owner together.
-export function createSeriesScope(db: Db, group: string, series: string, managerId: string): void {
-  if (!db.prepare("SELECT 1 FROM meeting_memberships m JOIN users u ON u.id=m.user_id WHERE m.group_id=? AND m.user_id=? AND m.active=1 AND m.can_create_series=1 AND u.status='active'").get(group,managerId)) missing();
-  db.prepare('INSERT INTO meeting_series_scopes(id,group_id) VALUES (?,?)').run(series,group);
-  db.prepare('INSERT INTO meeting_series_managers VALUES (?,?,?)').run(group,series,managerId);
+export async function createSeriesScope(db: Db, group: string, series: string, managerId: string): Promise<void> {
+  if (!(await db.prepare("SELECT 1 FROM meeting_memberships m JOIN users u ON u.id=m.user_id WHERE m.group_id=? AND m.user_id=? AND m.active=1 AND m.can_create_series=1 AND u.status='active'").get(group,managerId))) missing();
+  (await db.prepare('INSERT INTO meeting_series_scopes(id,group_id) VALUES (?,?)').run(series,group));
+  (await db.prepare('INSERT INTO meeting_series_managers VALUES (?,?,?)').run(group,series,managerId));
 }
 
 function parseChange(body: Record<string,unknown>): MeetingAccessChange {
@@ -72,48 +72,48 @@ function parseChange(body: Record<string,unknown>): MeetingAccessChange {
   }
 }
 
-export function changeMeetingAccess(db: Db, actor: string, group: string, body: Record<string,unknown>): void {
+export async function changeMeetingAccess(db: Db, actor: string, group: string, body: Record<string,unknown>): Promise<void> {
   const change = parseChange(body);
-  withWriteTransaction(db, () => {
-    if (!db.prepare('SELECT 1 FROM meeting_groups WHERE id=?').get(group)) missing();
+  (await withWriteTransaction(db, async () => {
+    if (!(await db.prepare('SELECT 1 FROM meeting_groups WHERE id=?').get(group))) missing();
     switch (change.kind) {
       case 'series-creator':
-        assertActiveMeetingMember(db,group,change.userId);
-        db.prepare('UPDATE meeting_memberships SET can_create_series=? WHERE group_id=? AND user_id=?').run(Number(change.enabled),group,change.userId);
+        (await assertActiveMeetingMember(db,group,change.userId));
+        (await db.prepare('UPDATE meeting_memberships SET can_create_series=? WHERE group_id=? AND user_id=?').run(Number(change.enabled),group,change.userId));
         break;
       case 'membership': {
-        const user = db.prepare('SELECT status FROM users WHERE id=?').get(change.userId);
+        const user = (await db.prepare('SELECT status FROM users WHERE id=?').get(change.userId));
         if (!user || (change.enabled && user.status !== 'active')) missing();
         if (change.enabled) {
-          db.prepare('INSERT INTO meeting_memberships(group_id,user_id,active) VALUES (?,?,1) ON CONFLICT(group_id,user_id) DO UPDATE SET active=1')
-            .run(group,change.userId);
+          (await db.prepare('INSERT INTO meeting_memberships(group_id,user_id,active) VALUES (?,?,1) ON CONFLICT(group_id,user_id) DO UPDATE SET active=1')
+            .run(group,change.userId));
         } else {
-          db.prepare('UPDATE meeting_memberships SET active=0,can_create_series=0 WHERE group_id=? AND user_id=?').run(group,change.userId);
+          (await db.prepare('UPDATE meeting_memberships SET active=0,can_create_series=0 WHERE group_id=? AND user_id=?').run(group,change.userId));
         }
         if (!change.enabled) {
-          db.prepare('DELETE FROM meeting_series_managers WHERE group_id=? AND user_id=?').run(group,change.userId);
-          db.prepare('DELETE FROM meeting_mentor_assignments WHERE group_id=? AND (mentor_id=? OR student_id=?)').run(group,change.userId,change.userId);
+          (await db.prepare('DELETE FROM meeting_series_managers WHERE group_id=? AND user_id=?').run(group,change.userId));
+          (await db.prepare('DELETE FROM meeting_mentor_assignments WHERE group_id=? AND (mentor_id=? OR student_id=?)').run(group,change.userId,change.userId));
         }
         break;
       }
       case 'mentorship':
         if (change.enabled) {
-          assertActiveMeetingMember(db,group,change.mentorId);
-          assertActiveMeetingMember(db,group,change.studentId);
-          if (!db.prepare("SELECT 1 FROM users m,users s WHERE m.id=? AND m.role='mentor' AND s.id=? AND s.role='member'").get(change.mentorId,change.studentId)) {
+          (await assertActiveMeetingMember(db,group,change.mentorId));
+          (await assertActiveMeetingMember(db,group,change.studentId));
+          if (!(await db.prepare("SELECT 1 FROM users m,users s WHERE m.id=? AND m.role='mentor' AND s.id=? AND s.role='member'").get(change.mentorId,change.studentId))) {
             throw new AppError('invalid_argument','指导关系需要在组导师和学生。');
           }
-          db.prepare('INSERT OR IGNORE INTO meeting_mentor_assignments VALUES (?,?,?)').run(group,change.mentorId,change.studentId);
-        } else db.prepare('DELETE FROM meeting_mentor_assignments WHERE group_id=? AND mentor_id=? AND student_id=?').run(group,change.mentorId,change.studentId);
+          (await db.prepare("INSERT INTO meeting_mentor_assignments VALUES (?,?,?) ON CONFLICT DO NOTHING").run(group,change.mentorId,change.studentId));
+        } else (await db.prepare('DELETE FROM meeting_mentor_assignments WHERE group_id=? AND mentor_id=? AND student_id=?').run(group,change.mentorId,change.studentId));
         break;
       case 'manager':
         if (change.enabled) {
-          assertActiveMeetingMember(db,group,change.userId);
-          if (!db.prepare('SELECT 1 FROM meeting_series_scopes WHERE group_id=? AND id=?').get(group,change.seriesId)) missing();
-          db.prepare('INSERT OR IGNORE INTO meeting_series_managers VALUES (?,?,?)').run(group,change.seriesId,change.userId);
-        } else db.prepare('DELETE FROM meeting_series_managers WHERE group_id=? AND series_id=? AND user_id=?').run(group,change.seriesId,change.userId);
+          (await assertActiveMeetingMember(db,group,change.userId));
+          if (!(await db.prepare('SELECT 1 FROM meeting_series_scopes WHERE group_id=? AND id=?').get(group,change.seriesId))) missing();
+          (await db.prepare("INSERT INTO meeting_series_managers VALUES (?,?,?) ON CONFLICT DO NOTHING").run(group,change.seriesId,change.userId));
+        } else (await db.prepare('DELETE FROM meeting_series_managers WHERE group_id=? AND series_id=? AND user_id=?').run(group,change.seriesId,change.userId));
         break;
     }
-    audit(db,actor,group,'access.' + change.kind,change);
-  });
+    (await audit(db,actor,group,'access.' + change.kind,change));
+  }));
 }

@@ -146,8 +146,8 @@ export function createJournalTool(
       const queryTime = now().toISOString();
       const system: JournalSystem = params.system ?? '中科院';
 
-      const journal = findJournal(deps.db, { name: params.journal, issn: params.issn });
-      const all = journal === null ? [] : listRankings(deps.db, journal.id, 20);
+      const journal = (await findJournal(deps.db, { name: params.journal, issn: params.issn }));
+      const all = journal === null ? [] : (await listRankings(deps.db, journal.id, 20));
 
       // ── 本地命中：直接返回 ──────────────────────────────────
       if (journal !== null) {

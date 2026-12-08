@@ -1,3 +1,4 @@
+import {forWorkspaceCurators} from '../db/worker-context.ts';
 /**
  * 巡检的定时调度器。"定时 Workflow"里的那个定时（02 号 §2.1 的 T3）。
  *
@@ -25,24 +26,26 @@ import { reconcile } from './scan.ts';
  * 【失败只记日志，绝不拖垮服务】巡检出错没有任何理由让问答、检索不可用。
  *   记下错误、等下一轮 —— 而 `reconcile` 是幂等的，重跑一次不会翻倍。
  */
-export function startPatrolScheduler(db: Db, intervalHours: number): () => void {
-  const runOnce = (reason: string): void => {
+export async function startPatrolScheduler(db: Db, intervalHours: number): Promise<() => void> {
+  const runOnce = async (reason: string): Promise<void> => {
     try {
-      const summary = reconcile(db, new Date());
+      await forWorkspaceCurators(db,async()=>{
+      const summary = (await reconcile(db, new Date()));
       if (summary.created > 0 || summary.resolved > 0) {
         console.log(
           `[巡检] ${reason}：新建 ${summary.created} 条待办，消解 ${summary.resolved} 条，当前待处理 ${summary.stillOpen} 条。`,
         );
       }
+      });
     } catch (err) {
       console.error(`[巡检] ${reason}失败（不影响其它功能，等下一轮）：`, err);
     }
   };
 
-  runOnce('启动时巡检');
+  (await runOnce('启动时巡检'));
   console.log(`[巡检] 定时巡检已启动：每 ${intervalHours} 小时一次。`);
 
-  const timer = setInterval(() => runOnce('定时巡检'), intervalHours * 60 * 60 * 1000);
+  const timer = setInterval(async () => (await runOnce('定时巡检')), intervalHours * 60 * 60 * 1000);
   timer.unref();
 
   return () => clearInterval(timer);
