@@ -1,4 +1,14 @@
-import {CHAT_HISTORY_SCHEMA} from '../chat/schema.ts';
+import { DEFAULT_LIBRARY_SCHEMA } from '../workspaces/default-library-schema.ts';
+import { WORKSPACE_ADMIN_PERMISSIONS } from '../workspaces/admin-permissions-schema.ts';
+import {HISTORY_PREFERENCE_SCHEMA} from '../chat/history-preference.ts';
+import {QUESTION_WATCH_SCHEMA} from '../chat/question-watch-schema.ts';
+import { SOURCE_OBJECTIONS_SCHEMA } from '../knowledge/objection-schema.ts';
+import { PERSONAL_TODOS_POSTGRES } from './legacy-schemas/personal-todos.ts';
+import {RULE_PERIOD_SCHEMA} from '../knowledge/rule-period-schema.ts';
+import {SUBMISSION_TEMPLATE_SCHEMA} from './legacy-schemas/submission-templates.ts';
+import {REVISION_CHECKLIST_SCHEMA} from '../knowledge/revision-checklist-schema.ts';
+import {RETIRE_COLLABORATION} from './retire-collaboration.ts';
+import {CHAT_HISTORY_SCHEMA, CHAT_BRANCH_SCHEMA} from '../chat/schema.ts';
 import {PARSE_JOB_SCHEMA} from '../documents/parse-jobs-schema.ts';
 import {DOCUMENT_STRUCTURE_SCHEMA,DOCUMENT_STRUCTURE_RLS_FIX,DOCUMENT_PARSE_VERSION_READ} from '../documents/structure/schema.ts';
 import {SHARED_ACTIVE_INDEX_SCHEMA} from '../retrieval/schema.ts';
@@ -10,12 +20,13 @@ import { INDEX_PLATFORM_SCHEMA } from '../indexing/schema.ts';
 import { INDEX_OPERATIONS_SCHEMA } from '../indexing/operations-schema.ts';
 import { GROUP_SOURCE_SCHEMA } from '../indexing/group-schema.ts';
 import { SOURCE_HISTORY_SCHEMA } from '../workspaces/source-history-schema.ts';
+import { DOCUMENT_DELETION_SCHEMA } from '../documents/deletion-schema.ts';
 import { DOCUMENT_PLATFORM_SCHEMA } from '../documents/platform-schema.ts';
 import { KNOWLEDGE_WORKFLOW_SCHEMA } from '../knowledge/platform-schema.ts';
 import { FAQ_IMPORT_SCHEMA } from '../knowledge/import-schema.ts';
 import { LEGACY_IDENTITY_SCHEMA } from './identity-schema.ts';
 import { KNOWLEDGE_DIRECTORY_SCHEMA } from '../knowledge/directory-schema.ts';
-import { QQ_PLATFORM_SCHEMA, QQ_GATEWAY_SCHEMA } from '../im/qq/schema.ts';
+import { QQ_PLATFORM_SCHEMA, QQ_GATEWAY_SCHEMA, QQ_WEBHOOK_GROUP_SCHEMA } from '../im/qq/schema.ts';
 import { SHARING_SCHEMA } from '../workspaces/sharing-schema.ts';
 import { DOCUMENT_VISIBILITY_SCHEMA } from '../documents/visibility-schema.ts';
 
@@ -80,7 +91,7 @@ const PRIVATE_POLICIES=Object.entries(PRIVATE_LEGACY_OWNERS).map(([table,owner])
 const KNOWLEDGE_SCHEDULING_FIX=KNOWLEDGE_SCHEDULING_SCHEMA.slice(KNOWLEDGE_SCHEDULING_SCHEMA.indexOf('CREATE OR REPLACE FUNCTION knowpilot.claim_knowledge_job()')).replace('UPDATE public.workspace_model_limits SET last_served_at=clock_timestamp() WHERE workspace_id=wid','UPDATE public.workspace_model_limits l SET last_served_at=clock_timestamp() WHERE l.workspace_id=wid');
 
 // Append new versions; never edit a version after it has been delivered.
-export const PLATFORM_UPGRADES = [{version:3,sql:CONTROLS+PRIVATE_POLICIES},{version:4,sql:INDEX_PLATFORM_SCHEMA},{version:5,sql:INDEX_OPERATIONS_SCHEMA},{version:6,sql:GROUP_SOURCE_SCHEMA},{version:7,sql:SOURCE_HISTORY_SCHEMA},{version:8,sql:DOCUMENT_PLATFORM_SCHEMA},{version:9,sql:KNOWLEDGE_WORKFLOW_SCHEMA},{version:10,sql:FAQ_IMPORT_SCHEMA},{version:11,sql:LEGACY_IDENTITY_SCHEMA},{version:12,sql:KNOWLEDGE_DIRECTORY_SCHEMA},{version:13,sql:QQ_PLATFORM_SCHEMA},{version:14,sql:SHARING_SCHEMA},{version:15,sql:DOCUMENT_VISIBILITY_SCHEMA},{version:16,sql:CHUNK_PREVIEW_SCHEMA},{version:17,sql:KNOWLEDGE_SCHEDULING_SCHEMA},{version:18,sql:KNOWLEDGE_SCHEDULING_FIX},{version:19,sql:CHAT_HISTORY_SCHEMA},{version:20,sql:DOCUMENT_STRUCTURE_SCHEMA},{version:21,sql:DOCUMENT_STRUCTURE_RLS_FIX},{version:22,sql:DOCUMENT_PARSE_VERSION_READ},{version:23,sql:SHARED_ACTIVE_INDEX_SCHEMA},{version:24,sql:'ALTER TABLE research_runs ADD COLUMN rag_profile_json text;'},{version:25,sql:PARSE_JOB_SCHEMA},{version:26,sql:QQ_GATEWAY_SCHEMA}] as const;
+export const PLATFORM_UPGRADES = [{version:3,sql:CONTROLS+PRIVATE_POLICIES},{version:4,sql:INDEX_PLATFORM_SCHEMA},{version:5,sql:INDEX_OPERATIONS_SCHEMA},{version:6,sql:GROUP_SOURCE_SCHEMA},{version:7,sql:SOURCE_HISTORY_SCHEMA},{version:8,sql:DOCUMENT_PLATFORM_SCHEMA},{version:9,sql:KNOWLEDGE_WORKFLOW_SCHEMA},{version:10,sql:FAQ_IMPORT_SCHEMA},{version:11,sql:LEGACY_IDENTITY_SCHEMA},{version:12,sql:KNOWLEDGE_DIRECTORY_SCHEMA},{version:13,sql:QQ_PLATFORM_SCHEMA},{version:14,sql:SHARING_SCHEMA},{version:15,sql:DOCUMENT_VISIBILITY_SCHEMA},{version:16,sql:CHUNK_PREVIEW_SCHEMA},{version:17,sql:KNOWLEDGE_SCHEDULING_SCHEMA},{version:18,sql:KNOWLEDGE_SCHEDULING_FIX},{version:19,sql:CHAT_HISTORY_SCHEMA},{version:20,sql:DOCUMENT_STRUCTURE_SCHEMA},{version:21,sql:DOCUMENT_STRUCTURE_RLS_FIX},{version:22,sql:DOCUMENT_PARSE_VERSION_READ},{version:23,sql:SHARED_ACTIVE_INDEX_SCHEMA},{version:24,sql:'ALTER TABLE research_runs ADD COLUMN rag_profile_json text;'},{version:25,sql:PARSE_JOB_SCHEMA},{version:26,sql:QQ_GATEWAY_SCHEMA},{version:27,sql:RETIRE_COLLABORATION+KNOWLEDGE_SCHEDULING_FIX.replaceAll("IN ('wiki','faq','answer')","= 'answer'")},{version:28,sql:QQ_WEBHOOK_GROUP_SCHEMA},{version:29,sql:REVISION_CHECKLIST_SCHEMA},{version:30,sql:SUBMISSION_TEMPLATE_SCHEMA},{version:31,sql:RULE_PERIOD_SCHEMA},{version:32,sql:PERSONAL_TODOS_POSTGRES},{version:33,sql:SOURCE_OBJECTIONS_SCHEMA},{version:34,sql:CHAT_BRANCH_SCHEMA},{version:35,sql:QUESTION_WATCH_SCHEMA},{version:36,sql:HISTORY_PREFERENCE_SCHEMA},{version:37,sql:WORKSPACE_ADMIN_PERMISSIONS},{version:38,sql:DOCUMENT_DELETION_SCHEMA},{version:39,sql:DEFAULT_LIBRARY_SCHEMA}] as const;
 
 export async function applyPlatformUpgrades(client:ClientBase):Promise<void> {
   for(const migration of PLATFORM_UPGRADES){

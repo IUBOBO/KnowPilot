@@ -41,7 +41,7 @@ import { fmtDateTime } from '../format.ts';
  *
  * 审核响应按每条待审项目的目标 ID 带回现行正式正文，无需从近期记录中寻找。
  */
-export function KnowledgeReviewPage({embedded=false}:{embedded?:boolean}={}) {
+export function KnowledgeReviewPage({embedded=false, focus=null}:{embedded?:boolean;focus?:string|null}={}) {
   const toast = useToast();
 
   const [queue, setQueue] = useState<KnowledgeReviewQueueResponse | null>(null);
@@ -55,14 +55,14 @@ export function KnowledgeReviewPage({embedded=false}:{embedded?:boolean}={}) {
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
-      const review = await apiGet<KnowledgeReviewQueueResponse>('/api/v1/knowledge/review', signal);
+      const review = await apiGet<KnowledgeReviewQueueResponse>('/api/v1/knowledge/review' + (focus ? '?focus=' + encodeURIComponent(focus) : ''), signal);
       setQueue(review);
       setListError(null);
     } catch (err) {
       if (isAbort(err)) return;
       setListError(toApiError(err));
     }
-  }, []);
+  }, [focus]);
 
   useEffect(() => {
     const ac = new AbortController();
@@ -122,8 +122,7 @@ export function KnowledgeReviewPage({embedded=false}:{embedded?:boolean}={}) {
       {queue !== null && conflicts.length === 0 && (
         <div className="card">
           <EmptyState icon="capture">
-            队列是空的。提交人在「经验与记录」里确认一条知识、并且它撞上了库里已有的知识时，
-            那一条才会落到这里；没撞上的会直接进索引，不经过这一页。
+            {focus ? <>这条记录现已无需裁决。 <Link to="/">返回首页</Link></> : '当前没有待裁决的冲突。'}
           </EmptyState>
         </div>
       )}

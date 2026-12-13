@@ -1,3 +1,5 @@
+import { selectedWorkspace } from '../workspace-selection.ts';
+import { LibraryModelLimits } from '../components/LibraryModelLimits.tsx';
 import { useCallback, useEffect, useState } from 'react';
 import { PageTitle } from '../components/PageTitle.tsx';
 import type { MeUsageResponse } from '@knowpilot/shared';
@@ -93,6 +95,7 @@ export function UsagePage() {
           </>
         )}
       </div>
+      {selectedWorkspace() && <LibraryModelLimits/>}
     </>
   );
 }

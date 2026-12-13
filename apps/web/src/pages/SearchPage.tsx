@@ -13,14 +13,14 @@ import { useAuth } from '../auth.tsx';
 import { PageTitle } from '../components/PageTitle.tsx';
 import { EvidenceViewer, openEvidenceLink, useEvidenceViewer } from '../components/evidence/EvidenceViewer.tsx';
 import { fmtDateTime } from '../format.ts';
-import { searchHitHref } from '../search-links.ts';
+import { documentQuestion, searchHitHref } from '../search-links.ts';
 import { DocumentCheckbox, passageRequest, SearchDocuments } from './search/SearchDocuments.tsx';
 import { passageSearchPath, type DocumentSearchScope } from './search/search-results.ts';
 import './search/search.css';
 
 const QUICK_LIMIT = 100;
-type SearchKind = QuickSearchKind | 'all' | 'knowledge' | 'wiki' | 'faq';
-const searchKinds: readonly SearchKind[] = [...QUICK_SEARCH_KINDS,'all','knowledge','wiki','faq'];
+type SearchKind = QuickSearchKind | 'all' | 'knowledge';
+const searchKinds: readonly SearchKind[] = [...QUICK_SEARCH_KINDS,'all','knowledge'];
 
 interface SearchScope extends DocumentSearchScope {
   kind: SearchKind;
@@ -137,11 +137,11 @@ function SearchSession({ scope, allowDocuments, allowAsk, noteSearch, onSearch }
     if (canSearchBody && documentId !== undefined) quickParams.set('documentId', documentId);
     const opts = { cache: 'no-store' } as const;
     void Promise.allSettled([
-      ['knowledge','wiki','faq'].includes(kind)?Promise.resolve({items:[]} as QuickSearchResponse):apiGet<QuickSearchResponse>(`/api/v1/quick-search?${quickParams}`, request.signal, opts),
+      ['knowledge'].includes(kind)?Promise.resolve({items:[]} as QuickSearchResponse):apiGet<QuickSearchResponse>(`/api/v1/quick-search?${quickParams}`, request.signal, opts),
       canSearchBody
         ? apiGet<RetrievalResponseV1>(passageSearchPath({ query, material, documentId }), request.signal, opts)
         : Promise.resolve(null),
-      allowDocuments&&['all','knowledge','wiki','faq'].includes(kind)?apiPost<RetrievalResultV2>('/api/v2/retrieval',{version:2,workspaceId:selectedWorkspace(),query,limit:30,requestedStrategy:'hybrid',sourceKinds:kind==='all'?['wiki','faq']:kind==='knowledge'?['document','wiki','faq']:[kind]},request.signal):Promise.resolve(null),
+      allowDocuments&&kind==='knowledge'?apiPost<RetrievalResultV2>('/api/v2/retrieval',{version:2,workspaceId:selectedWorkspace(),query,limit:30,requestedStrategy:'hybrid',sourceKinds:['document']},request.signal):Promise.resolve(null),
     ]).then(([quick, body, knowledge]) => {
       if (request.signal.aborted) return;
       setResults({
@@ -190,7 +190,7 @@ function SearchSession({ scope, allowDocuments, allowAsk, noteSearch, onSearch }
 
   const documentScopeTitle = passages[0]?.documentTitle ?? titleHits[0]?.title;
   const quickEmpty = results?.errors.length === 0 && records.length === 0 && titleHits.length === 0 && passages.length === 0 && !results?.knowledge?.hits.length;
-  const bodyOnly = ['document','knowledge','wiki','faq'].includes(kind) && !allowDocuments;
+  const bodyOnly = ['document','knowledge'].includes(kind) && !allowDocuments;
 
   return <EvidenceViewer reader={evidence.reader}>
     <div className="search-workspace">
@@ -206,7 +206,7 @@ function SearchSession({ scope, allowDocuments, allowAsk, noteSearch, onSearch }
             <select name="kind" value={draftKind} onChange={(event) =>
               setDraftKind(searchKinds.find((item) => item === event.target.value) ?? 'all')}>
               <option value="all">全部</option>
-              {allowDocuments&&<><option value="knowledge">知识全文（文档 / Wiki / FAQ）</option><option value="wiki">Wiki 手册</option><option value="faq">FAQ 标准问答</option></>}
+              {allowDocuments&&<option value="knowledge">资料全文</option>}
               {QUICK_SEARCH_KINDS.filter((item) => allowDocuments || item !== 'document')
                 .map((item) => <option key={item} value={item}>{QUICK_SEARCH_LABELS[item]}</option>)}
               {bodyOnly && <option value="document">{QUICK_SEARCH_LABELS.document}</option>}
@@ -226,7 +226,7 @@ function SearchSession({ scope, allowDocuments, allowAsk, noteSearch, onSearch }
         </div>}
       </div>
       {bodyOnly && <p role="status" className="dim">当前账号没有文档检索权限。</p>}
-      {!bodyOnly && query === '' && <p className="dim">输入关键词或自然语言问题，查找文档正文、Wiki、FAQ 及业务记录。</p>}
+      {!bodyOnly && query === '' && <p className="dim">输入关键词或自然语言问题，查找文档正文和台账记录。</p>}
       {!bodyOnly && query !== '' && results === null && <p role="status">正在检索…</p>}
       {results?.errors.map((error, index) => <div key={index} className="search-error" role="alert">{error.message}</div>)}
       {results?.errors.some((error) => error.retryable) && <button type="button" onClick={retry}>重试检索</button>}
@@ -245,7 +245,7 @@ function SearchSession({ scope, allowDocuments, allowAsk, noteSearch, onSearch }
         scopedSearch={documentId === undefined ? documentScopeHref : undefined} scopeState={noteSearch}
       />}
       {!!results?.knowledge?.diagnostics.length&&<p className="kp-warning" role="status">知识全文检索已降级或部分来源尚未就绪，请核对结果范围。</p>}
-      {!!results?.knowledge?.hits.length&&<section className="card"><h2>知识全文结果</h2><ul className="sub-list">{results.knowledge.hits.map((hit,n)=><li className="sub-item global-knowledge-hit" key={hit.source.sourceId+':'+n}><span className={'source-type '+hit.source.kind}>{hit.source.kind==='wiki'?'Wiki':hit.source.kind==='faq'?'FAQ':'文档'}</span><button className="link-btn hit-title" onClick={()=>setSource({sourceId:hit.source.sourceId,reference:hit.source,excerpt:hit.excerpt})}>{hit.title}</button><p>{hit.excerpt.slice(0,500)}</p><div className="kp-actions"><small>版本 {hit.source.revision}</small>{allowAsk&&<Link to={'/workbench?source='+encodeURIComponent(hit.source.sourceId)+'&q='+encodeURIComponent(query)}>围绕此资料提问</Link>}</div></li>)}</ul></section>}
+      {!!results?.knowledge?.hits.length&&<section className="card"><h2>知识全文结果</h2><ul className="sub-list">{results.knowledge.hits.map((hit,n)=><li className="sub-item global-knowledge-hit" key={hit.source.sourceId+':'+n}><span className={'source-type '+hit.source.kind}>{'文档'}</span><button className="link-btn hit-title" onClick={()=>setSource({sourceId:hit.source.sourceId,reference:hit.source,excerpt:hit.excerpt})}>{hit.title}</button><p>{hit.excerpt.slice(0,500)}</p><div className="kp-actions"><small>版本 {hit.source.revision}</small>{allowAsk&&<Link to={documentQuestion(hit.title, query).href}>就此资料提问</Link>}</div></li>)}</ul></section>}
       {quickEmpty && <p className="dim" role="status">{kind === 'document' ? '未找到匹配的资料标题。' : '未找到匹配的知识或业务记录。'}</p>}
       {titleHits.length > 0 && <QuickResults
         kind="document" hits={titleHits} atLimit={titleHits.length === QUICK_LIMIT}

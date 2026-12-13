@@ -18,3 +18,11 @@ CREATE POLICY chat_threads_owner ON chat_threads USING(workspace_id=knowpilot.cu
 CREATE POLICY chat_turns_owner ON chat_turns USING(workspace_id=knowpilot.current_workspace_id() AND owner_id=knowpilot.current_user_id() AND knowpilot.is_member(workspace_id)) WITH CHECK(workspace_id=knowpilot.current_workspace_id() AND owner_id=knowpilot.current_user_id() AND knowpilot.is_member(workspace_id));
 CREATE POLICY chat_browser_owner ON chat_browser_archives USING(workspace_id=knowpilot.current_workspace_id() AND owner_id=knowpilot.current_user_id() AND knowpilot.is_member(workspace_id)) WITH CHECK(workspace_id=knowpilot.current_workspace_id() AND owner_id=knowpilot.current_user_id() AND knowpilot.is_member(workspace_id));
 `;
+
+export const CHAT_BRANCH_SCHEMA = `
+ALTER TABLE chat_turns ADD COLUMN parent_turn_id text;
+ALTER TABLE chat_turns ADD UNIQUE(id,thread_id,workspace_id,owner_id);
+ALTER TABLE chat_turns ADD FOREIGN KEY(parent_turn_id,thread_id,workspace_id,owner_id)
+  REFERENCES chat_turns(id,thread_id,workspace_id,owner_id);
+ALTER TABLE chat_turns ADD CHECK (parent_turn_id IS DISTINCT FROM id);
+`;

@@ -1,3 +1,6 @@
+import {readLedgerRef} from './ledger-answers.ts';
+import {assertSourceVersionReadable} from './history-dependencies.ts';
+import type {AuthUser} from '@knowpilot/shared';
 import {createHash,randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {Value} from 'typebox/value';
@@ -29,17 +32,27 @@ export function canonicalRef(part:Pick<CanonicalPart,'source_id'|'workspace_id'|
  else ref={...common,kind:part.kind,locator:{recordType:part.locator['recordType']}};
  if(!Value.Check(SourceRefV2Schema,ref))throw Error('Stored source locator is invalid');return ref;
 }
-export async function readSourceRef(db:PgDatabase,ref:SourceRefV2,requireCurrent=true):Promise<{source:SourceRefV2;title:string;body:string;metadata:Record<string,unknown>;locator:Record<string,unknown>}>{
+export async function readSourceRef(db:PgDatabase,ref:SourceRefV2,requireCurrent=true,viewer?:AuthUser):Promise<{source:SourceRefV2;title:string;body:string;metadata:Record<string,unknown>;locator:Record<string,unknown>}>{
  if(!Value.Check(SourceRefV2Schema,ref))throw new AppError('invalid_argument','来源引用无效。');
+ if(ref.kind==='record'&&!/^\d+$/u.test(ref.revision)) return readLedgerRef(db,ref,viewer);
  const partId=ref.kind==='document'?ref.locator.chunkId:ref.kind==='wiki'?ref.locator.sectionId:ref.kind==='faq'?ref.locator.answerPartId:null;
  const rows=await db.postgres.query<CanonicalPart>(`SELECT s.id AS source_id,s.workspace_id,s.kind,v.revision,v.content_hash,v.metadata,coalesce(v.metadata->>'title',s.title) AS title,p.id AS part_id,p.body,p.locator,p.record_kind
  FROM platform_sources s JOIN source_versions v ON v.source_id=s.id JOIN source_parts p ON p.source_id=v.source_id AND p.revision=v.revision
  WHERE s.id=$1 AND s.workspace_id=$2 AND v.revision::text=$3 AND v.content_hash=$4
  AND ($5::text IS NULL OR p.id=$5 OR p.locator->>'sectionId'=$5 OR p.locator->>'chunkId'=$5 OR p.locator->>'answerPartId'=$5)
  ${requireCurrent?'AND s.current_revision=v.revision AND knowpilot.source_is_grounded(s.id,s.current_revision)':''} ORDER BY (p.record_kind='faq_answer') DESC,p.ordinal`,[ref.sourceId,ref.workspaceId,ref.revision,ref.contentHash,partId]);
- const row=rows[0];if(!row||!isDeepStrictEqual(canonicalRef(row),ref))throw new AppError('not_found','来源不存在、版本已变化或不可访问。');
+ const row=rows[0];
+ if(!row)throw new AppError('not_found','来源不存在、版本已变化或不可访问。');
+ if(!requireCurrent)await assertSourceVersionReadable(db,ref.sourceId,row.revision);
+ // Converted documents keep the immutable original version and source-owned locator.
+ // These old references resolve only for history, never for a fresh retrieval scope.
+ const archived = !requireCurrent && row.kind==='document' && row.metadata['origin']==='converted-knowledge' && (
+   (ref.kind==='wiki' && row.locator['legacyRecordKind']==='wiki_section' && row.locator['sectionId']===ref.locator.sectionId) ||
+   (ref.kind==='faq' && String(row.locator['legacyRecordKind']).startsWith('faq_') && row.locator['answerPartId']===ref.locator.answerPartId)
+ );
+ if(!archived&&!isDeepStrictEqual(canonicalRef(row),ref))throw new AppError('not_found','来源不存在、版本已变化或不可访问。');
  const body=ref.kind==='wiki'?rows.map(p=>p.body).join('\n\n'):ref.kind==='faq'&&typeof row.metadata['answer']==='string'?String(row.metadata['answer']):row.body;
- return {source:canonicalRef(row),title:row.title,body,metadata:row.metadata,locator:row.locator};
+ return {source:archived?ref:canonicalRef(row),title:row.title,body,metadata:row.metadata,locator:row.locator};
 }
 const sourceKey=(s:Pick<AuthorizedSource,'source_id'|'revision'|'generation'>)=>`${s.source_id}:${s.revision}:${s.generation}`;
 const voteKey=(p:CanonicalPart)=>p.kind==='faq'?`${p.source_id}:${p.revision}`:p.kind==='wiki'?`${p.source_id}:${p.revision}:${String(p.locator['sectionId'])}`:p.point_id;

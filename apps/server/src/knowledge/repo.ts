@@ -201,6 +201,7 @@ export async function listVisible(
   scope: RowScope,
   status: KnowledgeStatus | undefined,
   canReview: boolean,
+  focus?: string,
 ): Promise<KnowledgeEntry[]> {
   // canReadAll 只描述"这个人的范围"，不该在这里直接放行 —— 见上面的说明。
   const own = scopePredicate('created_by', { ...scope, canReadAll: false });
@@ -213,6 +214,10 @@ export async function listVisible(
   if (status !== undefined) {
     clauses.push('e.status = ?');
     params.push(status);
+  }
+  if (focus !== undefined) {
+    clauses.push('e.id = ?');
+    params.push(focus);
   }
   const rows = (await db
     .prepare(
@@ -235,14 +240,21 @@ export async function listVisible(
  *   是作者按过「确认整组」、撞上已有知识才产生的，属于已提交，必须由审核者消化。
  *   于是排序也简单了：只剩一种状态，按观察时间先来先到。
  */
-export async function listReviewQueue(db: Db, limit: number): Promise<KnowledgeEntry[]> {
+export async function listReviewQueue(db: Db, limit: number, focus?: string): Promise<KnowledgeEntry[]> {
   const rows = (await db
     .prepare(
       `SELECT ${COLUMNS} ${FROM}
-        WHERE e.status = 'conflicted'
+        WHERE e.status = 'conflicted' ${focus === undefined ? '' : 'AND e.id = ?'}
         ORDER BY e.observed_at ASC LIMIT ?`,
     )
-    .all(limit)) as unknown as KnowledgeRow[];
+    .all(...(focus === undefined ? [] : [focus]), limit)) as unknown as KnowledgeRow[];
+  return rows.map(toEntry);
+}
+
+export async function listMaterialReviewEntries(db: Db, userId: string, canSubmit: boolean, canReview: boolean) {
+  const rows = await db.prepare(`SELECT ${COLUMNS} ${FROM}
+    WHERE (e.status='proposed' AND e.created_by=? AND ?=1) OR (e.status='conflicted' AND ?=1)`)
+    .all(userId, Number(canSubmit), Number(canReview)) as unknown as KnowledgeRow[];
   return rows.map(toEntry);
 }
 

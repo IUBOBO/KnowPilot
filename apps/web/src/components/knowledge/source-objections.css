@@ -1,0 +1,7 @@
+.source-objections { display: grid; gap: 16px; margin-block: 16px; }
+.source-objections .kp-field { margin-bottom: 8px; }
+.source-objection { border-top: 1px solid var(--line); padding-top: 14px; }
+.source-objection header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; }
+.source-objection time, .source-objection small { color: var(--ink-2); font-size: .8125rem; }
+.source-objection p { margin-block: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.source-objection form, .objection-response { margin-top: 14px; }

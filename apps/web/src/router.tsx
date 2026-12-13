@@ -18,11 +18,11 @@ import { lazy, Suspense } from 'react';
 import { createBrowserRouter, Link, Navigate } from 'react-router-dom';
 import { ADMIN_ENTRY_PERMISSIONS, RequireAnyPermission, RequireAuth, RequirePermission } from './auth.tsx';
 const Layout = lazy(() => import('./Layout.tsx').then((m) => ({ default: m.Layout })));
+const HomePage = lazy(() => import('./pages/HomePage.tsx').then((m) => ({ default: m.HomePage })));
 const SmartWorkspace = lazy(() => import('./pages/SmartWorkspace.tsx').then((m) => ({ default: m.SmartWorkspace })));
 const KnowledgeStudio = lazy(() => import('./pages/KnowledgeStudio.tsx').then((m) => ({ default: m.KnowledgeStudio })));
 const KnowledgeLibrary = lazy(() => import('./pages/KnowledgeLibrary.tsx').then((m) => ({ default: m.KnowledgeLibrary })));
 const KnowledgeProcessing = lazy(() => import('./pages/KnowledgeProcessing.tsx').then((m) => ({ default: m.KnowledgeProcessing })));
-const WorkspaceSettings = lazy(() => import('./pages/WorkspaceSettings.tsx').then((m) => ({ default: m.WorkspaceSettings })));
 const QqSettings = lazy(() => import('./pages/QqSettings.tsx').then((m) => ({ default: m.QqSettings })));
 const AdminFeedbackPage = lazy(() => import('./pages/AdminFeedbackPage.tsx').then((m) => ({ default: m.AdminFeedbackPage })));
 const AdminHomePage = lazy(() => import('./pages/AdminHomePage.tsx').then((m) => ({ default: m.AdminHomePage })));
@@ -30,17 +30,7 @@ const AdminTracePage = lazy(() => import('./pages/AdminTracePage.tsx').then((m) 
 const AdminTraceDetailPage = lazy(() => import('./pages/AdminTracePage.tsx').then((m) => ({ default: m.AdminTraceDetailPage })));
 const ChunkPage = lazy(() => import('./pages/ChunkPage.tsx').then((m) => ({ default: m.ChunkPage })));
 const CodePage = lazy(() => import('./pages/CodePage.tsx').then((m) => ({ default: m.CodePage })));
-const MyMeetingRecordPage = lazy(() => import('./pages/MyMeetingRecordPage.tsx'));
-const MeetingPreparationPage=lazy(()=>import('./pages/MeetingPreparationPage.tsx'));
-const GrowthWorkspace=lazy(()=>import('./pages/growth/Workspace.tsx'));
-const StudentWorkspacePage = lazy(() => import('./pages/StudentWorkspacePage.tsx'));
-const MentorWorkspacePage = lazy(() => import('./pages/MentorWorkspacePage.tsx'));
-const MyProgressPage = lazy(() => import('./pages/MyProgressPage.tsx'));
-const ResearchTasksPage = lazy(() => import('./pages/ResearchTasksPage.tsx'));
-const MeetingsPage = lazy(() => import('./pages/MeetingsPage.tsx'));
-const MeetingNotificationsPage = lazy(() => import('./pages/MeetingNotificationsPage.tsx'));
 const SearchPage = lazy(() => import('./pages/SearchPage.tsx').then((m) => ({ default: m.SearchPage })));
-const HomePage = lazy(() => import('./pages/HomePage.tsx').then((m) => ({ default: m.HomePage })));
 const JournalsPage = lazy(() => import('./pages/JournalsPage.tsx').then((m) => ({ default: m.JournalsPage })));
 const ResearchNotesPage = lazy(() => import('./pages/ResearchNotesPage.tsx').then((m) => ({ default: m.ResearchNotesPage })));
 const OrganizePage = lazy(() => import('./pages/OrganizePage.tsx').then((m) => ({ default: m.OrganizePage })));
@@ -66,17 +56,16 @@ export const router = createBrowserRouter([
       </RequireAuth>
     ),
     children: [
-      { index: true, element: <Navigate to="/workbench" replace/> },
-      { path: 'overview', element: <HomePage /> },
+      { index: true, element: <HomePage /> },
+      { path: 'overview', element: <Navigate to="/" replace/> },
+      { path: 'ledger', element: <LegacyKnowledgeRoute to="/submissions" /> },
       { path: 'workbench', element: <SmartWorkspace /> },
       { path: 'library', element: <KnowledgeLibrary /> },
-      { path: 'wiki', element: <LegacyKnowledgeRoute to="/library" params={{kind:'wiki'}}/> },
-      { path: 'faq', element: <LegacyKnowledgeRoute to="/library" params={{kind:'faq'}}/> },
+      ...['wiki','faq','proposals'].map(path=>({path,element:<Navigate to="/library" replace/>})),
       { path: 'drafts', element: <KnowledgeStudio /> },
-      { path: 'proposals', element: <LegacyKnowledgeRoute to="/drafts" params={{tab:'proposals'}}/> },
       { path: 'tasks', element: <KnowledgeProcessing /> },
       { path: 'processing', element: <LegacyKnowledgeRoute to="/tasks"/> },
-      { path: 'workspace-settings', element: <WorkspaceSettings /> },
+      { path: 'workspace-settings', element: <Navigate to="/" replace/> },
       { path: 'qq-settings', element: <QqSettings /> },
 
       // 用户区
@@ -88,18 +77,7 @@ export const router = createBrowserRouter([
       { path: 'chunk/:chunkId', element: <ChunkPage /> },
       { path: 'find', element: <SearchPage /> },
       { path: 'search', element: <LegacyKnowledgeRoute to="/find"/> },
-      {path:'meeting-preparation/:occ/:owner',element:<RequirePermission permission="meeting.access"><MeetingPreparationPage/></RequirePermission>},
-      { path: 'research-advice', element: <RequirePermission permission="meeting.access"><GrowthWorkspace advice/></RequirePermission> },
-      { path: 'research-history', element: <RequirePermission permission="meeting.access"><GrowthWorkspace/></RequirePermission> },
-      { path: 'student-workspace',element:<StudentWorkspacePage/> },
-      { path: 'mentor-workspace', element: <MentorWorkspacePage /> },
-      { path: 'mentor-workspace/:group/:owner', element: <MentorWorkspacePage /> },
-      { path: 'research-progress', element: <MyProgressPage /> },
-      { path: 'research-tasks', element: <ResearchTasksPage /> },
-      { path: 'meetings', element: <MeetingsPage /> },
-      { path: 'meeting-notifications', element: <RequirePermission permission="meeting.access"><MeetingNotificationsPage /></RequirePermission> },
-      { path: 'meetings/:id/submissions/:owner', element: <MyMeetingRecordPage /> },
-      { path: 'meetings/:id', element: <MeetingsPage /> },
+      ...['meetings/*','research-advice','research-history','mentor-workspace/*','student-workspace','research-progress','research-tasks','meeting-preparation/*','meeting-notifications'].map(path=>({path,element:<Navigate to="/" replace/>})),
       { path: 'docs', element: <LegacyKnowledgeRoute to="/library" params={{kind:'document'}}/> },
       // 这三条是**旧入口的保底**。它们原先各自是一个页面组件，只是把材料类型锁死，
       // 与 /docs 的差别只有"筛哪一类"；现在材料类型改由 /docs 页内的标签页切换，
@@ -234,8 +212,8 @@ export const router = createBrowserRouter([
       },
 
       { path: '*', element: (
-        <section className="card"><h1>页面未找到</h1><p>请检查链接，或返回工作台继续。</p>
-          <Link to="/workbench">返回工作台</Link>
+        <section className="card"><h1>页面未找到</h1><p>请检查链接，或从首页打开需要的页面。</p>
+          <Link to="/">返回首页</Link>
         </section>
       ) },
     ],

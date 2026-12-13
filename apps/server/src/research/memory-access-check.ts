@@ -5,7 +5,7 @@ import {asWorkspaceUser} from '../db/application.ts';
 import type {PgDatabase} from '../db/pg-database.ts';
 import {canonicalRef, type CanonicalPart} from '../retrieval/unified.ts';
 import {remember} from './memory.ts';
-import {createTopic} from './repo.ts';
+import {admitRun,createTopic,privateSessionPartition} from './repo.ts';
 
 export const memoryMarker = 'FIXTURE_MEMORY_SOURCE_ONLY';
 
@@ -15,12 +15,30 @@ export async function checkMemoryAccess(
   contexts: string[],
 ) {
   const under = <T>(group:string, work:()=>Promise<T>) => asWorkspaceUser(db,admin,group,work);
+  const thread=randomUUID();
+  const partition=await under(alpha,async()=>privateSessionPartition(db,admin.id,thread));
+  const privateRun=await under(alpha,()=>admitRun(db,admin,partition,'session-admission','逐份整理归档资料',undefined,{},thread));
+  const peerPartition=await asWorkspaceUser(db,member,alpha,async()=>privateSessionPartition(db,member.id,thread));
+  assert.notEqual(partition,peerPartition);
+  assert.notEqual(partition,await under(beta,async()=>privateSessionPartition(db,admin.id,thread)));
+  await assert.rejects(asWorkspaceUser(db,member,alpha,()=>admitRun(db,member,peerPartition,'same-thread','继续整理',undefined,{},thread)));
+  const statusUrl='/api/v1/research-runs/'+privateRun.run.id;
+  assert.equal((await request(statusUrl,member.id,alpha)).status,404);
+  assert.equal((await request(statusUrl,admin.id,beta)).status,404);
+  assert.equal((await request(statusUrl,admin.id,alpha)).status,200);
+  const readsBefore=contexts.length;
+  const history=await request('/api/v2/chat/history/research:'+privateRun.run.id,admin.id,alpha);
+  assert.equal((await history.json() as {threadId:string}).threadId,thread);
+  assert.equal(contexts.length,readsBefore);
   const shared = await under(beta,async()=>{
     const [part] = await db.postgres.query<CanonicalPart>(`
       SELECT s.id AS source_id,s.workspace_id,s.kind,v.revision,v.content_hash,p.locator
       FROM platform_sources s JOIN source_versions v ON v.source_id=s.id AND v.revision=s.current_revision
       JOIN source_parts p ON p.source_id=v.source_id AND p.revision=v.revision
-      WHERE s.workspace_id=$1 AND s.title='合成知识' AND s.state='published' LIMIT 1`,[beta]);
+      WHERE s.workspace_id=$1 AND s.title='合成知识' AND s.state='published'
+        AND knowpilot.source_is_grounded(s.id,s.current_revision)
+        AND NOT EXISTS (SELECT 1 FROM source_dependencies d WHERE d.source_id=s.id AND d.revision=v.revision)
+      ORDER BY s.id,p.ordinal LIMIT 1`,[beta]);
     assert.ok(part);
     const source=canonicalRef(part), grant=randomUUID();
     await db.postgres.query('INSERT INTO resource_grants(id,source_workspace_id,source_id,grantee_workspace_id) VALUES($1,$2,$3,$4)',[grant,beta,source.sourceId,alpha]);

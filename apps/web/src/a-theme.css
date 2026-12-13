@@ -49,7 +49,6 @@
 }
 .topbar-actions .command-trigger .nav-icon { width: 17px; height: 17px; color: var(--ink-3); }
 .topbar-actions .command-trigger span { margin-right: auto; }
-.topbar-actions .user-avatar { width: 30px; height: 30px; background: var(--accent-ink); color: var(--accent-contrast); border: 0; }
 .rail-toggle { display: none; font-size: 0.8125rem; white-space: nowrap; }
 
 .content { flex: 1; gap: 24px; padding: 27px 24px 54px; }
@@ -810,7 +809,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .topbar-actions .command-trigger span, .topbar-actions .command-trigger kbd { display: none; }
   .rail-toggle { font-size: 0; min-width: 46px; justify-content: center; }
   .rail-toggle::after { content: attr(data-short-label); font-size: .75rem; }
-  .topbar-actions .user-avatar { display: none; }
 }
 .record-edits {
   margin-top: 12px;

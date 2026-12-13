@@ -41,7 +41,8 @@ try {
   });
   assert.notEqual(style[0].body, style[1].body);
   for (const theme of style) {
-    assert(theme.size >= 15 && theme.size <= 16 && theme.leading >= 1.75 * theme.size);
+    assert.equal(theme.size, 17);
+    assert(theme.leading >= 1.75 * theme.size);
     assert.notEqual(theme.body, theme.strong);
     assert.notEqual(theme.body, theme.citation);
     assert(theme.weight > theme.bodyWeight);
@@ -60,6 +61,35 @@ try {
   assert.equal(await page.getByRole('heading', { name: '相关文档' }).count(), 0);
 
   await page.getByRole('button', { name: '多论文比较', exact: true }).click();
+  const group = page.getByRole('button', { name: '查看此处的 2 条引用' });
+  const paragraph = page.getByRole('paragraph').filter({ hasText: '共同口径' });
+  assert.equal(await paragraph.locator('.cite-mark').count(), 2);
+  assert.equal(await group.getAttribute('data-citation-ids'), 'E1 E2');
+  const selectionText = await paragraph.evaluate(async element => {
+    const { selectedNoteText, qualifyNoteCitations } = await import('/src/pages/notes/note-citations.ts');
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const text = qualifyNoteCitations(selectedNoteText(selection), 1, ['E1', 'E2'], 'selection');
+    selection.removeAllRanges();
+    return text;
+  });
+  assert.equal(selectionText, '共同口径[第 1 轮 · E1] [第 1 轮 · E2]。单独的结果[第 1 轮 · E2]。');
+  await group.press('Enter');
+  const citationsMenu = page.getByRole('menu');
+  await citationsMenu.waitFor();
+  assert.equal(await citationsMenu.getByRole('menuitem').count(), 2);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.activeElement?.getAttribute('data-citation-ids') === 'E1 E2');
+  await group.click();
+  await citationsMenu.getByRole('menuitem', { name: /合成论文乙 · 第 4 页/u }).click();
+  assert.equal(JSON.parse(await received.textContent()).citation.citationId, 'E2');
+  assert.equal(await page.getByLabel('当前路由').textContent(), '/');
+  await citationsMenu.waitFor({state:'hidden'});
+  assert.equal(await page.getByRole('cell', {name:/95%/u}).getByRole('link').getAttribute('data-citation-id'), 'E1');
+  assert.equal(await page.getByRole('cell', {name:/91%/u}).getByRole('link').getAttribute('data-citation-id'), 'E2');
   await section('论文资料').getByRole('strong').filter({ hasText: /^合成论文乙$/u }).waitFor();
   await page.getByRole('region', { name: '指标对比表' }).getByRole('cell', { name: '91', exact: true }).waitFor();
 
@@ -77,6 +107,7 @@ try {
 
   await page.getByRole('button', { name: '综合报告', exact: true }).click();
   await page.getByRole('heading', { name: '摘要' }).waitFor();
+  assert.equal(await section('摘要').locator('.cite-mark').count(), 1);
   await page.getByRole('heading', { name: '指标图表' }).waitFor();
   await page.getByRole('heading', { name: '核对依据' }).waitFor();
   await page.getByRole('heading', { name: '参考步骤' }).waitFor();
@@ -95,7 +126,7 @@ try {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await page.getByRole('checkbox', { name: '模拟阅读器接收' }).uncheck();
   await section('核对依据').getByRole('link', { name: '来源 2：合成论文乙' }).click();
-  assert.equal(await page.getByLabel('当前路由').textContent(), '/chunk/chunk-E2');
+  await page.getByLabel('当前路由').filter({hasText:'/chunk/chunk-E2'}).waitFor();
   assert.deepEqual(errors, []);
   console.log('PASS: six synthetic answer scenarios, mock document/record reader request, legacy link and narrow layout');
 } finally {

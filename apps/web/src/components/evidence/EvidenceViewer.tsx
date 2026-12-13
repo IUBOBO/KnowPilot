@@ -1,5 +1,5 @@
 import {IconButton} from '../ui/controls.tsx';
-import { useCallback, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import {
   MATERIAL_LABELS, RECORD_TYPE_LABELS, formatSectionPath,
   type EvidenceOpenRequest, type OpenEvidence,
@@ -211,15 +211,15 @@ function EvidencePane({ source, renderDocument, preview, onResolved, hideTitle=f
 }
 
 function DesktopReader({
-  titleId, close, onClose, onExpand, children,
+  titleId, onClose, onExpand, children,
 }: {
   titleId: string;
-  close: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
   onExpand: () => void;
   children: ReactNode;
 }) {
-  useEffect(() => { close.current?.focus({ preventScroll: true }); }, [close]);
+  const heading=useRef<HTMLHeadingElement>(null);
+  useEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
   return <aside className="evidence-reader-dock card" aria-labelledby={titleId} onKeyDown={(event) => {
     if (event.key === 'Escape' && !event.defaultPrevented) {
       event.preventDefault();
@@ -227,8 +227,8 @@ function DesktopReader({
     }
   }}>
     <header className="evidence-reader-header">
-      <h2 id={titleId}>{readerTitle}</h2>
-      <div className="reader-window-actions"><IconButton icon="expand" label="全屏阅读" onClick={onExpand}/><IconButton icon="close" label="关闭阅读器" ref={close} onClick={onClose}/></div>
+      <h2 id={titleId} ref={heading} tabIndex={-1}>{readerTitle}</h2>
+      <div className="reader-window-actions"><IconButton icon="expand" label="全屏阅读" onClick={onExpand}/><IconButton icon="close" label="关闭阅读器" onClick={onClose}/></div>
     </header>
     {children}
   </aside>;
@@ -293,7 +293,7 @@ export function EvidenceViewer({ reader, children, renderDocument, inline=false 
   if (inline) return <div className="evidence-reader-inline">{content}</div>;
   return <div ref={workspaceRef} className={'evidence-reader-workspace'+(reader !== null && docked ? ' has-evidence-reader' : '')}>
     <div className="evidence-reader-host">{children}</div>
-    {reader !== null && docked && !dialog && <DesktopReader titleId={titleId} close={closeButton} onClose={close} onExpand={()=>setExpanded(true)}>
+    {reader !== null && docked && !dialog && <DesktopReader titleId={titleId} onClose={close} onExpand={()=>setExpanded(true)}>
       {content}
     </DesktopReader>}
     {reader !== null && dialog && <Modal open title={readerTitle} className="evidence-reader-dialog" variant={docked ? 'dialog' : 'drawer'}

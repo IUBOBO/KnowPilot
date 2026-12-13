@@ -1,9 +1,10 @@
 import { Link, type LinkProps } from 'react-router-dom';
-import { formatSectionPath, type AskResponse, type Citation, type OpenEvidence } from '@knowpilot/shared';
+import { extractEvidenceIds, formatSectionPath, type AskResponse, type Citation, type OpenEvidence } from '@knowpilot/shared';
 import { isAnswerBlocks, type AnswerBlock } from '@knowpilot/shared/answer-blocks';
 import { AnswerBody } from './AnswerMarkdown.tsx';
 import { renderAnswerCitations, type CitationOpenContext } from './AnswerSources.tsx';
 import { fmtQueryTime } from '../../format.ts';
+import { citationTitle } from './citation-sources.ts';
 import './answer-blocks.css';
 
 const headings = {
@@ -20,10 +21,6 @@ interface SourceProps {
 
 function SourceMark({ id, citations, citationOpen }: SourceProps & { id: string }) {
   return <>{renderAnswerCitations(`[${id}]`, citations, citationOpen)}</>;
-}
-
-function titleOf(cite: Citation): string {
-  return cite.sourceType === 'knowledge' ? cite.title : cite.sourceType === 'record' ? cite.recordTitle : cite.documentTitle;
 }
 
 function MetricBlock({ block, source }: {
@@ -43,7 +40,7 @@ function MetricBlock({ block, source }: {
         <ul className="answer-block-chart">
           {block.points.map((point) => {
             const citation = source.citations.get(point.evidenceId)!;
-            const title = titleOf(citation);
+            const title = citationTitle(citation);
             return (
               <li key={point.evidenceId}>
                 <span>{title} <SourceMark id={point.evidenceId} {...source} /></span>
@@ -62,7 +59,7 @@ function MetricBlock({ block, source }: {
               {block.points.map((point) => (
                 <tr key={point.evidenceId}>
                   <th scope="row">
-                    {titleOf(source.citations.get(point.evidenceId)!)} <SourceMark id={point.evidenceId} {...source} />
+                    {citationTitle(source.citations.get(point.evidenceId)!)} <SourceMark id={point.evidenceId} {...source} />
                   </th>
                   <td>{point.value}</td>
                 </tr>
@@ -80,11 +77,13 @@ function SourcesBlock({ block, source }: {
   source: SourceProps;
 }) {
   if (block.kind === 'summary' || block.kind === 'markdown') {
+    const inline = new Set(extractEvidenceIds(block.text));
+    const extra = block.evidenceIds.filter(id => !inline.has(id)).map(id => `[${id}]`).join(' ');
     return (
       <>
         <AnswerBody text={block.text} byId={source.citations}
           {...(source.citationOpen === undefined ? {} : { citationOpen: source.citationOpen })} />
-        <div className="answer-block-marks">{block.evidenceIds.map((id) => <SourceMark key={id} id={id} {...source} />)}</div>
+        {extra && <div className="answer-block-marks">{renderAnswerCitations(extra, source.citations, source.citationOpen)}</div>}
       </>
     );
   }
@@ -96,7 +95,7 @@ function SourcesBlock({ block, source }: {
         const cite = source.citations.get(id)!;
         return (
           <li key={id}>
-            <strong>{titleOf(cite)}</strong> <SourceMark id={id} {...source} />
+            <strong>{citationTitle(cite)}</strong> <SourceMark id={id} {...source} />
             {cite.sourceType === 'knowledge' ? <p>{(cite.quote ?? cite.excerpt).slice(0,240)}</p> : cite.sourceType === 'document' ? (
               <>
                 <p className="dim answer-block-context">

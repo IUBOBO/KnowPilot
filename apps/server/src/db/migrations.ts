@@ -1,3 +1,6 @@
+import { PERSONAL_TODOS_SQLITE } from './legacy-schemas/personal-todos.ts';
+import {REVISION_CHECKLIST_SQLITE} from '../knowledge/revision-checklist-schema.ts';
+import { RETIRED_COLLABORATION_TABLES } from './retired-tables.ts';
 import { researchSql } from '../research/schema.ts';
 /**
  * 数据库迁移定义。
@@ -11,18 +14,18 @@ import { researchSql } from '../research/schema.ts';
  *      PRAGMA（如 journal_mode），那些由 db/index.ts 在事务外统一处理。
  */
 
-import { confirmedRecordsSql } from '../meetings/records/confirmed-schema.ts';
-import { growthArchiveSql } from '../growth/schema.ts';
-import { meetingNotificationsSql } from '../meetings/notifications/schema.ts';
-import { preparationSql } from '../meetings/preparation/schema.ts';
-import { adviceSql } from '../meetings/advice/schema.ts';
-import { historySql } from '../meetings/history/schema.ts';
-import { progressSql } from '../meetings/progress/schema.ts';
-import { researchTasksSql } from '../meetings/tasks/schema.ts';
-import { feedbackSql } from '../meetings/feedback/schema.ts';
-import { meetingRecordsSql } from '../meetings/records/schema.ts';
-import { meetingSubmissionsSql } from '../meetings/submissions/schema.ts';
-import { meetingChannelsMigration } from '../meeting-channels/schema.ts';
+import { confirmedRecordsSql } from './legacy-schemas/meetings-records-confirmed-schema.ts';
+import { growthArchiveSql } from './legacy-schemas/growth-schema.ts';
+import { meetingNotificationsSql } from './legacy-schemas/meetings-notifications-schema.ts';
+import { preparationSql } from './legacy-schemas/meetings-preparation-schema.ts';
+import { adviceSql } from './legacy-schemas/meetings-advice-schema.ts';
+import { historySql } from './legacy-schemas/meetings-history-schema.ts';
+import { progressSql } from './legacy-schemas/meetings-progress-schema.ts';
+import { researchTasksSql } from './legacy-schemas/meetings-tasks-schema.ts';
+import { feedbackSql } from './legacy-schemas/meetings-feedback-schema.ts';
+import { meetingRecordsSql } from './legacy-schemas/meetings-records-schema.ts';
+import { meetingSubmissionsSql } from './legacy-schemas/meetings-submissions-schema.ts';
+import { meetingChannelsMigration } from './legacy-schemas/meeting-channels-schema.ts';
 
 export interface Migration {
   /** 递增整数，从 1 开始，不允许跳号或复用 */
@@ -1771,4 +1774,11 @@ export const MIGRATIONS: readonly Migration[] = [
       CHECK(category_level IN ('major','minor','unknown'));`},
 
   {version:61,name:'private-durable-research',sql:researchSql},
+  {
+    version: 62, name: 'retire-meetings-and-growth',
+    sql: 'DROP TRIGGER IF EXISTS meeting_revoke_user_access; DROP VIEW IF EXISTS meeting_subject_access;\n' +
+      RETIRED_COLLABORATION_TABLES.map(name => 'DROP TABLE ' + name + ';').join('\n'),
+  },
+  {version:63,name:'submission-round-materials',sql:REVISION_CHECKLIST_SQLITE},
+  {version:64,name:'personal-todos',sql:PERSONAL_TODOS_SQLITE},
 ];

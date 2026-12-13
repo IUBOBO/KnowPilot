@@ -16,6 +16,7 @@ import { extname, join, relative } from 'node:path';
 import { AppError, MATERIALS, type Material } from '@knowpilot/shared';
 import { embeddingModelKey, type AppConfig } from '../config.ts';
 import { withWriteTransaction, type Db } from '../db/index.ts';
+import { PgDatabase } from '../db/pg-database.ts';
 import { findByContentHash } from './repo.ts';
 
 const ALLOWED_EXTENSIONS = new Set(['.pdf', '.doc', '.docx', '.ppt', '.pptx', '.md', '.txt']);
@@ -68,9 +69,8 @@ export interface PreparedDocumentUpload {
   material: Material;
   title: string;
   fileName: string;
-  sourcePath: string;
   contentHash: string;
-  storeOriginal: () => void;
+  storeOriginal: (originalFileName?: string) => string;
   stageOriginal: () => StagedDocumentOriginal;
   insert: (db: Db, stagedSourcePath?: string) => Promise<void>;
 }
@@ -110,16 +110,21 @@ export async function prepareDocumentUpload(cfg: AppConfig, input: UploadInput):
 
   const contentHash = createHash('sha256').update(buf).digest('hex');
   const absPath = join(cfg.uploadDir, `${contentHash}${ext}`);
-  function storeOriginal() {
+  function storeOriginal(originalFileName = fileName) {
+    const originalExt = extname(originalFileName).toLowerCase();
+    const destination = ALLOWED_EXTENSIONS.has(originalExt)
+      ? join(cfg.uploadDir, contentHash + originalExt) : absPath;
+    const storedPath = relative(cfg.documentSourceRoot ?? cfg.repoRoot, destination).split('\\').join('/');
     mkdirSync(cfg.uploadDir, { recursive: true });
-    if (existsSync(absPath)) return;
+    if (existsSync(destination)) return storedPath;
     const pending = join(cfg.uploadDir, `.${randomUUID()}.upload`);
     try {
       writeFileSync(pending, buf, { flag: 'wx', flush: true });
-      renameSync(pending, absPath);
+      renameSync(pending, destination);
     } finally {
       rmSync(pending, { force: true });
     }
+    return storedPath;
   }
 
   // 存【相对仓库根】的路径，不是绝对路径也不是相对 cwd 的路径：
@@ -166,13 +171,21 @@ export async function prepareDocumentUpload(cfg: AppConfig, input: UploadInput):
     ).run(id, validatedMaterial, title, fileName, buf.byteLength, stagedSourcePath, contentHash,
       input.uploadedBy, now, input.consentConfirmedBy, input.consentConfirmedBy === null ? null : now));
   }
-  return { id, material, title, fileName, sourcePath, contentHash, storeOriginal, stageOriginal, insert };
+  return { id, material, title, fileName, contentHash, storeOriginal, stageOriginal, insert };
+}
+
+/** Readers after the lock need the committed winner, including uploads from another server process. */
+export function withOriginalTransaction<T>(db: Db, key: string, operation: () => Promise<T>): Promise<T> {
+  if (!(db instanceof PgDatabase)) return withWriteTransaction(db, operation);
+  return db.postgres.transaction(async client => {
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['knowpilot.original.' + key]);
+    return operation();
+  }, 'read committed');
 }
 
 export async function uploadDocument(db: Db, cfg: AppConfig, input: UploadInput): Promise<UploadResult> {
   const prepared = await prepareDocumentUpload(cfg, input);
-  // Serialize publication of a content-addressed original with removal of its last reference.
-  return (await withWriteTransaction(db, async () => {
+  return (await withOriginalTransaction(db, prepared.contentHash, async () => {
     const existing = (await findByContentHash(db, prepared.contentHash, embeddingModelKey(cfg)));
     if (existing === undefined) {
       prepared.storeOriginal();

@@ -115,8 +115,13 @@ assert.equal(duplicate.document.id, first.document.id);
 assert.notEqual(duplicate.job.jobId, first.job.jobId);
 const renamed = await (await upload('renamed.txt', entries[0][1])).json() as UploadDocumentResponse;
 assert.equal(renamed.document.id, first.document.id);
-assert.notEqual(renamed.job.jobId, first.job.jobId);
+assert.equal(renamed.job.jobId, first.job.jobId);
 assert.equal((await readJob(renamed.job.jobId)).status, 'QUEUED');
+await db.prepare(`INSERT INTO document_ingest_receipts(id,document_id,owner_id,file_name,created_at)
+  VALUES('old-alias',?,'owner','旧版回执.txt','2099-01-01')`).run(first.document.id);
+assert.equal((await readJob('old-alias')).documentId,first.document.id);
+const listed = await (await call(endpoint)).json() as ListDocumentIngestJobsResponse;
+assert.deepEqual(listed.items.filter(job=>job.documentId===first.document.id).map(job=>job.jobId),[first.job.jobId]);
 assert.equal((await call(endpoint + '/' + first.job.jobId, other)).status, 404);
 assert.equal((await call(endpoint + '/' + first.job.jobId + '/retry', other, { method: 'POST' })).status, 404);
 assert.equal(((await (await call(endpoint, other)).json()) as ListDocumentIngestJobsResponse).items.length, 1);
@@ -169,9 +174,10 @@ try {
 }
 console.log('PASS shared single parser slot, fenced reclaim, restart, real stage transitions, failure isolation and delete boundary');
 
-const retriedUpload = await (await upload(...entries[1])).json() as UploadDocumentResponse;
+const retriedUpload = await (await upload('改名备份.txt',entries[1][1])).json() as UploadDocumentResponse;
 assert.equal(retriedUpload.document.id, missing.document.id);
 assert.equal(retriedUpload.job.jobId, missing.job.jobId);
+assert.equal((await db.prepare('SELECT source_path FROM documents WHERE id = ?').get(missing.document.id))?.source_path,missingOriginal.source_path);
 const retryPath = endpoint + '/' + missing.job.jobId + '/retry';
 const retries = await Promise.all([call(retryPath, owner, { method: 'POST' }), call(retryPath, owner, { method: 'POST' })]);
 for (const response of retries) {

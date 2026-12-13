@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import type { DocumentSpan } from '@knowpilot/shared';
 import { apiDownload, apiGet, isAbort } from '../../api.ts';
-import { workspaceHeaders, workspaceSignal } from '../../workspace-selection.ts';
+import { workspaceHeaders } from '../../workspace-selection.ts';
 import { PdfPreview, type PdfView } from '../evidence/PdfPreview.tsx';
 import { SourceFullText } from './SourceFullText.tsx';
 
@@ -20,7 +20,7 @@ export function TextOriginal({ url, markdown, quote, onMissing, onRetry }: {
   const [raw, setRaw] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    const signal = workspaceSignal(controller.signal);
+    const { signal } = controller;
     async function load() {
       const response = await fetch(url, {
         credentials: 'same-origin', mode: 'same-origin', redirect: 'error',

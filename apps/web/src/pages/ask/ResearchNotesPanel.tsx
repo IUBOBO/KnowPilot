@@ -7,7 +7,6 @@ import {ErrorNotice} from '../../components/ErrorNotice.tsx';
 import {AnswerBody} from './AnswerMarkdown.tsx';
 import type {NoteDraft} from './AskNoteActions.tsx';
 import {qualifyNoteCitations} from '../notes/note-citations.ts';
-import {isSwitchingWorkspace} from '../../workspace-selection.ts';
 
 interface NotesPage {items:ResearchNoteSummary[];nextOffset:number|null}
 export type ResearchRecordRequest=
@@ -77,7 +76,7 @@ export function ResearchNotesPanel({contextKey,ownerId,request,onAvailable}:{
   useEffect(()=>{
     if(!editor.dirty)return;
     // Workspace changes already retain the scoped browser draft and must finish their full-page transition.
-    const warn=(e:BeforeUnloadEvent)=>{if(isSwitchingWorkspace())return;e.preventDefault();e.returnValue='';};
+    const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue='';};
     window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);
   },[editor.dirty]);
   useEffect(()=>{

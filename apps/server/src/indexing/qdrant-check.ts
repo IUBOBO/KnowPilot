@@ -6,9 +6,9 @@ const a='check-a',b='check-b',generation=randomUUID();
 const pa=pointId('same-title','a',generation,index.model.key),pb=pointId('same-title','b',generation,index.model.key);
 try{
   await index.upsert(a,[{id:pa,sourceId:'same-title',partId:'a',generation,revision:1,kind:'document',text:'实验室低温样品保存规范与液氮操作条件',vector:[1,0,0,0]},
-    {id:pb,sourceId:'same-title',partId:'b',generation,revision:1,kind:'faq',text:'低温样品怎样保存？按审批后的实验室规范操作。',vector:[0.9,0.1,0,0]}]);
+    {id:pb,sourceId:'same-title',partId:'b',generation,revision:1,kind:'document',text:'低温样品怎样保存？按审批后的实验室规范操作。',vector:[0.9,0.1,0,0]}]);
   const privateId=pointId('same-title','private',generation,index.model.key);
-  await index.upsert(b,[{id:privateId,sourceId:'same-title',partId:'private',generation,revision:1,kind:'wiki',text:'乙组独有保密样品处置',vector:[1,0,0,0]}]);
+  await index.upsert(b,[{id:privateId,sourceId:'same-title',partId:'private',generation,revision:1,kind:'document',text:'乙组独有保密样品处置',vector:[1,0,0,0]}]);
   assert.equal((await index.query(a,[pa,pb],{text:'低温样品保存',limit:10})).length,2);
   assert.equal((await index.query(a,[pa],{text:'保存',vector:[1,0,0,0],limit:5}))[0]?.id,pa);
   assert.deepEqual(await index.query(a,[],{text:'保存',limit:5}),[]);

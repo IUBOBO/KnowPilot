@@ -15,7 +15,7 @@ const documentSchema=Type.Object({evidence_id:evidenceId,cursor:Type.Optional(Ty
 
 export function createRetrieveEvidenceTool(deps:RetrieveToolDeps):AgentTool<typeof retrieveSchema,RetrieveDetails>{
  const legacy=createRetrieveTool(deps);
- return {name:RETRIEVE_EVIDENCE_TOOL,label:'查找并分析知识',description:'联合检索FAQ、Wiki及原始文档；自动补齐父段、条件和例外，返回实际覆盖和可引用原文。检索片段不能代表全文。',parameters:retrieveSchema,execute:async(id,params,signal)=>{if(!Value.Check(retrieveSchema,params))throw new AppError('invalid_argument','查找参数无效。');return legacy.execute(id,params,signal);}};
+ return {name:RETRIEVE_EVIDENCE_TOOL,label:'查找并分析知识',description:'检索授权文档；自动补齐父段、条件和例外，返回实际覆盖和可引用原文。检索片段不能代表全文。',parameters:retrieveSchema,execute:async(id,params,signal)=>{if(!Value.Check(retrieveSchema,params))throw new AppError('invalid_argument','查找参数无效。');return legacy.execute(id,params,signal);}};
 }
 export function createReadSectionTool(deps:RetrieveToolDeps):AgentTool<typeof sectionSchema,RetrieveDetails>{
  return {name:READ_SECTION_TOOL,label:'阅读资料章节',description:'读取已定位资料的真实章节或当前父段及必要条件。使用宿主返回的section_id/完整章节名，cursor继续同一范围；不重新搜索整库。返回partial时继续读或明确局限。',parameters:sectionSchema,execute:async(_id,params,signal)=>{if(!Value.Check(sectionSchema,params))throw new AppError('invalid_argument','章节读取参数无效。');return readRagKnowledge(deps,{evidenceId:params.evidence_id,mode:'section',...(params.section_id?{sectionId:params.section_id}:{}),...(params.section_title?{sectionTitle:params.section_title}:{}),...(params.cursor?{cursor:params.cursor}:{}),...(signal?{signal}:{})});}};

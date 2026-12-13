@@ -30,11 +30,11 @@ export async function checkResearchKnowledge(db: PgDatabase, config: AppConfig, 
   const under = <T>(run: () => Promise<T>) => asWorkspaceUser(db, user, workspace, run);
   const worker = new IndexWorker(db, config, { vectors });
   const token = 'researchintegrationprobe';
-  const texts = {
-    document: `${token} 原始资料要求样品在四摄氏度保存，并完整登记处理日期。`,
-    wiki: `${token} 手册补充说明每次交接都应核对容器编号与保存记录。`,
-    faq: `${token} 标准问答要求在批准条件下保存，并保留完整备份记录。`,
-  };
+  const originals = [
+    {id:'research-original',title:'样品保存记录',body:token+' 原始资料要求样品在四摄氏度保存，并完整登记处理日期。'},
+    {id:'research-handbook',title:'样品交接手册',body:token+' 每次交接都应核对容器编号与保存记录。'},
+    {id:'research-method',title:'样品记录方法说明',body:token+' 记录方法要求对批准条件和原始数据完整备份。'},
+  ] as const;
   const vector = new Float32Array([1, 0, 0, 0]);
   const index = async (input: StageSourceInput) => {
     const staged = await under(() => stageSourceVersion(db, input));
@@ -42,29 +42,27 @@ export async function checkResearchKnowledge(db: PgDatabase, config: AppConfig, 
     assert.equal(await worker.process(job!), 'activated');
     return staged;
   };
-  const input = (kind: 'document' | 'wiki' | 'faq', id: string, dependencies: StageSourceInput['dependencies'] = []): StageSourceInput => ({
-    ...(kind === 'document' ? { sourceId: id } : {}), kind, title: `${kind} ${token}`, body: texts[kind], visibility: 'workspace', dependencies,
-    metadata: kind === 'faq' ? { question: '合成样品怎样保存', answer: texts.faq, aliases: [],
-      conditions: ['仅适用于合成测试样品'], counterexamples: [token + ' 不可适用的反例'] } : {}, modelKey: vectors.model.key,
-    parts: [{ id: id + '-part', body: texts[kind], recordKind: kind === 'document' ? 'document_chunk' : kind === 'wiki' ? 'wiki_section' : 'faq_answer',
-      locator: kind === 'document' ? { chunkId: id + '-part', page: 1, sectionPath: ['合成章节'] }
-        : kind === 'wiki' ? { sectionId: id + '-part' } : { answerPartId: id + '-part' }, vector, vectorModel: vectors.model.key }],
+  const input = (id:string,title:string,body:string):StageSourceInput=>({
+    sourceId:id,kind:'document',title,body,visibility:'workspace',metadata:{originalHash:createHash('sha256').update(body).digest('hex')},modelKey:vectors.model.key,
+    parts:[{id:id+'-part',body,recordKind:'document_chunk',locator:{chunkId:id+'-part',page:1,sectionPath:['合成章节']},vector,vectorModel:vectors.model.key}],
   });
-  const doc = await index(input('document', 'research-check-doc'));
-  const dependency = [{ sourceId: doc.sourceId, revision: 1, contentHash: createHash('sha256').update(texts.document).digest('hex') }];
-  const wiki = await index(input('wiki', 'research-check-wiki', dependency));
-  const faq = await index(input('faq', 'research-check-faq', dependency));
-  const ids = [doc.sourceId, wiki.sourceId, faq.sourceId];
+  for(const document of originals)await index(input(document.id,document.title,document.body));
+  const [doc,handbook,method]=originals;
+  const ids=originals.map(d=>d.id);
   const opts = { vectors, embedQuery: async () => vector, authorizedSourceIds: ids };
   const pool = new EvidencePool();
   const deps = { db, config: { ...config, rerankEnabled: false }, pool, contextBudget: new EvidenceContextBudget() };
   const result = await under(() => retrieveResearchKnowledge(deps, { query: token, mode: 'hybrid', limit: 8 }, opts));
   assert.equal(result.details.hitCount, 3);
-  assert.deepEqual(new Set(pool.all().map(e => e.kind === 'knowledge' ? e.source.kind : e.kind)), new Set(['document', 'wiki', 'faq']));
-  assert.ok(result.content.some(c => c.type === 'text' && c.text.includes('仅适用于合成测试样品') && c.text.includes('不可适用的反例')));
-  const rootKey = `${doc.sourceId}:1:${dependency[0]!.contentHash}`;
-  assert.ok(pool.all().every(e => e.kind === 'knowledge' && e.originRootIds.length === 1 && e.originRootIds[0] === rootKey));
-  const quotes = pool.all().map(e => ({ evidenceId: e.id, quote: e.kind === 'knowledge' ? texts[e.source.kind as keyof typeof texts] : '' }));
+  assert.deepEqual(new Set(pool.all().map(e=>e.kind==='knowledge'&&e.source.kind==='document'?e.source.sourceId:undefined)),new Set(ids));
+  const quotes=pool.all().map(e=>{
+    assert.ok(e.kind==='knowledge');
+    const document=originals.find(d=>d.id===e.source.sourceId)!;
+    const root=document.id+':1:'+createHash('sha256').update(document.body).digest('hex');
+    assert.deepEqual(e.originRootIds,[root]);
+    assert.ok(result.content.some(c=>c.type==='text'&&c.text.includes(document.body)));
+    return {evidenceId:e.id,quote:document.body};
+  });
   const evidenceMap = new Map(pool.all().map(e => [e.id, e]));
   const verified = verifyAnswer(quotes.map(q => `综合分析结论[${q.evidenceId}]`).join('\n'), evidenceMap, { requireQuotes: true, quotes });
   assert.equal(verified.citations.length, 3); assert.equal(verified.quoteChecks.passed, 3);
@@ -73,33 +71,32 @@ export async function checkResearchKnowledge(db: PgDatabase, config: AppConfig, 
   const restored = new EvidencePool(); restored.restore(JSON.parse(JSON.stringify(pool.all())));
   assert.deepEqual(restored.all(), pool.all());
   const scoped = new EvidencePool();
-  await under(() => createRetrieveTool({ ...deps, pool: scoped, validateScope: async () => new Set([doc.sourceId]) })
+  await under(() => createRetrieveTool({ ...deps, pool: scoped, validateScope: async () => new Set([doc.id]) })
     .execute('scoped', { query: token, mode: 'keyword' }));
-  assert.ok(scoped.size > 0 && scoped.all().every(e => e.kind === 'knowledge' && e.source.sourceId === doc.sourceId));
+  assert.ok(scoped.size > 0 && scoped.all().every(e => e.kind === 'knowledge' && e.source.sourceId === doc.id));
   const noScope = new EvidencePool();
   await under(() => createRetrieveTool({ ...deps, pool: noScope, validateScope: async () => new Set() }).execute('empty', { query: token, mode: 'keyword' }));
   assert.equal(noScope.size, 0);
-  const excluded = new EvidencePool();
-  await under(() => retrieveResearchKnowledge({ ...deps, pool: excluded }, { query: token + ' 不可适用的反例', mode: 'keyword' }, opts));
-  assert.ok(excluded.all().every(e => e.kind === 'knowledge' && e.source.sourceId !== faq.sourceId));
   const anchor = pool.all().find(e => e.kind === 'knowledge' && e.source.kind === 'document')!;
-  const page = await under(() => createReadPaperTool(deps).execute('read', { evidence_id: anchor.id, scope: 'full' }));
-  assert.ok(page.details.evidenceIds.includes(anchor.id));
+  const firstRead = await under(() => createReadPaperTool(deps).execute('read', { evidence_id: anchor.id, scope: 'full' }));
+  assert.ok(firstRead.details.evidenceIds.includes(anchor.id));
 
-  // The actual durable executor must use the same three-source tool, persist it, and replay no model calls on history.
+  // Exercise the same tool through the durable executor and replay the stored answer without model calls.
   const runtimeDir = join(config.repoRoot, 'tmp/checks/research-integration-' + randomUUID());
   await mkdir(runtimeDir, { recursive: true });
   const runtimeConfig = { ...deps.config, dbPath: join(runtimeDir, 'anchor.sqlite'), deepseekApiKey: 'synthetic-no-network' };
   let calls = 0;
-  const kindsToIds = new Map<string, string>();
   const makeModels = () => { let first = true; return mockResearchModels({ toolCall: context => {
     calls++;
     if (first) { first = false; return { name: 'retrieve', arguments: { query: token, mode: 'keyword', limit: 8 } }; }
-    const payload = JSON.stringify(context);
-    for (const match of payload.matchAll(/\[(E\d+)\] 【(原始文档|Wiki 章节|FAQ 标准问答)】/gu)) kindsToIds.set(match[2]!, match[1]!);
-    assert.equal(kindsToIds.size, 3, 'all three source kinds must reach the actual model context');
-    return { name: 'submit_answer', arguments: { answer: [...kindsToIds].map(([kind, id]) => `${kind}参与综合分析[${id}]`).join('\n'),
-      quotes: [...kindsToIds].map(([kind, id]) => ({ evidence_id: id, quote: texts[kind === '原始文档' ? 'document' : kind === 'Wiki 章节' ? 'wiki' : 'faq'] })),
+    const payload=JSON.stringify(context);
+    const references=originals.map(doc=>{
+      const header=new RegExp('\\[(E\\d+)\\] 【原始文档】《'+doc.title+'》','u').exec(payload);
+      assert.ok(header&&payload.includes(doc.body),'actual model must see the cited document and its original text: '+doc.title);
+      return {doc,id:header[1]!};
+    });
+    return { name: 'submit_answer', arguments: { answer: references.map(({doc,id})=>doc.title+'参与综合分析['+id+']').join('\n'),
+      quotes: references.map(({doc,id})=>({evidence_id:id,quote:doc.body})),
       evidence_gaps: [], limits: ['合成模拟，不代表真实答案语义质量'], confidence_notes: [], conflicts: [] } };
   } }); };
   const runtime = new ResearchRuntime({ db, config: runtimeConfig, models: makeModels() });
@@ -107,7 +104,7 @@ export async function checkResearchKnowledge(db: PgDatabase, config: AppConfig, 
   try {
     await under(async () => {
       const topic = await createTopic(db, user.id, '联合知识合成验收');
-      const { run } = await admitRun(db, user, topic.id, randomUUID(), '联合查找 FAQ、Wiki 和原始文档并分析');
+      const { run } = await admitRun(db, user, topic.id, randomUUID(), '联合查找原始记录、手册和方法说明并分析');
       answer = await runtime.execute(user.id, run.id);
       assert.equal(answer.answer.citations.length, 3);
       assert.equal(answer.answer.quoteChecks?.passed, 3);
@@ -129,14 +126,14 @@ export async function checkResearchKnowledge(db: PgDatabase, config: AppConfig, 
     assert.ok(checkpoint);
     assert.equal(parseCheckpoint(checkpoint).evidence.sources?.length, 3);
   });
-  const wikiEvidence = pool.all().find(e => e.kind === 'knowledge' && e.source.sourceId === wiki.sourceId)!;
-  await under(() => db.postgres.query("UPDATE platform_sources SET state='withdrawn' WHERE id=$1", [wiki.sourceId]));
-  assert.equal(await under(() => sourceValid(db, user, dependencyOf(wikiEvidence))), false);
+  const handbookEvidence = pool.all().find(e => e.kind === 'knowledge' && e.source.sourceId === handbook.id)!;
+  await under(() => db.postgres.query("UPDATE platform_sources SET state='withdrawn' WHERE id=$1", [handbook.id]));
+  assert.equal(await under(() => sourceValid(db, user, dependencyOf(handbookEvidence))), false);
   const fresh = await under(() => validEvidence(db, user, restored.all()));
-  assert.ok(fresh.every(e => e.kind === 'knowledge' && e.source.sourceId !== wiki.sourceId));
+  assert.ok(fresh.every(e => e.kind === 'knowledge' && e.source.sourceId !== handbook.id));
   assert.equal(await under(() => legacyResponse(db, config, user, answer!)), null, 'revoked history is retained but never exposed as current readable evidence');
   const stale = await under(() => retrieveResearchKnowledge({ ...deps, pool: new EvidencePool() }, { query: token, mode: 'keyword' }, opts));
-  assert.equal(stale.details.hitCount, 2, 'stale Qdrant points cannot reintroduce withdrawn Wiki');
+  assert.equal(stale.details.hitCount, 2, 'stale Qdrant points cannot reintroduce withdrawn document');
   const longParts = Array.from({length:6}, (_, n) => ({ id: 'research-page-' + n,
     body: 'paginatedresearchprobe 第' + n + '段。' + '按顺序核对已入库文本。'.repeat(160),
     locator: { chunkId:'research-page-' + n, page:n+1, sectionPath:['合成分页'] }, recordKind:'document_chunk', vector, vectorModel:vectors.model.key }));
@@ -150,32 +147,32 @@ export async function checkResearchKnowledge(db: PgDatabase, config: AppConfig, 
   assert.ok(next && Number(next[1])>0 && Number(next[1])<6, 'full reading must advance only past displayed chunks');
   const lastPage = await under(()=>createReadPaperTool(pageDeps).execute('page-2',{evidence_id:pageAnchor.id,scope:'full',from:Number(next[1])}));
   assert.ok(lastPage.content.some(c=>c.type==='text'&&c.text.includes('已到本批解析文本末尾')));
-  const personalInput = input('wiki', 'research-private');
+  const personalInput = input('research-private','合成私有资料',token+' 仅本人可见的记录。');
   const personal = await index({...personalInput,visibility:'private'});
   const peerPool = new EvidencePool();
   await asWorkspaceUser(db,peer,workspace,()=>retrieveResearchKnowledge({...deps,pool:peerPool},{query:token,mode:'keyword'},
     {vectors,authorizedSourceIds:[personal.sourceId]}));
   assert.equal(peerPool.size,0,'private knowledge is filtered before candidate collection');
-  const oldFaq = pool.all().find(e => e.kind === 'knowledge' && e.source.sourceId === faq.sourceId)!;
-  assert.ok(oldFaq.kind === 'knowledge');
-  const updated = input('faq', 'research-check-faq');
-  await index({ ...updated, sourceId: faq.sourceId, expectedRevision: 1, body: texts.faq + '新版本',
-    metadata: { ...updated.metadata, answer: texts.faq + '新版本' } });
-  assert.equal(await under(() => sourceValid(db, user, dependencyOf(oldFaq))), false);
-  assert.equal((await under(() => readSourceRef(db, oldFaq.source, false))).body, texts.faq, 'original FAQ revision is retained');
-  const unpublished = await under(() => stageSourceVersion(db, input('wiki', 'research-draft')));
+  const priorMethod=pool.all().find(e=>e.kind==='knowledge'&&e.source.sourceId===method.id)!;
+  assert.ok(priorMethod.kind==='knowledge');
+  const revision=await index({...input(method.id,method.title,method.body+'新版本'),expectedRevision:1});
+  assert.equal(revision.revision,2);
+  assert.equal(await under(()=>sourceValid(db,user,dependencyOf(priorMethod))),false);
+  assert.equal((await under(()=>readSourceRef(db,priorMethod.source,false))).body,method.body,'historical document text must remain readable');
+  const unpublished=await under(()=>stageSourceVersion(db,input('research-draft','待处理资料',token+' 等待索引的新资料。')));
   const draftPool = new EvidencePool();
   await under(() => retrieveResearchKnowledge({ ...deps, pool: draftPool }, { query: token, mode: 'keyword' },
     { ...opts, authorizedSourceIds: [unpublished.sourceId] }));
-  assert.equal(draftPool.size, 0, 'unpublished knowledge never enters research context');
+  assert.equal(draftPool.size, 0, 'pending documents never enter research context');
+  const pending=await worker.claim();assert.equal(pending?.job_id,unpublished.jobId);assert.equal(await worker.process(pending!),'activated');
   const ref = anchor.kind === 'knowledge' ? anchor.source : undefined;
   assert.ok(ref && ref.kind === 'document');
   await assert.rejects(under(() => readResearchSource(db, { ...ref, locator: { ...ref.locator, page: 99 } } as SourceRefV2)));
-  const metrics = { status: 'PASS', fixture: 'research-three-source-v1', recall: { expected: 3, candidates: result.details.hitCount, modelVisible: pool.size },
-    ranking: { sourceOrder: pool.all().map(e => e.kind === 'knowledge' ? sourceRefKey(e.source) : e.id), independentRoots: 1, algorithm: 'existing unified hybrid fusion / origin-family quotas' },
-    context: { kinds: ['document', 'wiki', 'faq'], faqConditionsAndCounterexamples: true, renderedChars: result.details.renderedChars },
+  const metrics = { status: 'PASS', fixture: 'research-three-documents-v1', recall: { expected: 3, candidates: result.details.hitCount, modelVisible: pool.size },
+    ranking: { sourceOrder: pool.all().map(e => e.kind === 'knowledge' ? sourceRefKey(e.source) : e.id), independentRoots: 3, algorithm: 'existing unified hybrid fusion / origin-family quotas' },
+    context: { documents: originals.map(d=>d.title), renderedChars: result.details.renderedChars },
     citations: { exactQuotes: 3, nativeLocators: 3, forgedQuoteRejected: true },
-    answer: { status: 'MOCK_ONLY', durableModelContextKinds: kindsToIds.size, modelCalls: calls, semanticQuality: 'NOT_RUN' },
+    answer: { status: 'MOCK_ONLY', durableModelContextDocuments: originals.length, modelCalls: calls, semanticQuality: 'NOT_RUN' },
     compatibility: { history: true, replayWithoutNewModelCall: true, restoredEvidence: true, narrowedAndEmptyScope: true,
       withdrawnSourceFiltered: true, privateSourceFiltered: true, draftExcluded: true, oldVersionRetained: true, fullReadingPagination: true },
     externalModelCalls: 0, liveDatabaseWrites: 0 };

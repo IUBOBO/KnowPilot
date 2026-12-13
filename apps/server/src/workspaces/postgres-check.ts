@@ -37,7 +37,7 @@ await owner.query(`INSERT INTO users(id,username,display_name,password_hash,role
  INSERT INTO platform_sources(id,workspace_id,kind,owner_id,visibility,state,title) VALUES
  ('test-sa','test-wa','document','test-a','workspace','published','同名资料'),
  ('test-sb','test-wb','document','test-b','workspace','published','同名资料'),
- ('test-private','test-wa','wiki','test-a','private','draft','私有草稿') ON CONFLICT DO NOTHING;
+ ('test-private','test-wa','document','test-a','private','draft','私有草稿') ON CONFLICT DO NOTHING;
  INSERT INTO resource_grants(id,source_workspace_id,source_id,grantee_workspace_id) VALUES('test-share','test-wa','test-sa','test-wb')
  ON CONFLICT(id) DO UPDATE SET revoked_at=now();
  UPDATE resource_grants SET revoked_at=now() WHERE id='test-share';`);
@@ -50,7 +50,7 @@ try {
    EXISTS(SELECT 1 FROM pg_class c WHERE c.relowner=r.oid AND c.relname='platform_sources') AS owns FROM pg_roles r WHERE rolname=current_user`))[0]!;
   assert.equal(role.rolsuper,false); assert.equal(role.rolbypassrls,false); assert.equal(role.owns,false);
   assert.deepEqual(await db.query('SELECT id FROM platform_sources'),[]);
-  await assert.rejects(db.query("INSERT INTO platform_sources(id,workspace_id,kind,owner_id,title) VALUES('test-forged','test-wa','wiki','test-a','x')"));
+  await assert.rejects(db.query("INSERT INTO platform_sources(id,workspace_id,kind,owner_id,title) VALUES('test-forged','test-wa','document','test-a','x')"));
   const a=await context('test-a'), b=await context('test-b'), a2=await context('test-a2','test-wa');
   await assert.rejects(context('test-a','test-wb'));
   await Promise.all(Array.from({length:30},async (_,i)=>{

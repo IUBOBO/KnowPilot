@@ -1,3 +1,4 @@
+import {materialReviews} from './me/material-reviews.ts';
 import {parseRagConsent,type RagConsent} from './retrieval/admission.ts';
 import {beginAnalysisTurn,finishAnalysisTurn,finishResumedAnalysis} from './chat/analysis-turns.ts';
 import {documentRoutesV3} from './documents/routes-v3.ts';
@@ -42,6 +43,7 @@ import {
   MIN_PASSWORD_LENGTH,
   PATROL_SUBJECT_STATUSES,
   PATENT_FILTERS,
+  ROLE_LABELS,
   permissionsOf,
   ROLES,
   SEARCH_DEFAULT_LIMIT,
@@ -276,26 +278,6 @@ import {
 } from './usage/repo.ts';
 import { getDummyHash, verifyPassword } from './auth/password.ts';
 import { LoginRateLimiter } from './auth/rate-limit.ts';
-import { assertSubmissionOpen, listInstances, instanceDetail, editInstance } from './meetings/instances.ts';
-import { preparationView,updatePreparation } from './meetings/preparation/service.ts';
-import { registerAdviceRoutes } from './meetings/advice/routes.ts';
-import { registerGrowthRoutes } from './growth/routes.ts';
-import { registerHistoryRoutes } from './meetings/history/routes.ts';
-import { studentWorkspace } from './meetings/student-workspace.ts';
-import { registerMentorWorkspaceRoutes } from './meetings/mentor-workspace/routes.ts';
-import { registerProgressRoutes } from './meetings/progress/routes.ts';
-import { registerMeetingNotificationRoutes } from './meetings/notifications/routes.ts';
-import { availableResearchTasks } from './meetings/tasks/service.ts';
-import { registerTaskRoutes } from './meetings/tasks/routes.ts';
-import { registerChannelRoutes } from './meeting-channels/routes.ts';
-import { changeOccurrence, changeRule, createMeetingSeries, managedSchedules, readSchedule } from './meetings/schedule/service.ts';
-import { bodyLimit } from 'hono/body-limit';
-import { PRIVATE_MATERIAL_MAX_BYTES } from '@knowpilot/shared';
-import { draftView, saveManual, generateRecord } from './meetings/records/draft-service.ts';
-import { feedbackView,decideFeedback,extractFeedback } from './meetings/feedback/service.ts';
-import { confirmedView, confirmRecord, revokeRecord } from './meetings/records/confirmation.ts';
-import { readSubmission, visibleSubmissionLinks, saveSubmission, addMaterial, changeMaterial, downloadMaterial } from './meetings/submissions/service.ts';
-import { changeMeetingAccess, createMeetingGroup, listMeetingGroups, listMeetingSubjects } from './meetings/domain.ts';
 import { ruleFor, verifyRouteCoverage } from './auth/routes.ts';
 import { askRecordScope, knowledgeScope, submissionScope, uploadScope } from './auth/scope.ts';
 import { previewLedgerWorkbook } from './ledger/parse.ts';
@@ -554,11 +536,14 @@ export async function createApp(deps: AppDeps): Promise<Hono<Env>> {
     const user=c.get('user');
     if(!(deps.db instanceof PgDatabase)||!user||['/api/v1/auth/login','/api/v1/auth/logout'].includes(c.req.path))return next();
     const pg=deps.db.postgres;
-    if(c.req.path==='/api/v2/workspaces'||c.req.path==='/api/v1/auth/me'&&!c.req.header('x-knowpilot-workspace'))return pg.withSession(user,()=>next());
     return pg.withSession(user,async()=>{
-      const workspaceId=c.req.header('x-knowpilot-workspace')??(/^\/api\/v2\/sources\/[^/]+\/original$/.test(c.req.path)?c.req.query('workspace'):undefined);
-      const context=await resolveWorkspaceContext(user,workspaceId?{workspaceId}:{},new PgWorkspaceAccessStore(pg));
-      c.set('user',{...user,role:context.role});
+      const [library] = await pg.query<{id:string}>('SELECT knowpilot.session_library() AS id');
+      const requested = c.req.header('x-knowpilot-workspace') ??
+        (/^\/api\/v2\/sources\/[^/]+\/original$/.test(c.req.path) ? c.req.query('workspace') : undefined);
+      // Bootstrap requests also work in browsers that still remember a retired selection.
+      if (requested && requested !== library!.id && !['/api/v1/auth/me','/api/v2/workspaces'].includes(c.req.path))
+        throw new AppError('not_found','该资料库不可用。');
+      const context=await resolveWorkspaceContext(user,{workspaceId:library!.id},new PgWorkspaceAccessStore(pg));
       return pg.withIdentity(context,()=>next());
     });
   });
@@ -591,11 +576,10 @@ export async function createApp(deps: AppDeps): Promise<Hono<Env>> {
     if (user === null) {
       throw new AppError('unauthenticated', '请先登录。');
     }
-    if ((rule==='users.manage'||rule==='system.config') && deps.db instanceof PgDatabase && (await findUserById(deps.db,user.id))?.role!=='admin') throw new AppError('permission_denied','此操作仅限平台账号管理员。');
-    if (rule !== 'authenticated' && !hasPermission(user.role, rule) && !(deps.db instanceof PgDatabase&&(rule==='users.manage'||rule==='system.config'))) {
+    if (rule !== 'authenticated' && !hasPermission(user.role, rule)) {
       throw new AppError(
         'permission_denied',
-        `当前账号（${user.role}）没有执行这个操作的权限。`,
+        `当前账号（${ROLE_LABELS[user.role]}）没有执行这个操作的权限。`,
       );
     }
 
@@ -712,11 +696,8 @@ export async function createApp(deps: AppDeps): Promise<Hono<Env>> {
       // `public`。如实报 401，而不是编一个假用户出来。
       throw new AppError('unauthenticated', '请先登录。');
     }
-    const globalAdmin = deps.db instanceof PgDatabase
-      ? (await findUserById(deps.db, user.id))?.role === 'admin'
-      : user.role === 'admin';
-    const permissions=globalAdmin?[...new Set([...permissionsOf(user.role),'users.manage' as const,'system.config' as const])]:permissionsOf(user.role).filter(p=>p!=='users.manage'&&p!=='system.config');
-    return c.json({ user, permissions } satisfies MeResponse);
+    const workspaceId = deps.db instanceof PgDatabase ? deps.db.postgres.identity()?.workspaceId ?? null : null;
+    return c.json({ user, permissions: permissionsOf(user.role), workspaceId } satisfies MeResponse);
   });
 
   // ── 「我的」（阶段 4B）─────────────────────────────────────
@@ -748,6 +729,7 @@ export async function createApp(deps: AppDeps): Promise<Hono<Env>> {
       return c.json({
         ...activity,
         library: canRead ? await homeLibrary(deps.db, user.id) : null,
+        reviewQueue: await materialReviews(deps.db,user),
       } satisfies HomeOverviewResponse);
     }
     const body: MeOverviewResponse = {
@@ -1184,8 +1166,9 @@ export async function createApp(deps: AppDeps): Promise<Hono<Env>> {
   // 同一文档的手动重建与后台解析共用执行权，避免同时替换索引。
   app.post('/api/v1/documents/:id/reindex', async (c) => {
     const id = c.req.param('id');
-    if ((await getDocumentSummary(deps.db, id, model)) === null) {
-      throw new AppError('not_found', '没有这份文档。');
+    const target = await getDocumentSummary(deps.db, id, model);
+    if (!target || target.inManagementScope === false) {
+      throw new AppError('not_found', '这份文档不可维护。');
     }
 
     // 与上传走同一个函数，所以失败原因（原件不在磁盘上 / 解析失败 / 提取不到文字）
@@ -1373,12 +1356,10 @@ export async function createApp(deps: AppDeps): Promise<Hono<Env>> {
       }
     };
     await validate();
-    const {doc,bytes}=await readDocumentOriginal(deps.db,deps.config,documentId,validate);
+    const {doc,bytes,recheck}=await readDocumentOriginal(deps.db,deps.config,documentId,validate);
     if(c.req.query('preview')==='pdf'){
       const pdf=await documentPreviewPdf(bytes,doc.fileName??'',deps.config.repoRoot);
-      await validate();
-      const fresh=await getDocumentFile(deps.db,documentId);
-      if(!fresh||fresh.sourcePath!==doc.sourcePath)throw new AppError('not_found','原件已变化或不可访问。');
+      await recheck();
       return c.body(new Uint8Array(pdf),200,{'Content-Type':'application/pdf','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
     }
     const name = downloadName(doc);
@@ -2068,6 +2049,8 @@ export async function createApp(deps: AppDeps): Promise<Hono<Env>> {
     if (!hasPermission(user.role, 'submission.write.all') && before.submittedById !== user.id) {
       throw new AppError('permission_denied', '只能编辑自己录入的投稿。');
     }
+    const expectedRevision=raw['expectedRevision']===undefined?undefined:readExpectedRevision(raw['expectedRevision']);
+    if(expectedRevision!==undefined&&before.revision!==expectedRevision)throw new AppError('invalid_argument','稿件已更新，请重新核对。',{httpStatus:409});
     // 状态没变就拒绝，而不是静默地写一条空变更。
     // 时间线是这条记录**为什么**变成现在这样的证据，塞进去一串
     // "外审 → 外审"会把真正的那几次变更淹掉，而界面看上去一切正常。
@@ -2087,6 +2070,7 @@ export async function createApp(deps: AppDeps): Promise<Hono<Env>> {
       note,
       new Date().toISOString(),
       { userId: user.id, canWriteAll: hasPermission(user.role, 'submission.write.all') },
+      expectedRevision,
     ));
     if (submission === null) throw new AppError('not_found', '没有这条投稿记录。');
     return c.json({ submission } satisfies UpdateSubmissionStatusResponse);
@@ -3680,7 +3664,7 @@ export async function createApp(deps: AppDeps): Promise<Hono<Env>> {
     // （见 listVisible 的说明）。它不影响 knowledgeScope 那层"能读全部"的判据。
     const canReview = user !== null && hasPermission(user.role, 'knowledge.review');
     return c.json({
-      items: (await Promise.all((await listVisible(deps.db, limit, knowledgeScope(user), status, canReview))
+      items: (await Promise.all((await listVisible(deps.db, limit, knowledgeScope(user), status, canReview, c.req.query('focus')))
         .map(async (entry) => (await presentKnowledgeEntry(entry, user, deps.db))))),
     } satisfies ListKnowledgeEntriesResponse);
   });
@@ -3802,7 +3786,7 @@ export async function createApp(deps: AppDeps): Promise<Hono<Env>> {
     c.header('Cache-Control', 'private, no-store');
     const limit = parseLimit(c.req.query('limit'), 100, 500);
     const user = c.get('user');
-    const queued = (await listReviewQueue(deps.db, limit));
+    const queued = (await listReviewQueue(deps.db, limit, c.req.query('focus')));
     const ids = new Set(queued.flatMap((entry) => entry.neighbor === null ? [] : [entry.neighbor.entryId]));
     const targets = (await Promise.all([...ids].map(async (id) => {
       const target = (await findEntry(deps.db, id));
@@ -4339,6 +4323,9 @@ export async function createApp(deps: AppDeps): Promise<Hono<Env>> {
   });
 
   app.notFound((c) => {
+    if (/^\/api\/v2\/(?:proposals|faq-imports|submission-templates)(?:\/|$)/.test(c.req.path) || /^\/api\/v1\/(meetings|meeting-(?:groups|channels|submissions|notifications)|growth|research-(?:history|advice|tasks|progress)|(?:student|mentor)-workspace)(?:\/|$)/.test(c.req.path)) {
+      return c.json({error:{code:'not_found',title:'功能已下线',message:'此入口已下线。',retryable:false,requestId:c.get('requestId')}},410);
+    }
     const body: ApiErrorBody = {
       error: {
         code: 'not_found',
@@ -4379,101 +4366,6 @@ export async function createApp(deps: AppDeps): Promise<Hono<Env>> {
   //   放在最后是因为它要检查**全部**路由，包括上面刚注册的这些；
   //   抛错是因为"某条接口没有权限校验"是那种必须在启动时就拦下的错误 ——
   //   打一行日志会被淹没，而漏掉的多半是后加的写接口。
-  const ownSubmission = (c: Context<Env>, owner: string) => {
-    if (c.get('user')?.id !== owner) throw new AppError('not_found','没有可访问的组会提交。');
-    return owner;
-  };
-  const feedbackScope=(c:Context<Env>)=>({occ:c.req.param('occ')!,owner:c.req.param('owner')!,version:c.req.param('version')!,actor:c.get('user')!.id});
-  app.get('/api/v1/meetings/:occ/feedback/:owner/:version',async c=>{
-    c.header('Cache-Control','private, no-store');
-    return c.json((await feedbackView(deps,feedbackScope(c))));
-  });
-  app.post('/api/v1/meetings/:occ/feedback/:owner/:version',async c=>
-    c.json((await decideFeedback(deps,feedbackScope(c),await readJsonObject(c)))));
-  app.post('/api/v1/meetings/:occ/feedback/:owner/:version/extract',async c=>
-    c.json(await extractFeedback(deps,feedbackScope(c),await readJsonObject(c))));
-  app.get('/api/v1/meetings/:occ/confirmed-record/:owner', async c => {
-    c.header('Cache-Control','private, no-store');
-    return c.json((await confirmedView(deps.db,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id)));
-  });
-  app.post('/api/v1/meetings/:occ/confirmed-record/:owner', async c =>
-    c.json((await confirmRecord(deps.db,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id,await readJsonObject(c)))));
-  app.post('/api/v1/meetings/:occ/confirmed-record/:owner/withdraw', async c =>
-    c.json((await revokeRecord(deps.db,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id,await readJsonObject(c)))));
-  app.get('/api/v1/meetings/:occ/record-draft', async c => {
-    c.header('Cache-Control','private, no-store');
-    return c.json((await draftView(deps,c.req.param('occ'),c.get('user')!.id)));
-  });
-  app.put('/api/v1/meetings/:occ/record-draft', async c =>
-    c.json((await saveManual(deps,c.req.param('occ'),c.get('user')!.id,await readJsonObject(c)))));
-  app.post('/api/v1/meetings/:occ/record-draft/generate', async c =>
-    c.json(await generateRecord(deps,c.req.param('occ'),c.get('user')!.id,await readJsonObject(c))));
-  app.get('/api/v1/meeting-submissions', async c => {
-    c.header('Cache-Control','private, no-store');
-    return c.json({items:(await visibleSubmissionLinks(deps.db,c.get('user')!.id))});
-  });
-  app.get('/api/v1/meetings/:occ/submissions/:owner', async c => {
-    c.header('Cache-Control','private, no-store');
-    return c.json((await readSubmission(deps.db,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id)));
-  });
-  app.put('/api/v1/meetings/:occ/submissions/:owner',async c=>c.json((await saveSubmission(deps.db,c.req.param('occ'),ownSubmission(c,c.req.param('owner')),await readJsonObject(c)))));
-  app.post('/api/v1/meetings/:occ/submissions/:owner/materials',bodyLimit({maxSize:PRIVATE_MATERIAL_MAX_BYTES+65536,onError:()=>{throw new AppError('invalid_argument','单个上传限 10 MiB。',{httpStatus:413});}}),async c=>{
-    const owner=ownSubmission(c,c.req.param('owner'));
-    const occ=c.req.param('occ');
-    (await assertSubmissionOpen(deps.db,occ,owner));
-    const form=await c.req.formData();
-    const file=form.get('file'), revision=form.get('revision'), replace=form.get('replace');
-    if(!(file instanceof File)||typeof revision!=='string'||!/^\d+$/.test(revision)|| (replace!==null&&typeof replace!=='string'))throw new AppError('invalid_argument','请选择文件并提供当前修订。');
-    return c.json(await addMaterial(deps.db,occ,owner,Number(revision),file,replace??undefined));
-  });
-  app.post('/api/v1/meetings/:occ/submissions/:owner/materials/:mid',async c=>{
-    const owner=ownSubmission(c,c.req.param('owner'));
-    const data=await readJsonObject(c);
-    return c.json((await changeMaterial(deps.db,c.req.param('occ'),owner,c.req.param('mid'),data.revision,data.action)));
-  });
-  app.get('/api/v1/meetings/:occ/submissions/:owner/materials/:mid/file', async c=>{
-    const file=(await downloadMaterial(deps.db,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id,c.req.param('mid')));
-    return new Response(new Uint8Array(file.bytes),{headers:{'Content-Type':'application/octet-stream','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(file.name).replaceAll("'","%27")}});
-  });
-
-  app.get('/api/v1/meeting-groups/:id/configuration', async c => {
-    const group=c.req.param('id');
-    if (!(await deps.db.prepare('SELECT 1 FROM meeting_groups WHERE id=?').get(group))) throw new AppError('not_found','组会小组不存在。');
-    const users=(await deps.db.prepare(`SELECT u.id,u.display_name name,u.role,coalesce(m.active,0) member,coalesce(m.can_create_series,0) creator
-      FROM users u LEFT JOIN meeting_memberships m ON m.user_id=u.id AND m.group_id=? WHERE u.status='active' ORDER BY name,u.id`).all(group));
-    const series=(await deps.db.prepare('SELECT s.id,s.title FROM meeting_series s JOIN meeting_series_scopes c ON c.id=s.id WHERE c.group_id=? ORDER BY title').all(group));
-    const mentors=(await deps.db.prepare('SELECT mentor_id mentor,student_id student FROM meeting_mentor_assignments WHERE group_id=?').all(group));
-    const managers=(await deps.db.prepare('SELECT series_id series,user_id user FROM meeting_series_managers WHERE group_id=?').all(group));
-    return c.json({users,series,mentors,managers});
-  });
-  app.get('/api/v1/meetings', async c => c.json({ items: (await listInstances(deps.db,c.get('user')!.id)) }));
-  app.get('/api/v1/meetings/:id', async c => c.json((await instanceDetail(deps.db,c.req.param('id'),c.get('user')!.id))));
-  app.patch('/api/v1/meetings/:id', async c => c.json((await editInstance(deps.db,c.req.param('id'),c.get('user')!.id,await readJsonObject(c)))));
-  app.get('/api/v1/meeting-groups/:group/series', async c => c.json({items:(await managedSchedules(deps.db,c.req.param('group'),c.get('user')!.id))}));
-  registerChannelRoutes(app, deps.db, readJsonObject);
-  app.get('/api/v1/meetings/:occ/preparation/:owner',async c=>{c.header('Cache-Control','private, no-store');return c.json((await preparationView(deps,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id)));});
-  app.post('/api/v1/meetings/:occ/preparation/:owner',async c=>c.json(await updatePreparation(deps,c.req.param('occ'),c.req.param('owner'),c.get('user')!.id,await readJsonObject(c))));
-  registerAdviceRoutes(app,deps,readJsonObject);
-  registerGrowthRoutes(app,deps,readJsonObject);
-  registerHistoryRoutes(app,deps.db,readJsonObject);
-  registerMentorWorkspaceRoutes(app, deps.db);
-  registerTaskRoutes(app, deps.db, readJsonObject);
-  registerProgressRoutes(app,deps,availableResearchTasks,readJsonObject);
-  app.get('/api/v1/student-workspace',async c=>{c.header('Cache-Control','private, no-store');return c.json((await studentWorkspace(deps.db,c.get('user')!.id)));});
-  registerMeetingNotificationRoutes(app,deps.db,readJsonObject);
-  app.post('/api/v1/meeting-groups/:group/series', async c => c.json((await createMeetingSeries(deps.db,c.req.param('group'),c.get('user')!.id,await readJsonObject(c))),201));
-  app.get('/api/v1/meeting-groups/:group/series/:series', async c => c.json((await readSchedule(deps.db,c.req.param('group'),c.req.param('series'),c.get('user')!.id))));
-  app.patch('/api/v1/meeting-groups/:group/series/:series/rule', async c => c.json((await changeRule(deps.db,c.req.param('group'),c.req.param('series'),c.get('user')!.id,await readJsonObject(c)))));
-  app.patch('/api/v1/meeting-groups/:group/series/:series/occurrences/:occurrence', async c => c.json((await changeOccurrence(deps.db,c.req.param('group'),c.req.param('series'),c.req.param('occurrence'),c.get('user')!.id,await readJsonObject(c)))));
-
-  app.get('/api/v1/meeting-groups', async c => c.json({ items: (await listMeetingGroups(deps.db, c.get('user')!)) }));
-  app.get('/api/v1/meeting-groups/:id/subjects', async c => c.json({ items: (await listMeetingSubjects(deps.db, c.get('user')!.id, c.req.param('id'))) }));
-  app.post('/api/v1/meeting-groups', async c => c.json((await createMeetingGroup(deps.db, c.get('user')!.id, (await readJsonObject(c)).name)), 201));
-  app.put('/api/v1/meeting-groups/:id/access', async c => {
-    (await changeMeetingAccess(deps.db, c.get('user')!.id, c.req.param('id'), await readJsonObject(c)));
-    return c.json({ ok: true });
-  });
-
   verifyRouteCoverage(app.routes);
 
   return app;

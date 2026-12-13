@@ -141,7 +141,8 @@ const isBodySearch = (response) => requestPath(response) === '/api/v1/search' &&
 const queryUrl = (q, extra = {}) => `${origin}/search?${new URLSearchParams({ q, ...extra })}`;
 const quickUrl = (extra = {}) => `${origin}/api/v1/quick-search?${new URLSearchParams({ q: titleOnly, limit: '100', ...extra })}`;
 const bodyPanel = (page) => page.getByRole('region', { name: '文档正文' });
-const readerName = '证据阅读器';
+const readerName = '原文阅读';
+const deepWorkspace = url => url.pathname === '/workbench' && url.searchParams.get('mode') === 'deep';
 const assertNoHorizontalOverflow = async (page) =>
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
 async function assertSearchFormFits(page) {
@@ -295,7 +296,7 @@ try {
   const desktop = await makePage(browser, { width: 1450, height: 940 }, member.token);
   const pageErrors = [];
   desktop.on('pageerror', (error) => pageErrors.push(error));
-  await desktop.addInitScript(() => localStorage.setItem('knowpilot.ask.consent.v1', '1'));
+  await desktop.addInitScript(() => localStorage.setItem('knowpilot.ask.consent.v3', '1'));
   const sample = await runSearch(desktop, marker);
   assert.equal(sample.strategy, 'keyword');
   assert.equal(sample.hits.length, SEARCH_MAX_LIMIT);
@@ -359,9 +360,10 @@ try {
   assert.deepEqual(await panel.getByRole('heading', { level: 3 }).allTextContents(), sample.hits.slice(48).map((hit) => hit.documentTitle));
   assert.equal(calls.filter((call) => call.pathname === '/api/v1/search').length, 1);
   await desktop.getByRole('link', { name: '基于此资料问答', exact: true }).click();
-  await desktop.waitForURL('**/ask');
+  await desktop.waitForURL(deepWorkspace);
   const selection = desktop.getByRole('region', { name: '问答资料范围' });
   const docNames = new Map(documents);
+  await desktop.locator('.research-scope-options:not([open]) > summary').click();
   await selection.getByText(docNames.get(firstId), { exact: true }).waitFor();
   await selection.getByText(docNames.get(lastId), { exact: true }).waitFor();
   assert.deepEqual(JSON.parse(calls.findLast((call) => call.pathname === '/api/v1/ask/document-scope').body), {
@@ -369,7 +371,7 @@ try {
   });
   assert.equal(calls.some((call) => call.pathname === '/api/v1/ask/stream'), false);
   const requestInScope = async (question, ids) => {
-    const prompt = desktop.locator('.ask-form input');
+    const prompt = desktop.locator('.ask-form textarea');
     await prompt.fill(question);
     const awaited = desktop.waitForResponse((response) => requestPath(response) === '/api/v1/ask/stream');
     await desktop.locator('.ask-form button[type="submit"]').click();
@@ -442,6 +444,7 @@ try {
   const initialPins = firstAsk.response.documentScope.documents;
   await selection.getByRole('button', { name: '移除' + docNames.get(lastId), exact: true }).click();
   await desktop.reload();
+  await desktop.locator('.research-scope-options:not([open]) > summary').click();
   await selection.getByText(docNames.get(firstId), { exact: true }).waitFor();
   assert.equal(await selection.getByText(docNames.get(lastId), { exact: true }).count(), 0);
   const followStart = modelCalls.length;
@@ -492,7 +495,7 @@ try {
   await selection.getByRole('alert').waitFor();
   await selection.getByRole('button', { name: '改为全库检索' }).click();
   await desktop.reload();
-  await desktop.locator('.ask-form input').waitFor();
+  await desktop.locator('.ask-form textarea').waitFor();
   assert.equal(await selection.count(), 0);
   db.prepare('UPDATE doc_chunks SET id = ? WHERE id = ?').run(chunkBefore, chunkBefore + '-revision');
   onGenerate = () => db.prepare("UPDATE documents SET status = 'failed' WHERE id = ?").run(firstId);
@@ -520,6 +523,7 @@ try {
   assert.equal(await desktop.getByText('已选 2 份资料', { exact: true }).count(), 0);
   await panel.getByRole('checkbox', { name: '选择 ' + scoped.hits[0].documentTitle, exact: true }).check();
   await desktop.getByRole('link', { name: '基于此资料问答', exact: true }).click();
+  await desktop.locator('.research-scope-options:not([open]) > summary').click();
   await selection.getByText(scoped.hits[0].documentTitle, { exact: true }).waitFor();
   await desktop.getByText(/原任务的检索范围与当前不同/u).waitFor();
   assert.equal(await desktop.getByRole('button', { name: '继续查找依据' }).count(), 0);
@@ -540,7 +544,8 @@ try {
   await panel.getByText('1 份资料，4 个片段').waitFor();
   await panel.getByRole('checkbox', { name: '选择 ' + narrowed.hits[0].documentTitle, exact: true }).check();
   await desktop.getByRole('link', { name: '基于此资料问答', exact: true }).click();
-  await desktop.waitForURL('**/ask');
+  await desktop.waitForURL(deepWorkspace);
+  await desktop.locator('.research-scope-options:not([open]) > summary').click();
   await selection.getByText(narrowed.hits[0].documentTitle, { exact: true }).waitFor();
   const back = new URL(await selection.getByRole('link', { name: '返回检索选资料' }).getAttribute('href'), origin);
   assert.equal(back.searchParams.get('q'), natural);
@@ -706,18 +711,19 @@ try {
     JSON.stringify(['合成章节']), noteSourceText.length);
   const notePage = await makePage(browser, { width: 1440, height: 980 }, (await session()).token);
   notePage.on('pageerror', (error) => pageErrors.push(error));
-  await notePage.addInitScript(() => localStorage.setItem('knowpilot.ask.consent.v1', '1'));
+  await notePage.addInitScript(() => localStorage.setItem('knowpilot.ask.consent.v3', '1'));
   includeNoteCode = true;
   await runSearch(notePage, marker, { documentId: noteDocument, kind: 'document' });
   await bodyPanel(notePage).getByRole('checkbox', { name: '选择 ' + noteDocumentTitle }).check();
   await notePage.getByRole('link', { name: '基于此资料问答' }).click();
   const noteScope = notePage.getByRole('region', { name: '问答资料范围' });
+  await notePage.locator('.research-scope-options:not([open]) > summary').click();
   await noteScope.getByText(noteDocumentTitle, { exact: true }).waitFor();
 
   const askAnswer = notePage.getByRole('article', { name: '回答', exact: true });
   const saveAsNote = askAnswer.getByRole('button', { name: '转为研究笔记', exact: true });
   async function answerForNote(question, expectedQuestions, afterSubmit) {
-    await notePage.locator('.ask-form input').fill(question);
+    await notePage.locator('.ask-form textarea').fill(question);
     const [received] = await Promise.all([
       notePage.waitForResponse((r) => requestPath(r) === '/api/v1/ask/stream'),
       notePage.locator('.ask-form button[type="submit"]').click(),
@@ -740,7 +746,7 @@ try {
   assert((await noteBody.inputValue()).includes('`literal[ E1 ] = "[E1]"`'));
   assert((await noteBody.inputValue()).includes('```text\nliteral [E1]\n```'));
   const fullAnswer = await noteBody.inputValue();
-  assert(fullAnswer.includes('### 还缺哪些信息\n- 合成测量缺少第二批结果'));
+  assert(!fullAnswer.includes('合成测量缺少第二批结果'), 'internal retrieval gaps must stay out of saved notes');
   assert(fullAnswer.includes('### 本次回答的边界\n- 仅适用于本次合成测量'));
   assert(fullAnswer.includes('### 需要注意的地方\n- 需要合成复核'));
   assert(fullAnswer.includes('### 资料之间互相矛盾之处\n- 两份合成记录结论不同'));
@@ -795,9 +801,9 @@ try {
 
   const beforeContinue = calls.length;
   await noteEditor.getByRole('link', { name: /使用可用文档继续问答/ }).click();
-  await notePage.waitForURL('**/ask');
+  await notePage.waitForURL(deepWorkspace);
   await noteScope.getByText(noteDocumentTitle, { exact: true }).waitFor();
-  assert.equal(await notePage.locator('.ask-form input').inputValue(), '');
+  assert.equal(await notePage.locator('.ask-form textarea').inputValue(), '');
   assert(!calls.slice(beforeContinue).some(({ pathname }) => pathname === '/api/v1/ask/stream'));
   assert.equal(modelCalls.length, savedWithoutModel);
 
@@ -901,7 +907,7 @@ try {
   assert.match(await noteBody.inputValue(), /Check calibrationprobe optical drift\.\s*\[第 1 轮 · E1\]/u);
   await sources.getByText(/答复选段/).waitFor();
   await notePage.goBack();
-  await notePage.waitForURL('**/ask');
+  await notePage.waitForURL(deepWorkspace);
   await askAnswer.getByRole('button', { name: '追加到已有笔记', exact: true }).click();
   await list.getByRole('link', { name: '合成笔记编辑后的标题' }).click();
   assert.equal(notePage.url(), fullNoteUrl);
@@ -927,7 +933,7 @@ try {
   // Follow the same research history entry back from the appended note.
   await notePage.goBack();
   await notePage.goBack();
-  await notePage.waitForURL('**/ask');
+  await notePage.waitForURL(deepWorkspace);
   await noteScope.getByText(noteDocumentTitle, { exact: true }).waitFor();
   const returnToSearch = calls.length;
   await noteScope.getByRole('link', { name: '返回检索选资料' }).click();
@@ -956,26 +962,26 @@ try {
   assert.equal(await notePage.getByRole('searchbox', { name: '关键词' }).inputValue(), '合成笔记编辑后的标题');
   assert(!calls.slice(secondReturn).some(({ pathname }) => ['/api/v1/search', '/api/v1/quick-search'].includes(pathname)));
   await notePage.goBack();
-  await notePage.waitForURL('**/ask');
+  await notePage.waitForURL(deepWorkspace);
   await noteScope.getByRole('button', { name: '移除' + noteDocumentTitle }).click();
   await notePage.reload();
   await noteScope.getByRole('alert').waitFor();
   await noteScope.getByRole('button', { name: '改为全库检索' }).click();
   await notePage.reload();
-  await notePage.locator('.ask-form input').waitFor();
+  await notePage.locator('.ask-form textarea').waitFor();
   assert.equal(await noteScope.count(), 0);
   await answerForNote('切换全库后续研', ['继续核实合成校准', '重选资料后续研']);
 
   // An ordinary sidebar navigation must not overwrite a prior note history entry.
   await notePage.getByRole('link', { name: '统一检索', exact: true }).click();
-  await notePage.waitForURL('**/search');
+  await notePage.waitForURL(url => url.pathname === '/find');
   await notePage.getByRole('link', { name: '知识问答', exact: true }).click();
   await notePage.getByRole('heading', { name: marker, exact: true }).waitFor();
   assert.equal(await notePage.getByRole('heading', { name: '切换全库后续研', exact: true }).count(), 0);
   await answerForNote('普通问答入口中的提问', [marker]);
   await notePage.goBack();
   await notePage.goBack();
-  await notePage.waitForURL('**/ask');
+  await notePage.waitForURL(deepWorkspace);
   await notePage.getByRole('heading', { name: '切换全库后续研', exact: true }).waitFor();
   assert.equal(await notePage.getByRole('heading', { name: '普通问答入口中的提问', exact: true }).count(), 0);
   await notePage.reload();
@@ -1016,7 +1022,7 @@ try {
   await notePage.screenshot({ path: join(output, 'research-notes-narrow-unavailable.png') });
   const beforeSearch = calls.length;
   await noteEditor.getByRole('link', { name: '打开检索选取研究资料' }).click();
-  await notePage.waitForURL('**/search');
+  await notePage.waitForURL(url => url.pathname === '/find');
   assert.equal(await notePage.getByRole('searchbox', { name: '关键词' }).inputValue(), '合成笔记编辑后的标题');
   assert(!calls.slice(beforeSearch).some(({ pathname }) => ['/api/v1/ask/stream', '/api/v1/search', '/api/v1/quick-search'].includes(pathname)));
   await notePage.setViewportSize({ width: 1440, height: 980 });

@@ -21,6 +21,11 @@ function selectionMarker(id: string) {
   return '\u0000' + id + '\u0000';
 }
 
+function selectedCitation(mark: HTMLElement) {
+  const ids = mark.dataset.citationIds ?? mark.dataset.citationId;
+  return ids?.split(' ').map(selectionMarker).join(' ');
+}
+
 /** Preserve citation identities when the selection contains rendered numeric badges. */
 export function selectedNoteText(selection: Selection): string {
   const range = selection.getRangeAt(0);
@@ -28,17 +33,17 @@ export function selectedNoteText(selection: Selection): string {
   const ancestor = range.commonAncestorContainer;
   const element = ancestor instanceof Element ? ancestor : ancestor.parentElement;
   const citation = element?.closest<HTMLElement>('.cite-mark');
-  if (citation?.dataset.citationId !== undefined) return selectionMarker(citation.dataset.citationId);
+  if (citation) return selectedCitation(citation) ?? '';
   const formula = element?.closest<HTMLElement>('[data-answer-formula]')?.dataset.answerFormula;
   if (formula !== undefined) return formula;
 
   const fragment = range.cloneContents();
-  const markers = fragment.querySelectorAll<HTMLElement>('.cite-mark[data-citation-id]');
+  const markers = fragment.querySelectorAll<HTMLElement>('.cite-mark');
   const tooltips = fragment.querySelectorAll('.cite-pop');
   const formulas = fragment.querySelectorAll<HTMLElement>('[data-answer-formula]');
   if (markers.length === 0 && tooltips.length === 0 && formulas.length === 0) return selection.toString().trim();
   for (const tooltip of tooltips) tooltip.remove();
-  for (const mark of markers) mark.replaceWith(selectionMarker(mark.dataset.citationId!));
+  for (const mark of markers) mark.replaceWith(selectedCitation(mark) ?? '');
   for (const item of formulas) {
     const source = item.dataset.answerFormula!;
     item.replaceWith(item.tagName === 'DIV' ? '\n\n' + source + '\n\n' : source);

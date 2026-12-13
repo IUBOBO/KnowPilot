@@ -83,6 +83,7 @@ import { createJournalTool } from "../agent/journal-tool.ts";
 import { verifyAnswer } from "../agent/citations.ts";
 import { composeAnswerBlocks } from "../agent/answer-blocks.ts";
 import { insertAskRecord } from "../agent/records.ts";
+import {trackResearchGap} from '../chat/question-watches.ts';
 import { insertRunTrace } from "../trace/repo.ts";
 import type { AskFinalization } from "../agent/ask-run.ts";
 import {
@@ -101,7 +102,7 @@ import {
   type BudgetRow,
 } from "./budget.ts";
 import { recall } from "./memory.ts";
-import { hash, now, runFor, topicFor, type ResearchRun } from "./repo.ts";
+import { hash, now, requireDurableExecution, runFor, topicFor, type ResearchRun } from "./repo.ts";
 
 type RunDocument = {
   rag?:string;
@@ -196,11 +197,7 @@ export class ResearchRuntime {
       if (!readable) throw new AppError("permission_denied", "回答依据已变化或不可访问，请重新核对。");
       return readable;
     }
-    if (process.env["PI_RESEARCH_ENABLED"] === "0")
-      throw new AppError(
-        "invalid_argument",
-        "持久科研执行已停用；历史与记忆仍可查看，可使用临时问答。",
-      );
+    requireDurableExecution();
     const active = this.active.get(id);
     if (active) return active.promise;
     if (run.status === "cancelled")
@@ -241,6 +238,15 @@ export class ResearchRuntime {
       this.active.delete(id);
     });
     return state.promise;
+  }
+  async pause(owner: string, id: string): Promise<ResearchRun['status']> {
+    const run = await runFor(this.deps.db, owner, id);
+    if (run.status !== 'running') return run.status;
+    const active = this.active.get(id);
+    if (!active) throw new AppError('invalid_argument','任务状态正在更新，请稍后重试。',{httpStatus:409});
+    active.controller.abort();
+    await active.promise.catch(() => {});
+    return (await runFor(this.deps.db, owner, id)).status;
   }
   async cancel(owner: string, id: string): Promise<void> {
     const run = (await runFor(this.deps.db, owner, id));
@@ -1384,6 +1390,7 @@ export class ResearchRuntime {
         run.owner_id,
       ));
       // Projection is atomic with history. Only source-linked candidates enter memory.
+      if(db instanceof PgDatabase && !run.scope_json)await trackResearchGap(db,run.id,r);
       for (const memory of artifact.memories ?? []) {
         const memoryId = hash([run.id, memory.key]);
         (await db.prepare(

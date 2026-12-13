@@ -135,7 +135,7 @@ export async function restoreLedgerEvidence(
   return (await queryLedger(db, query, { user }, queryTime)).records[0] ?? null;
 }
 
-function submissionEvidence(submission: Submission, queryTime: string): RecordEvidenceInput {
+export function submissionEvidence(submission: Submission, queryTime: string): RecordEvidenceInput {
   return {
     recordType: 'M-SUBMIT', recordId: submission.id, recordTitle: submission.title, queryTime,
     recordUpdatedAt: submission.updatedAt, fields: submissionFields(submission),
@@ -210,6 +210,10 @@ export function submissionFields(s: Submission): CitationField[] {
   }
   fields.push({ label: '投稿日期', value: s.submittedOn ?? s.submittedAt ?? '未投出（准备中）' });
   fields.push({ label: '投稿轮次', value: `第 ${s.currentRoundNo} 次` });
+  for (const round of s.rounds) {
+    const details = [round.journal?.name, SUBMISSION_STATUS_LABELS[round.status], round.submissionNumber, round.submittedOn];
+    fields.push({ label: '第 '+round.roundNo+' 轮', value: details.filter(Boolean).join(' · ') });
+  }
   if (s.submissionNumber !== null && s.submissionNumber !== '') {
     fields.push({ label: '投稿号', value: s.submissionNumber });
   }

@@ -1,3 +1,4 @@
+import {startQuestionWatchWorker} from './chat/question-watches.ts';
 import { markStoppedResearchRuns } from './research/repo.ts';
 import { installationLease, backupBeforeMigration } from './research/backup.ts';
 import { researchRuntime } from './research/runtime.ts';
@@ -27,10 +28,6 @@ import {watchCheckpoint} from './operations/maintenance.ts';
 import { isModelReady, warmUp } from './documents/embed.ts';
 import { startDocumentIngestWorker } from './documents/ingest-worker.ts';
 import { countEmbeddings } from './documents/vector.ts';
-import { retireMeetingNotifications } from './meetings/notifications/worker.ts';
-import { startProgressWorker } from './meetings/progress/worker.ts';
-import { startGrowthWorker } from './growth/advice.ts';
-import { startPrivateMaterialWorker } from './meetings/submissions/worker.ts';
 import { startPatrolScheduler } from './patrol/scheduler.ts';
 import { sweepStaleSessions } from './uploads/store.ts';
 
@@ -50,7 +47,6 @@ async function main(): Promise<void> {
   if (backupPath) console.log('迁移前联合备份：' + backupPath);
   const { db, migration } = await openApplicationDb(cfg);
   await forActiveActors(db,()=>markStoppedResearchRuns(db));
-  await forWorkspaceCurators(db,()=>retireMeetingNotifications(db));
 
   if (migration.applied.length > 0) {
     console.log(`已应用 ${migration.applied.length} 条迁移：${migration.applied.join(', ')}`);
@@ -123,9 +119,9 @@ async function main(): Promise<void> {
   let stopConsumers:(()=>Promise<void>)|undefined;
   async function startConsumers(){
     if(stopConsumers)return;
-    const stops=[startPrivateMaterialWorker(db,cfg),startProgressWorker(db,cfg),startGrowthWorker({db,config:cfg,models}),startDocumentIngestWorker(db,cfg),
+    const stops=[startDocumentIngestWorker(db,cfg),
       db instanceof PgDatabase?startIndexWorker(new IndexWorker(db,cfg)):async()=>{},startKnowledgeWorker({db,config:cfg,models}),startQqWorker(db,cfg)];
-    if (db instanceof PgDatabase) stops.push(startQqGateways(db.postgres, cfg));
+    if (db instanceof PgDatabase) stops.push(startQqGateways(db.postgres, cfg),startQuestionWatchWorker(db));
     const stopPatrol=await startPatrolScheduler(db,cfg.patrolIntervalHours);
     stopConsumers=async()=>{stopPatrol();await Promise.all(stops.map(stop=>stop()));};
   }

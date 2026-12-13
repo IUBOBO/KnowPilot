@@ -55,7 +55,7 @@ export class Postgres {
       if (existing?.identity) {
         const { workspaceId, userId } = existing.identity;
         await client.query("SELECT set_config('knowpilot.workspace_id',$1,true), set_config('knowpilot.user_id',$2,true)", [workspaceId, userId]);
-        if(existing.identity===this.cliIdentity){const membership=(await client.query("SELECT role,revision FROM workspace_memberships WHERE workspace_id=$1 AND user_id=$2 AND status='active'",[workspaceId,userId])).rows[0];if(membership?.role!=='admin'||membership.revision!==existing.identity.membershipRevision)throw new AppError('permission_denied','CLI 操作者的课题组权限已变化。');}
+        if(existing.identity===this.cliIdentity){const membership=(await client.query("SELECT knowpilot.member_role(workspace_id) AS role,revision FROM workspace_memberships WHERE workspace_id=$1 AND user_id=$2 AND status='active'",[workspaceId,userId])).rows[0];if(membership?.role!=='admin'||membership.revision!==existing.identity.membershipRevision)throw new AppError('permission_denied','CLI 操作者的课题组权限已变化。');}
       } else if (existing?.sessionUserId) {
         await client.query("SELECT set_config('knowpilot.user_id',$1,true)", [existing.sessionUserId]);
       }

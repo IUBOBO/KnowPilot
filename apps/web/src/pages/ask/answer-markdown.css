@@ -85,6 +85,10 @@
 }
 .ask-equation-ref { color: var(--citation-ink); }
 .ask-answer-formula { overflow-wrap: normal; }
+.ask-answer-copy :is(sub, sup)[data-answer-formula] {
+  font-size: .75em;
+  line-height: 0;
+}
 .ask-answer-math-inline {
   display: inline-block;
   max-inline-size: 100%;

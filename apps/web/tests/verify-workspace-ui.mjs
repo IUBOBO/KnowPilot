@@ -15,13 +15,18 @@ const quote='实验记录应保留日期、条件和原始结果。';
 const body=['完整正文起点：合成界面验收资料。',quote,...Array.from({length:12},(_,i)=>'第'+(i+1)+'节：这里保留完整上下文，供核对适用条件和异常处理。'),'完整正文终点：所有上下文均可阅读。'].join('\n\n');
 const time='2026-12-07T06:00:00.000Z';
 const doc={id:'ui-doc',title:'实验记录规范（合成验收）',material:'sop',fileName:'ui-fixture.txt',byteSize:body.length,contentHash:'a'.repeat(64),status:'ready',chunkCount:3,embeddedChunkCount:3,ingestNote:null,createdAt:time,firstChunkId:'ui-chunk',indexVersion:INDEX_VERSION,knowledgeEntryId:null,uploadedById:'ui-admin',uploadedByName:'合成验收'};
-const sources=[['ui-doc','document',doc.title,body],['ui-wiki','wiki','实验记录手册（合成验收）',body],['ui-faq','faq','实验记录需要保留什么？',quote]].map(([id,kind,title,text])=>({id,kind,title,body:text,workspaceId:'ui-lab',revision:2,currentRevision:2,contentHash:'a'.repeat(64),metadata:{fileName:'ui-fixture.txt',question:title,conditions:['日常实验'],counterexamples:[]}}));
+const sources=[['ui-doc','document',doc.title,body],['ui-sop','document','实验方法（合成验收）',body],['ui-rule','document','实验制度（合成验收）',quote]].map(([id,kind,title,text])=>({id,kind,title,body:text,workspaceId:'ui-lab',revision:2,currentRevision:2,contentHash:'a'.repeat(64),metadata:{fileName:'ui-fixture.txt',question:title,conditions:['日常实验'],counterexamples:[]}}));
 const sourceRef={kind:'document',sourceId:'ui-doc',workspaceId:'ui-lab',revision:'2',contentHash:'a'.repeat(64),locator:{chunkId:'ui-chunk',page:1,sectionPath:['操作规范']}};
 const citation={id:'E1',sourceType:'knowledge',source:sourceRef,title:doc.title,score:1,excerpt:quote,quote,originalChars:body.length,sourceVersion:'2'};
-const response={runId:'ui-run',question:'实验记录需要保留什么？',answer:{answer:'应保留日期、条件和原始结果。[E1]',citations:[citation],evidenceGaps:[],limits:['适用于本实验室日常记录。'],confidenceNotes:['原始数据另行保存。'],conflicts:[],warnings:[],verification:{status:'not_checked',claims:[],counts:{supported:0,contradicted:0,unverified:0}},usage:{inputTokens:0,outputTokens:0,cacheReadTokens:0,cacheWriteTokens:0,costUsd:0},rounds:1,durationMs:1400},delivery:{status:'verified',stopReason:'completed',evidenceCount:1,contextChars:body.length,verifiedClaimIds:[],unverifiedClaimIds:[]}};
-const proposals=[{id:'ui-proposal',workspaceId:'ui-lab',ownerId:'ui-member',kind:'wiki',title:'待审核手册',body:'# 操作规范\n\n'+quote,state:'submitted',revision:1,dependencies:[],evidence:[],createdAt:time,updatedAt:time}];
+const response={runId:'ui-run',question:'实验记录需要保留什么？',answer:{answer:'应保留日期、条件和原始结果。[E1]\n\n## 详细说明\n\n计算使用 $x_i^2$。\n\n| 项目 | 依据 |\n| --- | --- |\n| 日期 | [E2] |',citations:[citation,{...citation,id:'E2',source:{...sourceRef,locator:{chunkId:'ui-chunk-2',page:2,sectionPath:['操作规范']}}}],evidenceGaps:[],limits:['适用于本实验室日常记录。'],confidenceNotes:['原始数据另行保存。'],conflicts:[],warnings:[],verification:{status:'not_checked',claims:[],counts:{supported:0,contradicted:0,unverified:0}},usage:{inputTokens:0,outputTokens:0,cacheReadTokens:0,cacheWriteTokens:0,costUsd:0},rounds:1,durationMs:1400},delivery:{status:'verified',stopReason:'completed',evidenceCount:1,contextChars:body.length,verifiedClaimIds:[],unverifiedClaimIds:[]}};
+response.answer.blocks = {version:1, items:[
+ {kind:'papers',evidenceIds:['E1']},
+ {kind:'comparison',metric:'召回率',dataset:'测试集',setting:'相同阈值',protocol:'逐题核对',unit:'%',points:[
+  {evidenceId:'E1',value:'85.0'}, {evidenceId:'E2',value:'92.5'},
+ ]},
+]};
 const events=new EventEmitter(),writes=[],reads=[],errors=[],checks=[];let held,revoked=false,indexFailed=true,note;
-const summary=(s,role)=>({id:s.id,workspaceId:s.workspaceId,kind:s.kind,title:s.title,revision:String(s.revision),state:'published',visibility:'workspace',indexState:'ready',grounded:true,canEdit:role==='admin',directoryId:null,updatedAt:time});
+const summary=(s,role)=>({id:s.id,workspaceId:s.workspaceId,kind:s.kind,title:s.title,revision:String(s.revision),state:'published',visibility:'workspace',indexState:'ready',grounded:true,canEdit:role!=='member',canDelete:role==='admin',directoryId:null,updatedAt:time});
 const json=(res,data,status=200)=>res.writeHead(status,{'content-type':'application/json'}).end(JSON.stringify(data));
 const api=createServer(async(req,res)=>{try{const incoming=[];for await(const chunk of req)incoming.push(chunk);const url=new URL(req.url,'http://127.0.0.1:4359'),path=decodeURIComponent(url.pathname),role=req.headers['x-ui-role']??'admin';let data={};if(req.headers['content-type']?.includes('application/json')&&incoming.length)data=JSON.parse(Buffer.concat(incoming).toString());
  if(req.method==='GET')reads.push(path+url.search);
@@ -38,10 +43,10 @@ const api=createServer(async(req,res)=>{try{const incoming=[];for await(const ch
  if(path.endsWith('/dependencies'))return json(res,{sources:[]});
  if(path==='/api/v2/directories')return json(res,{directories:[]});
  if(path==='/api/v1/research-topics')return json(res,{items:[{id:'ui-topic',title:'界面研究课题',revision:1}],nextOffset:null});
+ if(path==='/api/v1/research-topics/ui-topic')return json(res,{id:'ui-topic',title:'界面研究课题',revision:1});
  if(path==='/api/v1/research-topics/ui-topic/history')return json(res,{items:[{id:'ui-topic-run',question:'当前课题已保存的研究',status:'completed',revision:1,error:null,response,started_at:time}],nextOffset:null});
- if(path==='/api/v2/proposals')return json(res,{proposals});
  if(path.endsWith('/events'))return json(res,{events:[]});
- if(path==='/api/v2/chat/history')return json(res,{items:url.searchParams.get('view')==='groups'?[{id:'legacy:ui-old',title:'旧版本记录',count:1,latestId:'research:ui-old',latestAt:time}]:[],hasMore:false});
+ if(path==='/api/v2/chat/history')return json(res,{items:url.searchParams.get('view')==='groups'?[{id:'legacy:ui-old',title:'旧版本记录',count:1,latestId:'research:ui-old',latestAt:time}]:url.searchParams.has('group')?[]:[{id:'research:ui-old',originalId:'ui-old',kind:'research',question:'旧版本记录',status:'completed',createdAt:time}],hasMore:false});
  if(path==='/api/v2/chat/history/research:ui-old')return json(res,{kind:'research',question:'旧版本记录',response:{...response,runId:'ui-old',answer:{...response.answer,citations:[{...citation,source:{...sourceRef,revision:'1'},sourceVersion:'1'}]}}});
  if(path==='/api/v1/documents'&&req.method==='GET'){const failed=url.searchParams.get('status')==='failed';if(!failed&&url.searchParams.get('limit')==='200'&&url.searchParams.get('offset')==='0')return json(res,{items:Array.from({length:200},(_,i)=>({...doc,id:'older-'+i,title:'其他文档 '+i}))});return json(res,{items:failed?(indexFailed?[{...doc,status:'failed',ingestNote:'合成解析失败，请重试'}]:[]):[doc],total:failed?(indexFailed?1:0):1});}
  if(path==='/api/v1/documents/ui-doc/reindex'){indexFailed=false;return json(res,{document:doc,ingest:{chunkCount:3,embeddedChunkCount:3,warnings:[]}});}
@@ -65,8 +70,8 @@ async function checkResearchLayout(page,width) {
   answer:el.querySelector('.ask-conversation').getBoundingClientRect().width,
   sidebar:el.querySelector('.research-side').getBoundingClientRect().width,
  }));
- assert.ok(Math.abs(answer-(workspace-16)*0.6)<1,'回答区应占可用宽度的 60%');
- assert.ok(Math.abs(sidebar-(workspace-16)*0.4)<1,'侧栏应占可用宽度的 40%');
+ assert.ok(Math.abs(answer-(workspace-16)*0.7)<1,'回答区应占可用宽度的 70%');
+ assert.ok(Math.abs(sidebar-(workspace-16)*0.3)<1,'侧栏应占可用宽度的 30%');
  const paragraph = page.locator('.ask-note-content .answer-body').first();
  const reading = await paragraph.evaluate(el => ({width:el.getBoundingClientRect().width, font:parseFloat(getComputedStyle(el).fontSize)}));
  assert.equal(reading.font, 17);
@@ -98,7 +103,7 @@ async function checkLibraryContrast(page) {
  }
 }
 async function checkEvidenceEntry(page) {
- const entry = page.getByRole('button', {name:'查看依据（1）'});
+ const entry = page.getByRole('button', {name:'引用来源（1 份）'});
  const sourcesTab = page.getByRole('button', {name:'源文档', exact:true});
  await entry.click();
  await sourcesTab.waitFor();
@@ -128,56 +133,105 @@ async function checkSavedCitations(page) {
  await page.goto('http://127.0.0.1:4358/workbench?turn=ui-quick');
  const source = page.getByRole('region', {name:'回答引用'}).getByRole('button', {name:/实验记录规范/});
  await source.click();
- assert.equal(await page.locator('.source-full-text mark').innerText(), quote);
+ assert.equal(await page.locator('.source-full-text mark:not(.query-match)').innerText(), quote);
 }
-try{
- api.listen(4359,'127.0.0.1');await once(api,'listening');web=await preview({configFile:false,root:resolve('apps/web'),preview:{host:'127.0.0.1',port:4358,strictPort:true,proxy:{'/api':'http://127.0.0.1:4359'}}});
- browser=await chromium.launch({headless:true});const context=await browser.newContext({viewport:{width:1600,height:1050},extraHTTPHeaders:{'x-ui-role':'admin'},permissions:['clipboard-read','clipboard-write']});
- await context.addInitScript(({response})=>{localStorage.setItem('knowpilot.ask.consent.v3','1');sessionStorage.setItem('knowpilot.ask.tab.v1',JSON.stringify({scope:'ui-admin:admin',turns:[{question:response.question,response}]}));},{response});
- const page=await context.newPage();debugPage=page;page.on('pageerror',e=>errors.push(e.message));
- await page.goto('http://127.0.0.1:4358/library');await page.getByRole('button',{name:'导入资料',exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'文档',exact:false}).count()>0,true);await shot(page,'library-1600');
- await page.locator('.knowledge-row').filter({hasText:doc.title}).getByRole('link',{name:'提问',exact:true}).click();await page.getByRole('textbox',{name:'继续分析',exact:true}).waitFor();assert.match(await page.getByRole('textbox',{name:'继续分析',exact:true}).inputValue(),/实验记录规范/);assert.equal(writes.filter(w=>w.path==='/api/v1/ask/stream').length,0);await page.goto('http://127.0.0.1:4358/library');await page.getByRole('button',{name:'导入资料',exact:true}).waitFor();checks.push('资料提问进入研究分析且不自动发送');
+async function checkAnswerToolbar(page) {
+ await page.goto('http://127.0.0.1:4358/workbench?mode=deep');
+ const answer=page.getByRole('article',{name:'回答',exact:true});
+ await answer.waitFor();
+ const toolbar=answer.getByRole('group',{name:'回答工具'});
+ assert.deepEqual(await toolbar.getByRole('button').allTextContents(),['引用来源（1 份）','复制','更多']);
+ const more=toolbar.getByRole('button',{name:'回答更多操作'});
+ const beforeMenu=writes.length;
+ await more.click();
+ await page.getByRole('menuitem',{name:'回答说明'}).click();
+ await answer.getByRole('region',{name:'回答说明',exact:true}).waitFor();
+ assert.equal(writes.length,beforeMenu);
+ await answer.getByRole('button',{name:'收起回答工具'}).click();
+ await toolbar.getByRole('button',{name:'复制',exact:true}).click();
+ await toolbar.getByRole('button',{name:'已复制',exact:true}).waitFor();
+ const copied=await page.evaluate(()=>navigator.clipboard.readText());
+ assert(copied.includes(response.answer.answer),'折叠正文、原始公式、表格与全部引用可以完整复制');
+ assert(copied.includes(doc.title+' [E1]\n  '+quote));
+ assert(copied.includes('召回率 · 测试集 · 相同阈值 · 逐题核对'));
+ assert(copied.includes(doc.title+' [E2]：92.5 %'));
+ await more.press('ArrowDown');
+ await page.getByRole('menuitem',{name:'保存完整回答为笔记'}).click();
+ await page.getByRole('status').filter({hasText:'已保存到私人笔记'}).waitFor();
+ const saved=writes.filter(w=>w.path==='/api/v1/research-notes');
+ assert.equal(saved.length,1);
+ assert(saved[0].data.body.includes(doc.title+' [第 1 轮 · E2]：92.5 %'));
+ assert.equal(writes.filter(w=>w.path.includes('/proposals')||w.path.includes('/transition')).length,0);
+ checks.push('复制保留公式、表格、资料摘录及带来源的指标值，私人笔记保留引用轮次');
+ return answer;
+}
+async function checkSourceGroups(page) {
+ await page.setViewportSize({width:360,height:900});
+ await page.goto('http://127.0.0.1:4358/workbench?mode=deep');
+ const beforeEvidence = writes.length;
+ await checkEvidenceEntry(page);
+ const locations=page.getByRole('region',{name:'本轮引用来源'});
+ assert.equal(await locations.locator('summary').count(),1);
+ assert.match(await locations.locator('summary').innerText(),/2 处引用/);
+ const secondLocation=locations.getByRole('link',{name:'引用 2 · 第 2 页 · 操作规范'});
+ await secondLocation.press('Enter');
+ await page.getByRole('complementary',{name:'会话与资料'}).locator('.source-full-text mark:not(.query-match)').waitFor();
+ assert.equal(await page.getByRole('combobox',{name:'选择资料与引用位置'}).inputValue(),'1');
+ await page.getByRole('button',{name:'← 返回资料列表'}).click();
+ await page.waitForFunction(el=>document.activeElement===el,await secondLocation.elementHandle());
+ await page.getByRole('button',{name:'问答',exact:true}).click();
+ await checkEvidenceEntry(page);
+ assert.equal(writes.length, beforeEvidence);
+ checks.push('同一资料的两处引用合并计数，手机可打开指定位置并返回问答');
+ await noOverflow(page);
+}
+async function checkFullWorkspace(page) {
+ await page.goto('http://127.0.0.1:4358/library');await page.getByRole('button',{name:'导入资料',exact:true}).waitFor();await page.getByRole('navigation',{name:'资料类型'}).getByRole('button',{name:'论文',exact:true}).waitFor();await shot(page,'library-1600');
+ await page.locator('.knowledge-row').filter({hasText:doc.title}).getByRole('link',{name:'提问',exact:true}).click();await page.locator('#knowledge-question').waitFor();assert.match(await page.locator('#knowledge-question').inputValue(),/实验记录规范/);assert.equal(writes.filter(w=>w.path==='/api/v1/ask/stream').length,0);await page.goto('http://127.0.0.1:4358/library');await page.getByRole('button',{name:'导入资料',exact:true}).waitFor();checks.push('资料提问进入研究分析且不自动发送');
  await checkReaderResize(page);
  checks.push('紧凑桌面显示 360px 原文侧栏，缩窄后原文转入抽屉并归还焦点');
  await checkSavedCitations(page);
  checks.push('已保存的检索回答直接列出依据，一次点击可核对原文命中');
  await page.goto('http://127.0.0.1:4358/library');
- const prior=writes.length;await page.getByRole('button',{name:'知识库更多操作'}).click();await page.getByRole('menuitem',{name:'导入与批量处理'}).waitFor();assert.equal(writes.length,prior);await page.keyboard.press('Escape');await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='知识库更多操作');
+ const prior=writes.length;await page.getByRole('button',{name:'资料库更多操作'}).click();await page.getByRole('menuitem',{name:'导入与批量处理'}).waitFor();assert.equal(writes.length,prior);await page.keyboard.press('Escape');await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='资料库更多操作');
  await page.getByRole('button',{name:'导入资料',exact:true}).click();const upload=page.getByRole('dialog',{name:'上传文档'});await upload.waitFor();assert.equal(await upload.getByRole('button',{name:'加入上传队列'}).isEnabled(),false);await upload.locator('input[type=file]').setInputFiles({name:'ui-upload.txt',mimeType:'text/plain',buffer:Buffer.from('合成界面验收')});await upload.getByRole('checkbox',{name:'我已阅读并理解',exact:true}).check();const uploadDone=page.waitForResponse(r=>r.url().endsWith('/api/v1/documents')&&r.request().method()==='POST');await upload.getByRole('button',{name:'加入上传队列'}).click();await uploadDone;await upload.waitFor({state:'hidden'});assert.equal(writes.filter(w=>w.path==='/api/v1/documents').length,1);checks.push('导入使用原上传授权及后台队列');
- await page.getByRole('button',{name:'更多操作：'+doc.title}).click();await page.getByRole('menuitem',{name:'重建、解析报告与删除'}).click();const tools=page.getByRole('dialog',{name:'管理此文档'});await tools.waitFor();await tools.getByRole('button',{name:'文档操作：'+doc.title}).click();assert.ok(reads.some(path=>path.includes('/documents?limit=200&offset=200')));await page.getByRole('menuitem',{name:'删除文档'}).waitFor();await page.keyboard.press('Escape');await tools.getByRole('button',{name:'返回知识库'}).click();checks.push('旧重建/报告/删除接入条目管理，菜单可键盘关闭');
+ await page.getByRole('button',{name:'更多操作：'+doc.title}).click();
+ assert.equal(await page.getByRole('menuitem',{name:/打开资料|就此资料提问|版本记录|查看原件/}).count(),0);
+ await page.getByRole('menuitem',{name:'删除文档'}).click();
+ const confirmation=page.getByRole('dialog',{name:'删除知识库文档'});
+ await confirmation.getByRole('button',{name:'取消'}).click();
+ await page.getByRole('button',{name:'更多操作：'+doc.title}).click();
+ await page.getByRole('menuitem',{name:'文档维护'}).click();
+ const tools=page.getByRole('dialog',{name:'文档维护'});
+ await tools.getByRole('button',{name:'文档操作：'+doc.title}).click();
+ assert.ok(reads.some(path=>path.includes('/documents?limit=200&offset=200')));
+ await page.getByRole('menuitem',{name:/重建索引/}).waitFor();
+ await page.keyboard.press('Escape');await tools.getByRole('button',{name:'返回资料库'}).click();
+ checks.push('行内删除直接打开确认，解析与重建可在维护入口找到');
  await page.getByRole('textbox',{name:'搜索知识标题'}).fill('不存在的合成资料');await page.getByRole('heading',{name:'没有匹配的资料',exact:true}).waitFor();await page.getByRole('textbox',{name:'搜索知识标题'}).clear();
- await page.getByRole('button',{name:'知识库更多操作'}).click();await page.getByRole('menuitem',{name:'失败文档与重试'}).click();const failedTools=page.getByRole('dialog',{name:'导入与批量处理'});await failedTools.getByRole('button',{name:'文档操作：'+doc.title}).click();await page.getByRole('menuitem',{name:/重建索引/}).click();await failedTools.getByRole('status').filter({hasText:'重建完成'}).waitFor();assert.equal(writes.filter(w=>w.path.endsWith('/reindex')).length,1);await failedTools.getByRole('button',{name:'返回知识库'}).click();checks.push('空结果提示与失败文档重试保留');
- await page.goto('http://127.0.0.1:4358/workbench');await page.getByRole('article',{name:'回答',exact:true}).waitFor();const answer=page.getByRole('article',{name:'回答',exact:true});const toolbar=answer.getByRole('group',{name:'回答工具'});assert.deepEqual(await toolbar.getByRole('button').allTextContents(),['复制','保存笔记','更多']);assert.equal(await page.getByText('补充说明',{exact:false}).count(),0);
- const beforeMenu=writes.length;await answer.getByRole('button',{name:'回答更多操作'}).click();await page.getByRole('menuitem',{name:'回答说明'}).click();await answer.getByRole('region',{name:'回答说明',exact:true}).waitFor();assert.equal(writes.length,beforeMenu);await answer.getByRole('button',{name:'收起回答工具'}).click();
- await answer.getByRole('button',{name:'复制',exact:true}).click();await answer.getByRole('button',{name:'已复制',exact:true}).waitFor();assert.match(await page.evaluate(()=>navigator.clipboard.readText()),/保留日期/);
- await answer.getByRole('button',{name:'保存笔记',exact:true}).click();await page.getByRole('menuitem',{name:'保存完整回答'}).click();await page.getByRole('status').filter({hasText:'已保存到私人笔记'}).waitFor();assert.equal(writes.filter(w=>w.path==='/api/v1/research-notes').length,1);assert.equal(writes.filter(w=>w.path.includes('/proposals')||w.path.includes('/transition')).length,0);checks.push('回答常驻三个操作；复制、私人笔记及更多入口有效');
- await page.locator('.cite-mark').click();const reader=page.getByRole('complementary',{name:'会话与资料'});await reader.waitFor();await reader.locator('.source-full-text mark').waitFor();assert.equal(await reader.locator('.source-full-text').innerText(),body);assert.equal(await reader.locator('mark').innerText(),quote);assert.equal(await reader.getByRole('button',{name:'全文',exact:true}).count(),1);assert.equal(await reader.getByRole('combobox',{name:'选择资料与引用位置'}).inputValue(),'0');await shot(page,'reader-1600');await reader.getByRole('button',{name:/^← 返回/u}).click();await reader.getByRole('button',{name:'历史记录',exact:true}).click();
+ await page.getByRole('button',{name:'资料库更多操作'}).click();await page.getByRole('menuitem',{name:'失败文档与重试'}).click();const failedTools=page.getByRole('dialog',{name:'导入与批量处理'});await failedTools.getByRole('button',{name:'文档操作：'+doc.title}).click();await page.getByRole('menuitem',{name:/重建索引/}).click();await failedTools.getByRole('status').filter({hasText:'重建完成'}).waitFor();assert.equal(writes.filter(w=>w.path.endsWith('/reindex')).length,1);await failedTools.getByRole('button',{name:'返回资料库'}).click();checks.push('空结果提示与失败文档重试保留');
+ const answer=await checkAnswerToolbar(page);
+ await page.locator('.cite-mark').first().click();const reader=page.getByRole('complementary',{name:'会话与资料'});await reader.waitFor();await reader.locator('.source-full-text mark:not(.query-match)').waitFor();assert.equal(await reader.locator('.source-full-text').innerText(),body);assert.equal(await reader.locator('.source-full-text mark:not(.query-match)').innerText(),quote);assert.equal(await reader.getByRole('button',{name:'全文',exact:true}).count(),1);assert.equal(await reader.getByRole('combobox',{name:'选择资料与引用位置'}).inputValue(),'0');await shot(page,'reader-1600');await reader.getByRole('button',{name:/^← 返回/u}).click();await reader.getByRole('button',{name:'历史记录',exact:true}).click();
  const history=reader;await history.waitFor();await history.getByRole('button',{name:'全部历史',exact:true}).click();await history.getByRole('button',{name:'旧版本记录',exact:false}).click();await page.getByRole('button',{name:doc.title,exact:false}).click();const historical=reader;await historical.waitFor();await historical.getByText('历史版本 1 · 当前版本为 2',{exact:true}).waitFor();assert.match(await historical.locator('.source-full-text').innerText(),/完整正文终点/);await historical.getByRole('button',{name:'← 返回历史记录',exact:true}).click();checks.push('全文/高亮/旧引用版本与统一历史保留');
- for(const width of [360,768,1280,1600,1920]){await page.setViewportSize({width,height:1050});for(const path of ['/library','/drafts','/workbench']){await page.goto('http://127.0.0.1:4358'+path);await page.getByRole('heading',{level:1}).waitFor();await noOverflow(page);if(path==='/workbench')await checkResearchLayout(page,width);await shot(page,path.slice(1)+'-'+width);}if(width===360){await page.getByRole('button',{name:'展开或收起导航'}).click();const nav=page.getByRole('dialog',{name:'导航',exact:true});await nav.waitFor();await nav.getByRole('link',{name:'知识库',exact:true}).click();await page.getByRole('heading',{name:'知识库',exact:true}).waitFor();await nav.waitFor({state:'hidden'});}}
- checks.push('核心三入口五档宽度与手机导航，提问框 17px，宽屏回答与侧栏 60/40');
- await page.setViewportSize({width:1600,height:1050});await page.goto('http://127.0.0.1:4358/workbench');await answer.waitFor();const input=page.getByRole('textbox',{name:'继续分析',exact:true});await input.fill('键盘发送验收');await input.press('Shift+Enter');assert.match(await input.inputValue(),/\n/);assert.equal(writes.filter(w=>w.path==='/api/v1/ask/stream').length,0);const pending=once(events,'stream');await input.press('Enter');await pending;await page.getByRole('button',{name:'停止',exact:true}).waitFor();await page.locator('.ask-query-details summary').getByLabel('本次查询耗时').waitFor();assert.equal(await page.locator('.ask-composer-meta .ask-query-timing').count(),0);await page.getByRole('button',{name:'停止',exact:true}).click();await page.getByRole('button',{name:'继续分析',exact:true}).waitFor();assert.equal(writes.filter(w=>w.path==='/api/v1/ask/stream').length,1);checks.push('Enter发送/Shift换行/停止不重复提交');
- for(const role of ['member','mentor']){const c=await browser.newContext({viewport:{width:1280,height:980},extraHTTPHeaders:{'x-ui-role':role},reducedMotion:'reduce'});const p=await c.newPage();p.on('pageerror',e=>errors.push(e.message));await p.goto('http://127.0.0.1:4358/library');await p.getByRole('heading',{name:'知识库',exact:true}).waitFor();if(role==='member')assert.equal(await p.getByRole('button',{name:'管理端',exact:true}).count(),0);await p.getByRole('button',{name:'更多操作：'+doc.title}).click();assert.equal(await p.getByRole('menuitem',{name:'撤回知识'}).count(),0);assert.equal(await p.getByRole('menu').evaluate(e=>getComputedStyle(e).animationName),'none');await p.keyboard.press('Escape');await p.goto('http://127.0.0.1:4358/drafts?proposal=ui-proposal');await p.getByRole('heading',{name:'待审核',exact:true}).waitFor();if(role==='mentor')await p.getByRole('button',{name:'核对后发布到课题组',exact:true}).waitFor();if(role==='member')assert.equal(await p.getByRole('button',{name:'核对后发布到课题组',exact:true}).count(),0);await noOverflow(p);await c.close();}
+ for(const width of [360,768,1280,1600,1920]){await page.setViewportSize({width,height:1050});for(const path of ['/library','/drafts','/workbench']){await page.goto('http://127.0.0.1:4358'+path+(path==='/workbench'?'?mode=deep':''));await page.getByRole('heading',{level:1}).waitFor();await noOverflow(page);if(path==='/workbench')await checkResearchLayout(page,width);await shot(page,path.slice(1)+'-'+width);}if(width===360){await page.getByRole('button',{name:'展开或收起导航'}).click();const nav=page.getByRole('dialog',{name:'导航',exact:true});await nav.waitFor();await nav.getByRole('link',{name:'资料库',exact:true}).click();await page.getByRole('heading',{name:'资料库',exact:true}).waitFor();await nav.waitFor({state:'hidden'});}}
+ checks.push('核心三入口五档宽度与手机导航，提问框 17px，宽屏回答与侧栏 70/30');
+ await page.setViewportSize({width:1600,height:1050});await page.goto('http://127.0.0.1:4358/workbench?mode=deep');await answer.waitFor();const input=page.getByRole('textbox',{name:'继续分析',exact:true});await input.fill('键盘发送验收');await input.press('Shift+Enter');assert.match(await input.inputValue(),/\n/);assert.equal(writes.filter(w=>w.path==='/api/v1/ask/stream').length,0);const pending=once(events,'stream');await input.press('Enter');await pending;await page.getByRole('button',{name:'停止',exact:true}).waitFor();await page.locator('.ask-query-details summary').getByLabel('本次查询耗时').waitFor();assert.equal(await page.locator('.ask-composer-meta .ask-query-timing').count(),0);await page.getByRole('button',{name:'停止',exact:true}).click();await page.getByRole('button',{name:'继续分析',exact:true}).waitFor();assert.equal(writes.filter(w=>w.path==='/api/v1/ask/stream').length,1);checks.push('Enter发送/Shift换行/停止不重复提交');
+ for(const role of ['member','mentor']){const c=await browser.newContext({viewport:{width:1280,height:980},extraHTTPHeaders:{'x-ui-role':role},reducedMotion:'reduce'});const p=await c.newPage();p.on('pageerror',e=>errors.push(e.message));await p.goto('http://127.0.0.1:4358/library');await p.getByRole('heading',{name:'资料库',exact:true}).waitFor();if(role==='member')assert.equal(await p.getByRole('button',{name:'平台管理',exact:true}).count(),0);const menu=p.getByRole('button',{name:'更多操作：'+doc.title});
+ await p.getByRole('button',{name:doc.title,exact:true}).waitFor();
+ if(role==='mentor'){
+   await menu.click();assert.equal(await p.getByRole('menuitem',{name:'删除文档'}).count(),0);
+   await p.getByRole('menuitem',{name:'文档维护'}).waitFor();
+   assert.equal(await p.getByRole('menu').evaluate(e=>getComputedStyle(e).animationName),'none');await p.keyboard.press('Escape');
+ }else assert.equal(await menu.count(),0);
+ await c.close();}
  checks.push('成员/审核者权限与减少动效');
- await page.goto('http://127.0.0.1:4358/library');await page.getByRole('button',{name:'新建知识',exact:true}).click();await page.getByRole('menuitem',{name:'新建 FAQ',exact:true}).click();await page.getByRole('textbox',{name:'标准问',exact:true}).waitFor();assert.equal(writes.filter(w=>w.path.includes('/knowledge-jobs')||w.path.includes('/transition')).length,0);checks.push('新建知识未触发模型与自动发布');
- await page.goto('http://127.0.0.1:4358/workbench');await page.getByRole('combobox',{name:'科研主题',exact:true}).selectOption('ui-topic');await answer.waitFor();const callsBeforeHistory=writes.length;const topicHistory=page.getByRole('complementary',{name:'会话与资料'});await topicHistory.getByRole('button',{name:'当前会话',exact:true}).click();await topicHistory.getByRole('button',{name:'当前课题已保存的研究',exact:true}).click();await topicHistory.waitFor({state:'visible'});assert.equal(writes.length,callsBeforeHistory);checks.push('当前研究课题历史已迁入统一历史，读取不续跑');
- await page.setViewportSize({width:360,height:900});
- await page.goto('http://127.0.0.1:4358/workbench');
- const beforeEvidence = writes.length;
- await checkEvidenceEntry(page);
- await page.getByRole('button',{name:'问答',exact:true}).click();
- await checkEvidenceEntry(page);
- assert.equal(writes.length, beforeEvidence);
- checks.push('手机直接查看依据并转移键盘焦点，返回问答后可以再次打开');
+ await page.goto('http://127.0.0.1:4358/workbench?mode=deep&topic=ui-topic');await answer.waitFor();const callsBeforeHistory=writes.length;const topicHistory=page.getByRole('complementary',{name:'会话与资料'});await topicHistory.getByRole('button',{name:'当前会话',exact:true}).click();await topicHistory.getByRole('button',{name:'当前课题已保存的研究',exact:true}).click();await topicHistory.waitFor({state:'visible'});assert.equal(writes.length,callsBeforeHistory);checks.push('当前研究课题历史已迁入统一历史，读取不续跑');
+ await checkSourceGroups(page);
  await page.goto('http://127.0.0.1:4358/library');
- const recentTrigger = page.getByRole('button', {name:'最近消息', exact:true});
- await recentTrigger.click();
- const recentDrawer = page.getByRole('dialog', {name:'最近消息', exact:true});
- await recentDrawer.waitFor();
- assert.equal(await recentDrawer.getByRole('button', {name:'关闭最近消息'}).count(), 1);
- await page.keyboard.press('Escape');
- await recentDrawer.waitFor({state:'hidden'});
- assert.ok(await recentTrigger.evaluate(el => document.activeElement === el));
- checks.push('最近消息使用单个抽屉，Escape 关闭并返回消息按钮');
+ const topbar = page.getByRole('banner');
+ await topbar.getByRole('button', {name:'全局搜索', exact:true}).waitFor();
+ assert.equal(await topbar.getByRole('button', {name:/最近消息|最近入库|任务中心/}).count(), 0);
+ assert.equal(await topbar.getByRole('link', {name:'任务中心'}).count(), 0);
  const navTrigger=page.getByRole('button',{name:'展开或收起导航'});
  const drawer=page.getByRole('dialog',{name:'导航',exact:true});
  await navTrigger.click();
@@ -185,7 +239,7 @@ try{
  await drawer.waitFor({state:'hidden'});
  assert.ok(await navTrigger.evaluate(el=>el===document.activeElement));
  await navTrigger.click();
- await drawer.getByRole('link',{name:'知识库',exact:true}).click();
+ await drawer.getByRole('link',{name:'资料库',exact:true}).click();
  await drawer.waitFor({state:'hidden'});
  await page.getByRole('button',{name:'全局搜索',exact:true}).click();
  const palette=page.getByRole('dialog',{name:'全局搜索'});
@@ -204,8 +258,8 @@ try{
  await page.waitForURL(u=>u.pathname==='/library'&&u.searchParams.get('material')==='experience'&&u.searchParams.get('focus')==='ui-doc'&&u.hash==='#source');
  await page.goto('http://127.0.0.1:4358/missing-bookmark');
  await page.getByRole('heading',{name:'页面未找到'}).waitFor();
- await page.getByRole('link',{name:'返回工作台'}).click();
- await page.waitForURL(u=>u.pathname==='/workbench');
+ await page.getByRole('link',{name:'返回首页'}).click();
+ await page.waitForURL(u=>u.pathname==='/');
  checks.push('手机抽屉关闭与焦点归还、搜索键盘操作、旧书签及未知路径恢复');
 
  const anonymous=await browser.newContext({viewport:{width:360,height:900},extraHTTPHeaders:{'x-ui-role':'anonymous'}});
@@ -230,19 +284,19 @@ try{
  await failure.waitFor({state:'hidden'});
  await anonymous.close();
  checks.push('登录窄屏、空输入、错误提示、诊断详情与更正');
+ await page.setViewportSize({width:1600,height:1050});
  await page.goto('http://127.0.0.1:4358/library');
  await checkLibraryContrast(page);
- await page.getByRole('button',{name:'账号与设置'}).click();
- await page.getByRole('menuitem',{name:'切换为深色主题'}).click();
+ const accountSidebar=page.getByRole('complementary',{name:'主导航'});
+ await accountSidebar.getByRole('button',{name:'切换为深色主题'}).click();
  await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
  await page.evaluate(()=>Promise.all(document.getAnimations().filter(a=>a.effect?.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))));
  await noOverflow(page);
  await checkLibraryContrast(page);
  await shot(page,'library-dark-1600');
- await page.getByRole('button',{name:'账号与设置'}).click();
- await page.getByRole('menuitem',{name:'切换为浅色主题'}).click();
+ await accountSidebar.getByRole('button',{name:'切换为浅色主题'}).click();
  checks.push('明暗主题切换、资料元数据、搜索框边界和主操作文字对比度');
- await page.goto('http://127.0.0.1:4358/workbench');revoked=true;await page.locator('.cite-mark').click();await page.getByText('此证据不可读取，可能已失效或当前账号无权查看。',{exact:true}).waitFor();assert.equal(await page.locator('.source-full-text').count(),0);checks.push('撤权来源无缓存正文回退');
+ await page.goto('http://127.0.0.1:4358/workbench?mode=deep');revoked=true;await page.getByRole('article',{name:'回答',exact:true}).locator('.cite-mark').first().click();await page.getByText('此证据不可读取，可能已失效或当前账号无权查看。',{exact:true}).waitFor();assert.equal(await page.locator('.source-full-text').count(),0);checks.push('撤权来源无缓存正文回退');
  await page.setViewportSize({width:360,height:900});
  let releaseJobs;
  const slowJobs = new Promise(resolve=>{releaseJobs=resolve;});
@@ -270,12 +324,20 @@ try{
  failJobs=false;
  await tasks.getByRole('button',{name:'重新读取'}).click();
  await tasks.getByRole('link',{name:'查看进度'}).waitFor();
- await page.route('**/api/v2/knowledge-jobs/ui-older-wiki?view=summary', route=>
-   route.fulfill({json:{version:2,job:{id:'ui-older-wiki',kind:'wiki',status:'completed',progress:100,result:{proposalId:'ui-proposal'},updatedAt:time}}}));
- await page.goto('http://127.0.0.1:4358/tasks?job=ui-older-wiki');
- assert.equal(await tasks.getByRole('link',{name:'打开待审提案'}).getAttribute('href'),'/drafts?proposal=ui-proposal');
- await tasks.getByRole('link',{name:'查看最近的生成任务'}).click();
+ await tasks.getByRole('link',{name:'查看进度'}).click();
+ await page.waitForURL('**/workbench?job=ui-running');
+ await page.goBack();
  await tasks.getByRole('link',{name:'查看进度'}).waitFor();
  checks.push('任务中心区分读取中、失败和取消中；可恢复，手机无需横向滑动查看操作');
+}
+try{
+ api.listen(4359,'127.0.0.1');await once(api,'listening');web=await preview({configFile:false,root:resolve('apps/web'),build:{outDir:resolve(process.env.KP_LIBRARY_DIST??'apps/web/dist')},preview:{host:'127.0.0.1',port:4358,strictPort:true,proxy:{'/api':'http://127.0.0.1:4359'}}});
+ browser=await chromium.launch({headless:true,executablePath:process.env.KP_UI_BROWSER});const context=await browser.newContext({viewport:{width:1600,height:1050},extraHTTPHeaders:{'x-ui-role':'admin'},permissions:['clipboard-read','clipboard-write']});
+ await context.addInitScript(({response})=>{localStorage.setItem('knowpilot.ask.consent.v3','1');sessionStorage.setItem('knowpilot.ask.tab.v1',JSON.stringify({scope:'ui-admin:admin',turns:[{question:response.question,response}]}));},{response});
+ const page=await context.newPage();debugPage=page;page.on('pageerror',e=>errors.push(e.message));
+ if(process.argv.includes('--answer')){
+  await checkAnswerToolbar(page);
+  await checkSourceGroups(page);
+ }else await checkFullWorkspace(page);
  assert.deepEqual(errors,[]);const result={status:'PASS',checks,errors,externalModelCalls:0,realBusinessWrites:0,fixtureWrites:writes.map(w=>w.path)};await writeFile(resolve(output,'core-result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
 }catch(error){if(debugPage&&!debugPage.isClosed())await shot(debugPage,'failure');await writeFile(resolve(output,'failure.json'),JSON.stringify({message:error.message,checks,errors},null,2));throw error;}finally{held?.end();await browser?.close();await web?.close();api.closeAllConnections();await new Promise(r=>api.close(r));}

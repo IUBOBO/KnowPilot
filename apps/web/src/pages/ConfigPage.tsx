@@ -1,3 +1,5 @@
+import { selectedWorkspace } from '../workspace-selection.ts';
+import { LibraryModelLimits } from '../components/LibraryModelLimits.tsx';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { PageTitle } from '../components/PageTitle.tsx';
 import {
@@ -95,6 +97,7 @@ export function ConfigPage() {
       {loading && state !== null && (
         <p className="dim" style={{ fontSize: '0.75rem' }}>刷新中…</p>
       )}
+      {selectedWorkspace() && <LibraryModelLimits editable/>}
     </>
   );
 }

@@ -14,7 +14,7 @@ import { PgWorkspaceAccessStore } from '../workspaces/postgres-store.ts';
 import { revalidateWorkspaceContext } from '../workspaces/context.ts';
 import { submissionScope } from "../auth/scope.ts";
 import { requireAskScopeDocuments } from "../agent/document-scope.ts";
-import { getChunkContext } from "../documents/repo.ts";
+import { chunkSourceReadable,getChunkContext } from "../documents/repo.ts";
 import { resolveRecordEvidence } from "../agent/evidence-restore.ts";
 import type { Evidence } from "../agent/evidence.ts";
 import type { CheckpointRecordRef } from "../agent/task-store.ts";
@@ -93,7 +93,7 @@ export async function sourceValid(
       )
       .get(dep.chunkId, dep.documentId)) as
       { index_version: number } | undefined;
-    return !!row && String(row.index_version) === dep.sourceVersion;
+    return !!row && String(row.index_version) === dep.sourceVersion && await chunkSourceReadable(db,dep.documentId);
   }
   const restored = (await resolveRecordEvidence({
     db,

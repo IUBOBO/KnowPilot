@@ -43,6 +43,7 @@ export interface MeKnowledgeSummary {
 }
 
 export type HomeLibraryItem = {
+  ingestedAt?: string;
   id: string;
   title: string;
   target: 'source' | 'document';
@@ -57,7 +58,26 @@ export interface HomeLibrarySummary {
   recent: readonly HomeLibraryItem[];
 }
 
+export type MaterialReviewItem = {
+  id: string;
+  title: string;
+  createdAt: string;
+  description?: string;
+} & ({ kind: 'objection' | 'parse'; sourceId: string } | { kind: 'draft' | 'conflict' } | { kind: 'watch'; turnId: string; historyKind?: QuestionWatchItem['historyKind'] });
+
+export interface SourceObjection {
+  id: string;
+  sourceId: string;
+  revision: number;
+  reporterName: string;
+  reason: string;
+  response: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
 export interface HomeOverviewResponse {
+  reviewQueue: MaterialReviewItem[];
   askRecords: readonly AskRecord[];
   pending: MePendingSummary;
   library: HomeLibrarySummary | null;
@@ -119,4 +139,22 @@ export interface MeUsageResponse {
    * 用户没法判断它说的是"这个月"还是"全部"。
    */
   since: string | null;
+}
+
+/** Presentation of a private follow-up. Evidence fields are populated only after a fresh authorization check. */
+export interface QuestionWatchItem {
+  id: string;
+  turnId: string;
+  historyKind?: 'quick'|'analysis'|'research'|undefined;
+  question: string;
+  status: 'waiting' | 'answered';
+  read: boolean;
+  createdAt: string;
+  answeredAt?: string;
+  answer?: string;
+  sourceId?: string;
+  sourceTitle?: string;
+  revision?: number;
+  excerpt?: string;
+  locator?: {page?: number; chunkId?: string};
 }

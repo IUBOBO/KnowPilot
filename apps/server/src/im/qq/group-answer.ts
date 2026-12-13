@@ -99,16 +99,7 @@ async function modelSelection(model: string, question: string, pool: Candidate[]
 /** Only selected source text and server-built citations can enter the group message. */
 export async function shortGroupAnswer(answer: KnowledgeAnswer, question: string, model?: string, timeoutMs = 8000, request: typeof fetch = fetch): Promise<KnowledgeAnswer> {
   const first = answer.citations[0];
-  if (answer.mode === 'faq_direct' && first) {
-    const text = plain(answer.text);
-    const label = [...text].length > 240 ? '标准答案节选：' : '';
-    return {...answer, text: label + clip(text, 240) + '\n依据：' + sourceLabel(first), citations: [first]};
-  }
   if (!first) {
-    if (answer.diagnostics.includes('conditions_or_conflict')) {
-      // A clarification can contain conditions taken from a source with no citation to revalidate.
-      return {...answer, text: '资料的适用条件或版本尚未确定。请补充版本，或另起一行写「条件：…」再问。'};
-    }
     const text = answer.diagnostics.includes('index_unavailable') ? '本群资料索引暂不可用，请稍后再问。' : weakEvidence;
     return {...answer, text};
   }

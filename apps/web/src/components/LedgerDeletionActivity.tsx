@@ -6,7 +6,7 @@ import { LEDGER_DELETED_EVENT, LEDGER_RESTORED_EVENT } from '../ledger-events.ts
 
 const DELETIONS_PATH = '/api/v1/ledger-deletions';
 
-export function LedgerDeletionActivity({ canRestore, refreshKey }: { canRestore: boolean; refreshKey: string }) {
+export function LedgerDeletionActivity({ canRestore }: { canRestore: boolean }) {
   const [data, setData] = useState<ListLedgerDeletionsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -23,12 +23,14 @@ export function LedgerDeletionActivity({ canRestore, refreshKey }: { canRestore:
         });
     };
     refresh();
+    window.addEventListener('focus', refresh);
     window.addEventListener(LEDGER_DELETED_EVENT, refresh);
     return () => {
       request?.abort();
+      window.removeEventListener('focus', refresh);
       window.removeEventListener(LEDGER_DELETED_EVENT, refresh);
     };
-  }, [refreshKey]);
+  }, []);
 
   async function loadMore() {
     if (data === null || data.nextCursor === null || busy !== null) return;

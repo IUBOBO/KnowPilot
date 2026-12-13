@@ -60,7 +60,7 @@ const server = createServer(async (request, response) => {
   if(pathname==='/api/v2/chat/history'){
     const groups=[{id:'legacy:archived-run',count:1,latestId:'legacy:archived-run',title:'历史 PDF 会话',latestAt:time}];
     const rows=[...saved].reverse().map(([id,r])=>({id,question:r.question,kind:'analysis',createdAt:time,status:'completed'}));
-    return json({items:searchParams.get('view')==='groups'?groups:rows,hasMore:false});
+    return json({items:searchParams.get('view')==='groups'?groups:searchParams.has('group')?rows:[{id:'legacy:archived-run',originalId:'archived-run',kind:'legacy',question:'历史 PDF 会话',status:'completed',createdAt:time},...rows],hasMore:false});
   }
   if(pathname.startsWith('/api/v2/chat/history/')){
     const id=decodeURIComponent(pathname.split('/').at(-1));
@@ -214,8 +214,8 @@ try {
     if (new URL(route.request().url()).origin === origin) await route.continue();
     else { errors.push('Unexpected external request'); await route.abort(); }
   });
-  await page.goto(origin + '/workbench');
-  await page.getByRole('heading', { name: '智能问答' }).waitFor();
+  await page.goto(origin + '/workbench?mode=deep');
+  await page.getByRole('heading', { name: '知识检索', exact: true }).waitFor();
   const first = await ask(page, '合成查询没有找到候选');
   status(first, routing);
   status(first, { version: 1, step: runningLookup, counts: {} });
@@ -234,7 +234,7 @@ try {
   await input.fill('下一轮追问，暂未发送。');
   await sidebar.getByRole('button',{name:'全部历史',exact:true}).click();
   await sidebar.getByRole('button',{name:/历史 PDF 会话/}).click();
-  await sidebar.getByRole('button',{name:'旧版论文.pdf',exact:true}).click();
+  await sidebar.getByRole('button',{name:'[1] 旧版论文.pdf · 第 2 页',exact:true}).click();
   await sidebar.getByRole('img',{name:'PDF 第 2 页',exact:true}).waitFor();
   await verifyReadingPosition(page, sidebar);
   first.send({type:'draft_delta',text:'第二段已经接续。'});

@@ -10,7 +10,7 @@ import {preview} from 'vite';
 import {openDb} from '../../server/src/db/index.ts';
 import {createApp} from '../../server/src/app.ts';
 import {insertUser} from '../../server/src/auth/users.ts';
-import {fixtureDeps} from '../../../scripts/fixtures/growth/fixture.mjs';
+import {fixtureDeps} from './fixtures/server-deps.mjs';
 
 const {chromium} = await import(pathToFileURL(resolve(process.env.KP_UI_PLAYWRIGHT)).href);
 const tmp = await mkdtemp(join(tmpdir(),'kp-import-ui-'));

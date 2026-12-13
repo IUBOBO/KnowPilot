@@ -9,3 +9,6 @@
 .history-side-item strong { font-size:.94rem; line-height:1.5; overflow-wrap:anywhere }
 .history-side-item small,.history-side details summary { font-size:.85rem; color:var(--ink-3) }
 .history-side-detail { min-width:0; overflow-wrap:anywhere }
+
+.history-day-row h3 { margin: 14px 0 4px; font-size: .8rem; color: var(--ink-3); }
+.history-day-row .history-side-item { width: 100%; }

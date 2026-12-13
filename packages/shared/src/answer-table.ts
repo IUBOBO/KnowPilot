@@ -6,9 +6,9 @@ interface AnswerTableRow {
 }
 
 function splitTableRow(line: string, columns?: number) {
-  if (!/^\s*\|.*(?<!\\)\|\s*$/u.test(line)) return null;
-  const start = line.indexOf('|') + 1;
-  const end = line.lastIndexOf('|');
+  if (!line.includes('|')) return null;
+  const start = /^\s*\|/u.exec(line)?.[0].length ?? 0;
+  const end = /(?<!\\)\|\s*$/u.exec(line)?.index ?? line.length;
   const row = line.slice(start, end);
   const structural = row.split(/(?<!\\)\|/u);
   if (columns === undefined || structural.length === columns) {

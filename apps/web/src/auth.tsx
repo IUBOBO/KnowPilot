@@ -1,11 +1,11 @@
-import type { AuthUser, ListWorkspacesResponse, MeResponse, Permission, Role } from '@knowpilot/shared';
+import { ROLE_LABELS, type AuthUser, type ListWorkspacesResponse, type MeResponse, type Permission, type Role } from '@knowpilot/shared';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { ApiError, apiGet, apiPost, isAbort, toApiError } from './api.ts';
 import { forgetAskSession } from './ask-storage.ts';
 import { ErrorNotice } from './components/ErrorNotice.tsx';
 import { ForbiddenPage } from './pages/ForbiddenPage.tsx';
-import { rememberWorkspace, selectedWorkspace } from './workspace-selection.ts';
+import { rememberWorkspace } from './workspace-selection.ts';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'anonymous' | 'unavailable';
 
@@ -13,7 +13,6 @@ interface AuthState {
   status: AuthStatus;
   user: AuthUser | null;
   permissions: readonly Permission[];
-  workspaces: ListWorkspacesResponse['workspaces'] | null;
   startupError?: ApiError;
 }
 
@@ -24,29 +23,25 @@ interface AuthContextValue extends AuthState {
   refresh: () => Promise<void>;
 }
 
-const ANONYMOUS: AuthState = { status: 'anonymous', user: null, permissions: [], workspaces: null };
+const ANONYMOUS: AuthState = { status: 'anonymous', user: null, permissions: [] };
 const AuthContext = createContext<AuthContextValue | null>(null);
 const probe = { noAuthRedirect: true };
 
 async function readSession(signal: AbortSignal): Promise<AuthState> {
-  let workspaces: AuthState['workspaces'] = null;
-  try {
-    const data = await apiGet<ListWorkspacesResponse>('/api/v2/workspaces', signal, probe);
-    signal.throwIfAborted();
-    const previous = selectedWorkspace();
-    const current = data.workspaces.find(w => w.id === previous)
-      ?? data.workspaces.find(w => w.id === data.legacyWorkspaceId)
-      ?? data.workspaces[0];
-    rememberWorkspace(current?.id);
-    workspaces = data.workspaces;
-  } catch (error) {
-    if (isAbort(error) || (error instanceof ApiError && error.status === 401)) throw error;
-    // Keep the selected workspace on transient failures; v1-only installations still support /me.
-  }
-
   const me = await apiGet<MeResponse>('/api/v1/auth/me', signal, probe);
+  let workspaceId = me.workspaceId;
+  // Older deployments return the default ID separately.
+  if (workspaceId === undefined) {
+    try {
+      const data = await apiGet<ListWorkspacesResponse>('/api/v2/workspaces', signal, probe);
+      workspaceId = data.legacyWorkspaceId ?? data.workspaces[0]?.id;
+    } catch (error) {
+      if (isAbort(error) || (error instanceof ApiError && error.status === 401)) throw error;
+    }
+  }
   signal.throwIfAborted();
-  return { status: 'authenticated', user: me.user, permissions: me.permissions, workspaces };
+  rememberWorkspace(workspaceId ?? undefined);
+  return { status: 'authenticated', user: me.user, permissions: me.permissions };
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -125,12 +120,6 @@ export const ADMIN_ENTRY_PERMISSIONS: readonly Permission[] = [
   'patrol.manage',
   'system.config',
 ];
-
-/**
- * 角色的中文名。放在这里而不是各页面各写一份 —— 侧栏与 403 页都要显示它，
- * 两处各写一份的结果是"管理员"和"管理员（admin）"这种不一致。
- */
-const ROLE_LABELS: Record<Role, string> = { admin: '管理员', mentor: '导师', member: '成员' };
 
 export function roleLabel(role: Role): string {
   return ROLE_LABELS[role];

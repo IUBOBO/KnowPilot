@@ -8,7 +8,7 @@ const { chromium } = await import(pathToFileURL(resolve(process.env.KP_UI_PLAYWR
 const web = await preview({configFile:false,root:resolve('apps/web'),build:{outDir:resolve(process.env.KP_LIBRARY_DIST ?? 'apps/web/dist')},preview:{host:'127.0.0.1',port:0}});
 const base = web.resolvedUrls.local[0].replace(/\/$/, '');
 const sources = Array.from({length:1203}, (_, i) => ({
-  id:'source-'+i, workspaceId:'lab', kind:['document','wiki','faq'][i%3], title:'合成资料 '+i, revision:'1',
+  id:'source-'+i, workspaceId:'lab', kind:'document', material:['paper','rule','sop'][i%3], title:'合成资料 '+i, revision:'1',
   state:'published', visibility:i%2?'private':'workspace', directoryId:i%3?'folder':null, pendingRevision:null,
   indexState:'ready', grounded:true, canEdit:true, updatedAt:'2026-01-01T00:00:00Z',
 }));
@@ -76,7 +76,7 @@ try {
     await next.press('Enter');
     await page.waitForFunction(()=>document.activeElement?.closest('article')?.id==='knowledge-source-source-40');
     assert.equal(directoryReads,expectedDirReads);
-    assert.deepEqual(traffic.at(-1).query,{page:'2',limit:'40'});
+    assert.deepEqual(traffic.at(-1).query,{page:'2',limit:'40',kind:'document'});
     await page.goto(base+'/library?focus=source-1202');
     await page.locator('#knowledge-source-source-1202.focus-flash').waitFor();
     assert.equal(await page.locator('article.knowledge-row').count(),3);
@@ -85,7 +85,7 @@ try {
 
     assert.equal(traffic.at(-1).query.focus,'source-1202');
     expectedDirReads=directoryReads;
-    await page.getByRole('button',{name:/^Wiki401$/}).click();
+    await page.getByRole('button',{name:'实验室制度',exact:true}).click();
     await page.locator('.library-result-count').filter({hasText:/401 项资料.*1–40/}).waitFor();
     await page.getByLabel('可见范围').selectOption('private');
     await page.getByLabel('搜索知识标题').fill('1201');
@@ -93,8 +93,8 @@ try {
     assert.equal(await page.locator('article.knowledge-row').count(),1);
     assert.equal(traffic.at(-1).query.q,'1201');
     assert.equal(traffic.at(-1).query.visibility,'private');
-    assert.equal(traffic.at(-1).query.kind,'wiki');
-    assert.match(await page.locator('.library-kind-tabs').innerText(),/全部\s*1/);
+    assert.equal(traffic.at(-1).query.material,'rule');
+    assert.match(await page.locator('.library-kind-tabs').innerText(),/全部/);
     assert.equal(directoryReads,expectedDirReads);
     await page.getByRole('button',{name:'未分类',exact:true}).click();
     await page.getByRole('heading',{name:'没有匹配的资料'}).waitFor();
@@ -113,32 +113,24 @@ try {
     await page.locator('#knowledge-source-source-0').waitFor();
     assert(await page.getByRole('button',{name:'展开目录',exact:true}).isVisible());
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
-    const beforePicker=traffic.length;
-    await page.getByRole('button',{name:'新建知识',exact:true}).click();
-    await page.getByRole('menuitem',{name:'从资料生成 Wiki 提案'}).click();
-    const generation=page.getByRole('dialog',{name:'从资料生成 Wiki 提案'});
-    await generation.getByRole('searchbox').fill('1202');
-    await generation.getByRole('checkbox',{name:/合成资料 1202/}).waitFor();
-    assert.equal(traffic.slice(beforePicker).filter(read=>read.query.state==='published').length,3);
-    await page.keyboard.press('Escape');
     await page.setViewportSize({width:1280,height:900});
 
     await page.goto(base+'/library?page=9999');
     await page.locator('#knowledge-source-source-1202').waitFor();
     dataset=sources.slice(0,41);
-    await page.getByRole('button',{name:'刷新知识库'}).click();
+    await page.getByRole('button',{name:'刷新资料库'}).click();
     await page.waitForFunction(()=>document.querySelectorAll('.knowledge-row').length===1);
     assert.match(await page.locator('.library-result-count').innerText(),/41–41/);
     failed=true;
-    await page.getByRole('button',{name:'刷新知识库'}).click();
+    await page.getByRole('button',{name:'刷新资料库'}).click();
     await page.getByRole('alert').filter({hasText:'合成读取错误'}).waitFor();
     assert.equal(await page.locator('.kp-empty, article.knowledge-row').count(),0);
     dataset=[];failed=false;
-    await page.getByRole('button',{name:'刷新知识库'}).click();
+    await page.getByRole('button',{name:'刷新资料库'}).click();
     await page.getByRole('heading',{name:'这里还没有资料'}).waitFor();
     const oldRead={started:Promise.withResolvers(),release:Promise.withResolvers(),finished:Promise.withResolvers()};
     delayedRead=oldRead;
-    await page.getByRole('button',{name:'刷新知识库'}).click();
+    await page.getByRole('button',{name:'刷新资料库'}).click();
     await oldRead.started.promise;
     dataset=sources.slice(40,41);
     await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
@@ -148,7 +140,7 @@ try {
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     assert.equal(await page.locator('.knowledge-row').getAttribute('id'),'knowledge-source-source-40');
     assert.deepEqual(errors,[]);
-    console.log('PASS bounded transfer, keyboard paging, focus deep links, bookmarkable filters, counts, mobile layout, on-demand generation scope, end-page shrink, retry and stale-response isolation');
+    console.log('PASS bounded transfer, keyboard paging, focus deep links, bookmarkable filters, material scope, mobile layout, end-page shrink, retry and stale-response isolation');
   }
 } finally {
   await browser?.close();

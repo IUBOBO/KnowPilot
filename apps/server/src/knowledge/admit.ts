@@ -54,8 +54,8 @@ function safeFileName(title: string): string {
 export async function admitEntry(
   db: Db,
   cfg: AppConfig,
-  args: { entry: KnowledgeEntry; actor: AdmitActor; note: KnowledgeNote | null; revalidate?: () => void;
-    onPublished?: () => void },
+  args: { entry: KnowledgeEntry; actor: AdmitActor; note: KnowledgeNote | null; revalidate?: () => void | Promise<void>;
+    onPublished?: () => void | Promise<void> },
 ): Promise<AdmitResult> {
   const { entry, actor } = args;
   const title = knowledgeTitle(entry.content, entry.kind);
@@ -73,7 +73,7 @@ export async function admitEntry(
   };
   const model = embeddingModelKey(cfg);
   const candidate = args.revalidate === undefined ? undefined : await prepareDocumentUpload(cfg, upload);
-  args.revalidate?.();
+  await args.revalidate?.();
   const duplicate = candidate === undefined ? undefined : (await findByContentHash(db, candidate.contentHash, model));
   const prepared = duplicate === undefined ? candidate : undefined;
   const up = candidate === undefined ? await uploadDocument(db, cfg, upload) :
@@ -93,7 +93,7 @@ export async function admitEntry(
       documentId: up.documentId,
       note: args.note,
     }));
-    args.onPublished?.();
+    await args.onPublished?.();
   };
 
   const stagedOriginal = prepared?.stageOriginal();
@@ -112,9 +112,8 @@ export async function admitEntry(
     (await finish());
   } else if (ingest === null) {
     await withWriteTransaction(db, async () => {
-      publication.validate();
-      (await finish());
-
+      await publication.validate();
+      await finish();
     });
   } else if (ingest.chunkCount === 0) {
     throw new AppError('invalid_argument', '知识草稿没有生成可检索的内容，请修改后重试。');

@@ -16,7 +16,7 @@ export async function checkKnowledgeScheduling(db:PgDatabase,owner:Client,user:A
  const newJob=async(ws:string)=>under(ws,async()=>{
   const consent=randomUUID(),job=randomUUID();
   await db.postgres.query(`INSERT INTO model_consents(id,workspace_id,owner_id,provider,model_id,source_versions,max_requests,max_tokens,expires_at,preview,activated) VALUES($1,$2,$3,'https://fixture.invalid','mock','[]',2,24000,now()+interval '30 minutes','{}',true)`,[consent,ws,user.id]);
-  await db.postgres.query(`INSERT INTO platform_jobs(id,workspace_id,owner_id,kind,idempotency_key,input_hash,input,consent_id) VALUES($1,$2,$3,'faq',$1,$4,'{}',$5)`,[job,ws,user.id,'a'.repeat(64),consent]);return {consent,job};
+  await db.postgres.query(`INSERT INTO platform_jobs(id,workspace_id,owner_id,kind,idempotency_key,input_hash,input,consent_id) VALUES($1,$2,$3,'answer',$1,$4,'{}',$5)`,[job,ws,user.id,'a'.repeat(64),consent]);return {consent,job};
  });
  const quota=await newJob(workspace);
  const attempts=await Promise.all([0,1].map(()=>under(workspace,()=>db.postgres.query<{sequence:number|null}>('SELECT knowpilot.reserve_model_request($1,100) AS sequence',[quota.consent]))));

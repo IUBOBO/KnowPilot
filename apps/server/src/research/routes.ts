@@ -17,6 +17,8 @@ import {
   history,
   listTopics,
   now,
+  privateSessionPartition,
+  requireDurableExecution,
   runFor,
   topicFor,
 } from "./repo.ts";
@@ -39,12 +41,14 @@ export const researchPermissions: readonly RoutePermission[] = [
   ["PATCH", root + "/:topic"],
   ["GET", root + "/:topic/history"],
   ["POST", root + "/:topic/ask"],
+  ["POST", "/api/v1/research-sessions/:thread/ask"],
   ["GET", root + "/:topic/memories"],
   ["POST", root + "/:topic/memories"],
   ["PATCH", root + "/:topic/memories/:memory"],
   ["POST", root + "/:topic/compact"],
   ["GET", "/api/v1/ask-records/:runId/reviews"],
   ["GET", "/api/v1/research-runs/:run"],
+  ["POST", "/api/v1/research-runs/:run/pause"],
   ["POST", "/api/v1/research-runs/:run/resume"],
   ["POST", "/api/v1/research-runs/:run/cancel"],
 ].map(([method, path]) => ({ method: method!, path: path!, rule: "chat.use" }));
@@ -157,7 +161,7 @@ export async function registerResearchRoutes(
       ...(other?{otherActiveRun:other.id}:{}),
     });
   });
-  app.post(root + "/:topic/ask", async (c) => {
+  async function askInSession(c:Context<Env>){
     const u = (await owner(c)),
       b = await body(c);
     if (b.consentConfirmed !== true)
@@ -165,21 +169,26 @@ export async function registerResearchRoutes(
     const scope = parseAskDocumentScope(b.documentScope);
     if (b.documentScope !== undefined && !scope)
       throw new AppError("invalid_argument", "资料范围无效。");
+    const session=c.req.param('thread');
+    const thread=session??(b.historyThread===undefined?undefined:text(b.historyThread,"会话标识",36));
+    const partition=session?privateSessionPartition(db,u.id,session):c.req.param('topic')!;
     const { run } = (await admitRun(
       db,
       u,
-      c.req.param("topic")!,
+      partition,
       text(b.clientRequestId, "请求标识", 128),
       text(b.question, "问题", 8000),
-      scope,parseRagConsent(b),b.historyThread===undefined?undefined:text(b.historyThread,"会话标识",36),
+      scope,parseRagConsent(b),thread,
     ));
     if (run.status === "admitted")
       void runtime.execute(u.id, run.id).catch(() => {});
     return c.json(
-      { id: run.id, status: run.status, response: await publicResearchResponse(db, deps.config, u, run) },
+      { id: run.id, topicId:partition, status: run.status, response: await publicResearchResponse(db, deps.config, u, run) },
       202,
     );
-  });
+  }
+  app.post(root + "/:topic/ask",askInSession);
+  app.post("/api/v1/research-sessions/:thread/ask",askInSession);
   app.get("/api/v1/ask-records/:runId/reviews", async (c) => {
     const u = (await owner(c)),
       runId = c.req.param("runId")!;
@@ -237,6 +246,10 @@ export async function registerResearchRoutes(
         .all(r.id)),
     });
   });
+  app.post("/api/v1/research-runs/:run/pause", async c=>{
+    const user=await owner(c);
+    return c.json({status:await runtime.pause(user.id,c.req.param('run'))});
+  });
   app.post("/api/v1/research-runs/:run/resume", async (c) => {
     const u = (await owner(c)),
       b = await body(c),
@@ -247,6 +260,9 @@ export async function registerResearchRoutes(
       throw new AppError("invalid_argument", "任务状态已更新，请刷新后继续。", {
         httpStatus: 409,
       });
+    requireDurableExecution();
+    if (r.status==='completed'||r.status==='cancelled')
+      throw new AppError('invalid_argument','任务已结束。',{httpStatus:409});
     if (runtime.active.has(r.id))
       throw new AppError("invalid_argument", "任务已在运行。", {
         httpStatus: 409,

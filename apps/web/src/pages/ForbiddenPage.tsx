@@ -6,7 +6,7 @@ import { roleLabel, useAuth } from '../auth.tsx';
  *
  * 【为什么要明确给出"需要什么"和"你现在是什么角色"】
  *   只说"你没有权限"的话，用户唯一能做的动作是来问开发；而绝大多数
- *   情况其实是**角色给错了**（该是导师的被建成了成员）。把这两条并排写出来，
+ *   情况其实是**角色给错了**（该是导师的被建成了学生）。把这两条并排写出来，
  *   用户自己就能判断"是不是该找管理员改角色"，管理员也能一句话定位问题。
  *
  * 【为什么不自动跳回首页】自动跳转会让人以为链接坏了、或者页面在抽风。
@@ -35,8 +35,7 @@ export function ForbiddenPage({ needed }: { needed: string }) {
       <div className="card">
         <img className="forbidden-illustration" src="/empty-illustrations/no-access.svg" alt="" />
         <p style={{ margin: 0, color: 'var(--ink-3)' }}>
-          这通常不是登录出了问题（登录没问题，服务端认得你），而是角色不够。
-          需要访问的话，请联系管理员在「用户与权限」里调整你的角色。
+          如需访问，请联系管理员核对你的账号角色。
         </p>
       </div>
 

@@ -1,7 +1,8 @@
 import {randomUUID,randomBytes,createHash} from 'node:crypto';
 import {Hono} from 'hono';
 import {bodyLimit} from 'hono/body-limit';
-import {AppError,type AuthUser} from '@knowpilot/shared';
+import {AppError,isPersonalHistoryQuestion,type AuthUser} from '@knowpilot/shared';
+import {privateHistoryAnswer} from './private-history.ts';
 import {PgDatabase} from '../../db/pg-database.ts';
 import type {Db} from '../../db/index.ts';
 import type {AppConfig} from '../../config.ts';
@@ -9,6 +10,7 @@ import {knowledgeJson} from '../../knowledge/routes-v2.ts';
 import {qqCredentials,storeQqCredentials} from './credentials.ts';
 import {getQqGatewayStatus} from './gateway.ts';
 import {signQqChallenge,verifyQqEvent} from './signature.ts';
+import {currentUser} from '../../research/sources.ts';
 import {readSourceRef} from '../../retrieval/unified.ts';
 import type {KnowledgeAnswer} from '@knowpilot/shared';
 type Env={Variables:{user:AuthUser|null}};
@@ -99,13 +101,13 @@ export function qqManagement(db:Db,cfg:AppConfig){
   await pg().postgres.transaction(async client=>{
    const channel=(await client.query<{transport:QqTransportMode}>('SELECT transport FROM qq_channels WHERE id=$1 FOR UPDATE',[channelId])).rows[0];
    if(!channel)throw new AppError('not_found','渠道不存在。');
+   if(enabled&&!sourceIds.length)throw new AppError('invalid_argument','请至少选择一份可向本群公开的文档。');
    if(channel.transport==='websocket'&&enabled){
-    if(!sourceIds.length)throw new AppError('invalid_argument','请至少选择一份可向本群公开的资料。');
     const active=await client.query('SELECT 1 FROM qq_group_scopes WHERE channel_id=$1 AND enabled AND group_openid<>$2 LIMIT 1',[channelId,groupId]);
     if(active.rowCount)throw new AppError('invalid_argument','此渠道已有启用的群。请先停用原群，再授权新群。',{httpStatus:409});
    }
-   const sources=await client.query('SELECT id FROM platform_sources WHERE id=ANY($1::text[]) AND knowpilot.source_group_readable(id) AND knowpilot.source_is_grounded(id,current_revision)',[sourceIds]);
-   if(sources.rowCount!==new Set(sourceIds).size&&enabled)throw new AppError('permission_denied','白名单只能包含对整个课题组及依赖链均可见的正式知识。');
+   const sources=await client.query("SELECT id FROM platform_sources WHERE kind='document' AND id=ANY($1::text[]) AND knowpilot.source_group_readable(id) AND knowpilot.source_is_grounded(id,current_revision)",[sourceIds]);
+   if(sources.rowCount!==new Set(sourceIds).size&&enabled)throw new AppError('permission_denied','请选择已可检索且对整个课题组共享的文档。');
    // An administrator must be able to disable a group after a published source is withdrawn.
    const allowed=enabled?sourceIds:sources.rows.map(row=>row.id);
    const rows=b['expectedRevision']===0
@@ -126,8 +128,30 @@ export function qqManagement(db:Db,cfg:AppConfig){
  app.post('/qq/channels/:id/unbind',async c=>{await pg().postgres.query('UPDATE qq_bindings SET active=false,revision=revision+1 WHERE channel_id=$1',[c.req.param('id')]);return c.json({version:2,unbound:true});});
  app.get('/qq/deliveries',async c=>c.json({version:2,deliveries:await pg().postgres.query('SELECT id,status,error_code AS "errorCode",created_at AS "createdAt",updated_at AS "updatedAt" FROM qq_deliveries ORDER BY created_at DESC LIMIT 100')}));
  app.get('/qq/receipts/:id',async c=>{
-  const receipt=(await pg().postgres.query<{answer:KnowledgeAnswer;status:string}>('SELECT answer,status FROM qq_deliveries WHERE id=$1',[c.req.param('id')]))[0];if(!receipt)throw new AppError('not_found','回执不存在或不可访问，请在原课题组中查询。');
-  for(const item of receipt.answer.citations)await readSourceRef(pg(),item.source);
+  const db=pg();
+  const receipt=(await db.postgres.query<{answer:KnowledgeAnswer;status:string;audience:string;owner_id:string|null;binding_current:boolean;group_sources:string[]|null;content:string;occurred_at:string;channel_id:string;sender_id:string;binding_revision:number|null}>(`
+   SELECT d.answer,d.status,i.audience,d.owner_id,i.content,i.occurred_at,i.channel_id,i.sender_id,d.binding_revision,
+    EXISTS(SELECT 1 FROM qq_bindings b WHERE b.channel_id=d.channel_id AND b.platform_id=i.sender_id
+     AND b.owner_id=d.owner_id AND b.active AND b.revision=d.binding_revision) AS binding_current,
+    (SELECT s.source_ids FROM qq_group_scopes s WHERE s.channel_id=d.channel_id AND s.group_openid=i.target_id AND s.enabled) AS group_sources
+   FROM qq_deliveries d JOIN qq_inbox i ON i.id=d.inbox_id WHERE d.id=$1`,[c.req.param('id')]))[0];
+  const unavailable=()=>new AppError('not_found','回执不存在或不可访问，请在原课题组中查询。');
+  if(!receipt)throw unavailable();
+  if(receipt.audience==='private'&&isPersonalHistoryQuestion(receipt.content)){
+    if(!receipt.binding_current||receipt.binding_revision===null||receipt.owner_id!==db.postgres.identity()?.userId)throw unavailable();
+    const viewer=await currentUser(db,receipt.owner_id);
+    return c.json({version:2,status:receipt.status,answer:await privateHistoryAnswer(db,viewer,receipt.content,receipt.occurred_at,receipt.channel_id,receipt.sender_id,receipt.binding_revision)});
+  }
+  if(receipt.audience==='private'&&receipt.answer.citations.length&&!receipt.binding_current)throw unavailable();
+  const viewer=receipt.audience==='private'&&receipt.owner_id?await currentUser(db,receipt.owner_id):undefined;
+  for(const item of receipt.answer.citations){
+   if(receipt.audience==='group'){
+    if(!receipt.group_sources?.includes(item.source.sourceId))throw unavailable();
+    const readable=(await db.postgres.query<{ok:boolean}>('SELECT knowpilot.source_group_readable($1) AS ok',[item.source.sourceId]))[0];
+    if(!readable?.ok)throw unavailable();
+   }
+   await readSourceRef(db,item.source,true,viewer);
+  }
   return c.json({version:2,answer:receipt.answer,status:receipt.status});
  });
  return app;

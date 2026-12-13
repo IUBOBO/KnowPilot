@@ -58,7 +58,7 @@ function needsDraftReview(entry: KnowledgeEntry): boolean {
  * 【为什么导师也看不到别人的 `proposed`】草案是作者还没决定要不要的东西，
  *   摊给审核者等于替他做决定。审核者要看的是已提交的 `conflicted`（在知识审核页）。
  */
-export function KnowledgePage({embedded=false}:{embedded?:boolean}={}) {
+export function KnowledgePage({embedded=false, focus=null}:{embedded?:boolean;focus?:string|null}={}) {
   const { user, can } = useAuth();
   const toast = useToast();
 
@@ -102,14 +102,14 @@ export function KnowledgePage({embedded=false}:{embedded?:boolean}={}) {
 
   const loadList = useCallback(async (signal?: AbortSignal) => {
     try {
-      const body = await apiGet<ListKnowledgeEntriesResponse>('/api/v1/knowledge', signal);
+      const body = await apiGet<ListKnowledgeEntriesResponse>('/api/v1/knowledge' + (focus ? '?focus=' + encodeURIComponent(focus) : ''), signal);
       setItems(body.items);
       setListError(null);
     } catch (err) {
       if (isAbort(err)) return;
       setListError(toApiError(err));
     }
-  }, []);
+  }, [focus]);
 
   useEffect(() => {
     const ac = new AbortController();
@@ -326,14 +326,14 @@ export function KnowledgePage({embedded=false}:{embedded?:boolean}={}) {
 
   return (
     <>
-      <div className="page-head knowledge-page-head">
+      {!focus && <div className="page-head knowledge-page-head">
         {embedded?<h2>经验与记录</h2>:<PageTitle icon="capture">经验与记录</PageTitle>}
         <div className="knowledge-page-actions">
           <Link to="/knowledge/notes">研究笔记</Link>
           <button type="button" className="btn-primary" onClick={() => setNewDraftOpen(true)}>记一条知识</button>
         </div>
-      </div>
-      <DiscoveryPanel />
+      </div>}
+      {!focus && <DiscoveryPanel />}
       <Modal open={newDraftOpen} title="记一条知识" initialFocusTo={textRef}
         onClose={() => { if (!creating) setNewDraftOpen(false); }}>
         <form className="kb-form" onSubmit={(e) => void onCreate(e)}>
@@ -343,7 +343,7 @@ export function KnowledgePage({embedded=false}:{embedded?:boolean}={}) {
               ref={textRef}
               value={text}
               rows={4}
-              placeholder="例如：本组的 A100 只有 8 卡，超过 8 卡的训练任务要提前在群里排队。"
+              placeholder="例如：实验室的 A100 只有 8 卡，超过 8 卡的训练任务要提前在群里排队。"
               onChange={(e) => setText(e.target.value)}
             />
           </label>
@@ -373,15 +373,16 @@ export function KnowledgePage({embedded=false}:{embedded?:boolean}={}) {
 
       <section className="card knowledge-list-card" aria-label="知识条目">
         <h2>
-          {canReview ? '全部知识条目' : '我的知识条目'}
+          {focus ? '核对入库条目' : canReview ? '全部知识条目' : '我的知识条目'}
           <span className="card-actions">
+            {focus && <Link className="link-btn" to="/">返回首页</Link>}
             <button type="button" className="link-btn" onClick={() => void loadList()}>
               刷新
             </button>
           </span>
         </h2>
 
-        {items !== null && items.length > 0 && (
+        {!focus && items !== null && items.length > 0 && (
           <div className="kb-list-controls">
             <div className="tabs" role="group" aria-label="筛选知识状态">
               {([
@@ -406,7 +407,7 @@ export function KnowledgePage({embedded=false}:{embedded?:boolean}={}) {
         {items === null && listError === null && <SkeletonList rows={3} />}
         {items !== null && items.length === 0 && (
           <EmptyState icon="capture">
-            还没有知识条目。草稿生成后会出现在这里。
+            {focus ? '这条入库记录已不可用。' : '还没有知识条目。草稿生成后会出现在这里。'}
           </EmptyState>
         )}
 

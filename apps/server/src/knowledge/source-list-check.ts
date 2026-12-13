@@ -14,13 +14,13 @@ export async function checkKnowledgeSourcePages(
   await owner.query(`WITH sources AS (INSERT INTO platform_sources(id,workspace_id,kind,owner_id,title,visibility,state,directory_id,updated_at)
     SELECT id,wid,kind,$3,CASE WHEN id='page-8' THEN '分页回归 AbCX8' ELSE $4||suffix END,visibility,state,folder,'2026-01-01'::timestamptz FROM (VALUES
       ('page-1',$1::text,'document','1','workspace','published','page-folder'),
-      ('page-2',$1,'wiki','2','workspace','published','page-folder'),
+      ('page-2',$1,'document','2','workspace','published','page-folder'),
       ('page-3',$1,'document','3','workspace','published',NULL),
-      ('page-4',$1,'faq','4','private','draft',NULL),
-      ('page-5',$1,'record','5','workspace','published',NULL),
+      ('page-4',$1,'document','4','private','draft',NULL),
+      ('page-5',$1,'document','5','workspace','published',NULL),
       ('page-6',$2,'document','6','workspace','published',NULL),
-      ('page-7',$1,'wiki','7','private','deleted',NULL),
-      ('page-8',$1,'wiki','8','workspace','published',NULL)
+      ('page-7',$1,'document','7','private','deleted',NULL),
+      ('page-8',$1,'document','8','workspace','published',NULL)
     ) AS fixtures(id,wid,kind,suffix,visibility,state,folder) RETURNING id,current_revision,owner_id)
     INSERT INTO source_versions(source_id,revision,content_hash,body,author_id)
     SELECT id,current_revision,repeat('b',64),'合成正文',owner_id FROM sources`,[workspace,otherWorkspace,ownerId,title]);
@@ -34,16 +34,16 @@ export async function checkKnowledgeSourcePages(
     return data;
   }
   const first=await page();
-  assert.deepEqual(first.counts,{all:5,document:2,wiki:1,faq:1,record:1});
+  assert.deepEqual(first.counts,{all:5,document:5});
   assert.equal(first.total,5);
   assert.deepEqual(first.sources.map(s=>s.id),['page-1','page-2']);
   assert.equal((await page({focus:'page-5'})).page,3);
   assert.equal((await page({page:'9007199254740991'})).page,3);
   const combination=await page({kind:'document',directory:'page-folder',visibility:'workspace',state:'published'});
-  assert.deepEqual(combination.sources.map(s=>s.id),['page-1']);
-  assert.deepEqual(combination.counts,{all:2,document:1,wiki:1,faq:0,record:0});
-  assert.equal(combination.total,1);
-  assert.deepEqual((await page({directory:'root',kind:'document'})).sources.map(s=>s.id),['page-3']);
+  assert.deepEqual(combination.sources.map(s=>s.id),['page-1','page-2']);
+  assert.deepEqual(combination.counts,{all:2,document:2});
+  assert.equal(combination.total,2);
+  assert.deepEqual((await page({directory:'root',kind:'document'})).sources.map(s=>s.id),['page-3','page-4']);
   assert.equal((await page({visibility:'private'})).total,1);
   const peer=await page({focus:'page-4'},true);
   assert.equal(peer.counts.all,4);

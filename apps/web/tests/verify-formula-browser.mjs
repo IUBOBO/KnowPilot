@@ -51,6 +51,17 @@ const body = [
   '| $45 | 美元 [E1] |',
   '| 管道 | `a\\|b` |',
   '',
+  '面积 m^2，权重 x_i^2，精度 10^−12。CO<sub>2</sub>，Fe<sup>3+</sup>。',
+  '文件 v_2.csv、变量 sample_id、代码 `x_i^2` 以及 HTML <sup title="原文">3</sup> 保持原样。',
+  '',
+  '指标 | 值',
+  ':--- | ---:',
+  '方差 | σ_{i}^2 [E1]',
+  '',
+  '```math',
+  'a_{ij}^{2} = b_{ij}',
+  '```',
+  '',
   String.raw`无效公式 $\badcommand{x}$ 之后的文本。外链命令 $\href{https://example.invalid/}{x}$ 原样显示。`,
   '',
   '```tex',
@@ -91,6 +102,8 @@ try {
   await page.route('**/api/**', async (route) => {
     switch (new URL(route.request().url()).pathname) {
       case '/api/v1/auth/me': return route.fulfill({ json: { user, permissions: [] } });
+      case '/api/v2/index-jobs': return route.fulfill({ json: { jobs: [] } });
+      case '/api/v2/knowledge-jobs': return route.fulfill({ json: { activeCount: 0 } });
       case '/api/v1/research-notes': return route.fulfill({ json: { items: [note], nextOffset: null } });
       case '/api/v1/research-notes/formula-note': return route.fulfill({ json: note });
       default: return route.fulfill({ json: { items: [], hasMore: false } });
@@ -137,7 +150,17 @@ try {
     }
     assert(markup.every((source) => !source.includes('not_a_math_preview')));
     await answer.getByRole('listitem').filter({ hasText: '保留' }).locator('math').waitFor({ state: 'attached' });
-    await answer.getByRole('table').locator('math').waitFor({ state: 'attached' });
+    await answer.getByRole('table').first().locator('math').waitFor({ state: 'attached' });
+    const variance = answer.getByRole('row').filter({ hasText: '方差' });
+    await variance.locator('math msubsup').waitFor({ state: 'attached' });
+    assert.equal(await answer.locator('sub[data-answer-formula]').textContent(), '2');
+    assert.equal(await answer.locator('sup[data-answer-formula]').textContent(), '3+');
+    assert.equal(await answer.locator('sup[title]').count(), 0);
+    await answer.locator('[data-answer-formula="x_i^2"] math msubsup').waitFor({ state: 'attached' });
+    assert.match(await answer.locator('[data-answer-formula="10^−12"] annotation').textContent(), /\^\{-12\}/u);
+    assert(markup.some((source) => source.includes('a_{ij}^{2} = b_{ij}')));
+    assert.match(await answer.textContent(), /v_2\.csv、变量 sample_id/u);
+    assert.equal(await answer.locator('code').filter({ hasText: /^x_i\^2$/u }).count(), 1);
     const currencyRow = answer.getByRole('row').filter({ hasText: '$23' });
     assert.deepEqual(await currencyRow.getByRole('cell').allTextContents(), ['$23', '美元（$）']);
     assert.equal(await currencyRow.locator('math').count(), 0);

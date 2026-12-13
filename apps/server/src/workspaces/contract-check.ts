@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Value } from 'typebox/value';
 import {
-  AppError, KnowledgeJobReceiptV1Schema, RetrievalRequestV2Schema, RetrievalResultV2Schema,
+  AppError, RetrievalRequestV2Schema, RetrievalResultV2Schema,
   SourceRefV2Schema, WorkspaceSchema, WorkspaceMembershipSchema, negotiatePlatformProtocol,
   type AuthUser, type SourceRefV2, type WorkspaceMembership, type RetrievalResponseV1,
   type RetrievalRequestV2, type RetrievalHitV2, type RetrievalResultV2,
@@ -84,16 +84,6 @@ test('results: service failure cannot be serialized as a successful empty result
   const success: RetrievalResultV2 = { ...result, state: 'ok', actualStrategy: 'hybrid', hits: [hit], diagnostics: [] };
   assert(Value.Check(RetrievalResultV2Schema, success));
   assert.equal(Value.Check(RetrievalResultV2Schema, { ...result, state: 'ok', actualStrategy: 'hybrid', hits: [], diagnostics: [] }), false);
-});
-
-test('generation receipts: accepted/completed jobs do not publish formal knowledge', () => {
-  const job = { version: 1, id: 'job-1', requestId: 'request-1', kind: 'faq_generation', revision: 1 };
-  assert(Value.Check(KnowledgeJobReceiptV1Schema, { ...job, status: 'queued', progress: 0, retryable: false }));
-  const completed = { ...job, status: 'completed', progress: 100, retryable: false, proposalId: 'proposal-1' };
-  assert(Value.Check(KnowledgeJobReceiptV1Schema, completed));
-  assert.equal(Value.Check(KnowledgeJobReceiptV1Schema, { ...completed, published: true }), false);
-  assert.equal(Value.Check(KnowledgeJobReceiptV1Schema, { ...completed, status: 'published' }), false);
-  assert.equal(Value.Check(KnowledgeJobReceiptV1Schema, { ...job, status: 'completed', progress: 100, retryable: false }), false);
 });
 
 test('membership: roles differ by workspace; global admin never grants membership', async () => {

@@ -1297,19 +1297,20 @@ export async function updateSubmissionStatus(
   note: string | null,
   now: string,
   actor: { userId: string; canWriteAll: boolean },
+  expectedRevision?:number,
 ): Promise<Submission | null> {
   const before = (await getSubmission(db, id));
   if (before === null) return null;
 
   if (!(await canWriteThisRow(db, id, actor))) return null;
 
+  const revision=expectedRevision??before.revision;
+  if(revision!==before.revision)throw new AppError('invalid_argument','稿件已更新，请重新核对。',{httpStatus:409});
   await withWriteTransaction(db, async () => {
-    (await db.prepare('UPDATE submissions SET status = ?, status_since = ?, updated_at = ? WHERE id = ?').run(
-      nextStatus,
-      statusSince,
-      now,
-      id,
-    ));
+    const updated=await db.prepare('UPDATE submissions SET status = ?, status_since = ?, updated_at = ? WHERE id = ? AND revision = ? AND deleted_at IS NULL').run(
+      nextStatus,statusSince,now,id,revision,
+    );
+    if(updated.changes!==1)throw new AppError('invalid_argument','稿件已更新，请重新核对。',{httpStatus:409});
     // 当前轮次与主表同步。status_since 是“实际进入该状态的日期”，
     // updated_at 仍是写入时刻 —— 两者不能互相冒充。
     (await db.prepare(

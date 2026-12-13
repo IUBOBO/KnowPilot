@@ -97,10 +97,13 @@ try{
   const supported=papers.filter((p,i)=>cites.some((c:any)=>c.source?.sourceId===uploads[i].document.id&&JSON.stringify(c).includes(p.quote))&&comparison.answer.answer.includes(p.quote)).length;
   result.quotes={supported,expected:2,citations:cites.length};record('comparison_and_original_support',supported===2);
   const note=await json(base+'/memories','POST',{kind:'constraint',text:'仅限白天的录像。',confirmed:true});
-  const draft=await json('/api/v2/proposals','POST',{kind:'wiki',title:'白天录像比较草稿',body:comparison.answer.answer,dependencies:await Promise.all(uploads.map(async r=>{
-    const {source}=await json('/api/v2/sources/'+r.document.id);return {sourceId:source.id,revision:source.revision,contentHash:source.contentHash};
-  }))});
-  record('draft',draft.proposal.state==='draft');
+  const method=await json('/api/v2/sources/'+uploads[0].document.id+'/methods','POST',{
+    revision:1,title:'白天录像比较方法',steps:'在相同的光照条件下对照录像并核对准确率。',quote:papers[0]!.quote,
+  });
+  const methodJob=await worker.claim();
+  assert.equal(methodJob?.source_id,method.sourceId);await worker.process(methodJob!);
+  const savedMethod=await json('/api/v2/sources/'+method.sourceId);
+  record('private_method_with_source',savedMethod.source.state==='published'&&savedMethod.source.body.includes(papers[0]!.quote));
   const yesterday=new Date(Date.now()-86400000).toISOString();
   await e.owner.query('UPDATE research_runs SET started_at=$1 WHERE id=$2',[yesterday,comparison.runId]);
   await (await researchRuntime(deps)).shutdown();cookie=await session();
@@ -110,17 +113,13 @@ try{
   mode='continue';prompts.length=0;
   await ask('继续研究，复述适用范围。');
   record('condition_correction_context',changed.revision===note.revision+1&&prompts.some(p=>p.includes('仅限白天的固定机位。')));
-  const submitted=await json('/api/v2/proposals/'+draft.proposal.id+'/transition','POST',{action:'submit',expectedRevision:draft.proposal.revision});
-  const publication=await json('/api/v2/proposals/'+draft.proposal.id+'/transition','POST',{action:'publish-workspace',expectedRevision:submitted.proposal.revision});
-  const publishJob=await worker.claim();assert.equal(publishJob?.job_id,publication.index.jobId);await worker.process(publishJob!);
-  record('review_publish',(await json('/api/v2/sources/'+publication.index.sourceId)).source.state==='published');
   await json('/api/v2/sources/'+uploads[0].document.id+'/withdraw','POST',{expectedRevision:1});
   const mem=await json(base+'/memories'),history=await json(base+'/history');
   record('withdrawn_memory_and_history',![mem,history].some(v=>JSON.stringify(v).includes(papers[0]!.quote)));
   mode='post-withdraw';prompts.length=0;
   await ask('继续核对剩余资料。');
   record('withdrawn_model_context',prompts.length>0&&!prompts.some(p=>p.includes(papers[0]!.quote)));
-  Object.assign(result,{workspace:e.workspace,user:e.user.id,topic:topic.id,run:comparison.runId,sourceIds:uploads.map(r=>r.document.id),publishedId:publication.index.sourceId,folder:e.folder});
+  Object.assign(result,{workspace:e.workspace,user:e.user.id,topic:topic.id,run:comparison.runId,sourceIds:uploads.map(r=>r.document.id),methodId:method.sourceId,folder:e.folder});
 } catch(error){result.error=String(error);console.error(error);process.exitCode=1;}
 finally{
   await stopIngest?.();await (await researchRuntime(deps)).shutdown();await e.close();

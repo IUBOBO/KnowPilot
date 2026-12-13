@@ -9,7 +9,7 @@ import { preview } from 'vite';
 import { openDb } from '../../server/src/db/index.ts';
 import { createApp } from '../../server/src/app.ts';
 import { createSession, SESSION_COOKIE } from '../../server/src/auth/session.ts';
-import { fixtureDeps } from '../../../scripts/fixtures/growth/fixture.mjs';
+import { fixtureDeps } from './fixtures/server-deps.mjs';
 
 const root = await mkdtemp(join(tmpdir(),'kp-review-workflows-'));
 const shots = process.env.KP_REVIEW_SHOTS ?? join(root,'screenshots');
@@ -121,10 +121,11 @@ try {
   let requests=0;
   const jobs=()=>up.waitForResponse(r=>r.url().endsWith('/api/v1/document-ingest-jobs'));
   up.on('request',r=>{if(r.url().endsWith('/api/v1/document-ingest-jobs'))requests++;});
-  await Promise.all([jobs(),up.goto('/')]);
+  await up.goto('/');
   const taskCenter=up.getByRole('link',{name:'任务中心',exact:true});
   await taskCenter.waitFor();
   const initial=requests;
+  assert.equal(initial,0);
   await up.clock.runFor(25000);
   assert.equal(requests,initial);
   await Promise.all([jobs(),taskCenter.click()]);
@@ -136,14 +137,15 @@ try {
   const second=await up.context().newPage();
   const res=await second.request.post('/api/v1/documents',{multipart:{material:'paper',consentConfirmed:'true',file:{name:'跨标签上传.txt',mimeType:'text/plain',buffer:Buffer.from('合成上传内容')}}});
   assert(res.ok(),await res.text());
-  await Promise.all([jobs(),up.evaluate(()=>window.dispatchEvent(new Event('focus')))]);
-  await taskCenter.click();
+  await up.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  assert.equal(requests,opened);
+  await Promise.all([jobs(),taskCenter.click()]);
   await up.getByText('跨标签上传.txt',{exact:true}).first().waitFor();
   const active=requests;
   await Promise.all([jobs(),up.clock.runFor(2000)]);
   assert(requests>active);
   await up.screenshot({path:join(shots,'upload-resume.png')});
-  console.log('PASS zero idle requests over 25 seconds (panel open/closed); second-tab upload discovered on focus; active polling resumed');
+  console.log('PASS zero idle requests over 25 seconds (panel open/closed); second-tab upload discovered when opening tasks; active polling resumed');
   assert.deepEqual(problems,[]);
   console.log('Screenshots:',shots);
 } finally {

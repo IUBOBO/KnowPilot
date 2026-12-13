@@ -5,28 +5,50 @@ import type {AuthUser,KnowledgeAnswer} from '@knowpilot/shared';
 import type {PgDatabase} from '../db/pg-database.ts';
 import type {AppConfig} from '../config.ts';
 import {asWorkspaceUser} from '../db/application.ts';
-import {importBrowserHistory,linkChatGeneration,listChatHistory,readableAnswer,readChatHistory,resolveChat} from './service.ts';
+import {branchContext,relatedChatHistory,importBrowserHistory,linkChatGeneration,listChatHistory,readableAnswer,readChatHistory,resolveChat} from './service.ts';
 
-/** Uses only the isolated migration fixture and existing synthetic FAQ/model receipt. */
-export async function checkChatHistory(db:PgDatabase,owner:Client,cfg:AppConfig,user:AuthUser,workspace:string,faqId:string,answerJob:string){
+/** Uses only the isolated migration fixture and existing synthetic document/model receipt. */
+export async function checkChatHistory(db:PgDatabase,owner:Client,cfg:AppConfig,user:AuthUser,workspace:string,documentId:string,answerJob:string){
  const under=<T>(f:()=>Promise<T>)=>asWorkspaceUser(db,user,workspace,f);
- const input={requestId:randomUUID(),query:'合成样品如何保存？',sourceIds:[faqId],conditions:['样品已审批']};
- const first=await under(()=>resolveChat(db,cfg,input));assert.equal(first.answer.mode,'faq_direct');
+ const input={requestId:randomUUID(),query:'合成内容',sourceIds:[documentId],conditions:['样品已审批']};
+ const first=await under(()=>resolveChat(db,cfg,input));assert.equal(first.answer.mode,'evidence_only');
  assert.deepEqual(await under(()=>resolveChat(db,cfg,input)),first);
  await assert.rejects(under(()=>resolveChat(db,cfg,{...input,query:'篡改问题'})));
  await assert.rejects(under(()=>resolveChat(db,cfg,{...input,requestId:randomUUID(),threadId:'someone-else'})));
  const second=await under(()=>resolveChat(db,cfg,{...input,requestId:randomUUID(),threadId:first.threadId}));assert.equal(second.threadId,first.threadId);assert.notEqual(second.turnId,first.turnId);
+ const askBranch=(parentTurnId:string,query:string,requestId=randomUUID())=>under(()=>resolveChat(db,cfg,{...input,threadId:first.threadId,parentTurnId,query,requestId}));
+ const branchKey=randomUUID();
+ const branch=await askBranch(first.turnId,'分支甲：校准过程',branchKey);
+ await assert.rejects(askBranch(second.turnId,'分支甲：校准过程',branchKey),/请求标识/);
+ const sibling=await askBranch(first.turnId,'分支乙：归档文件');
+ const child=await askBranch(branch.turnId,'继续解释这些步骤');
+ const context=await under(()=>branchContext(db,first.threadId,child.turnId,'那一步如何执行？',user));
+ assert.match(context.query,/分支甲/u);
+ assert.doesNotMatch(context.query,/分支乙/u);
+ assert.match(context.query,/合成内容/u);
+ const storedParent=await under(()=>db.postgres.query('SELECT parent_turn_id FROM chat_turns WHERE id=$1',[sibling.turnId]));
+ assert.equal(storedParent[0]?.['parent_turn_id'],first.turnId);
+ const separate=await under(()=>resolveChat(db,cfg,{...input,requestId:randomUUID()}));
+ await assert.rejects(under(()=>resolveChat(db,cfg,{...input,requestId:randomUUID(),parentTurnId:first.turnId,threadId:separate.threadId})),/记录/);
+ const inFuture=await under(()=>listChatHistory(db,30,0,'分支',null,'3000-01-01T00:00:00.000Z'));
+ assert.deepEqual(inFuture.items,[]);
+ const related=await under(()=>relatedChatHistory(db,cfg,user,'quick:'+first.turnId));
+ assert.ok(related.items.some(item=>item.reason.startsWith('同一来源 ·')));
+ assert.ok(related.items.every(item=>item.id!=='quick:'+first.turnId));
+ assert.ok(related.items.length<=3);
  const restored=await under(()=>readChatHistory(db,cfg,user,'quick:'+first.turnId));assert.ok('answer' in restored);assert.deepEqual(restored.answer,first.answer);assert.deepEqual('conditions' in restored?restored.conditions:[],input.conditions);
  const peer={...user,id:'check-member',username:'check-member',role:'member' as const};
  assert.equal((await asWorkspaceUser(db,peer,workspace,()=>listChatHistory(db,100,0,''))).items.some(i=>i.originalId===first.turnId),false);
  await assert.rejects(asWorkspaceUser(db,peer,workspace,()=>readChatHistory(db,cfg,peer,'quick:'+first.turnId)));
+ await assert.rejects(asWorkspaceUser(db,peer,workspace,()=>resolveChat(db,cfg,{...input,requestId:randomUUID(),parentTurnId:first.turnId,threadId:first.threadId})));
+
  await asWorkspaceUser(db,peer,workspace,()=>importBrowserHistory(db,{quick:{question:'成员独立历史',answer:first.answer}}));
  const peerId=(await asWorkspaceUser(db,peer,workspace,()=>listChatHistory(db,10,0,'成员独立历史'))).items[0]!.id;
- await owner.query('INSERT INTO source_versions(source_id,revision,content_hash,body,metadata,author_id) SELECT source_id,2,content_hash,body,metadata,author_id FROM source_versions WHERE source_id=$1 AND revision=1',[faqId]);
- await owner.query('UPDATE platform_sources SET current_revision=2 WHERE id=$1',[faqId]);
+ await owner.query('INSERT INTO source_versions(source_id,revision,content_hash,body,metadata,author_id) SELECT source_id,2,content_hash,body,metadata,author_id FROM source_versions WHERE source_id=$1 AND revision=1',[documentId]);
+ await owner.query('UPDATE platform_sources SET current_revision=2 WHERE id=$1',[documentId]);
  const old=await under(()=>readableAnswer(db,first.answer,true));assert.equal(old.text,first.answer.text);assert.ok(old.diagnostics.includes('historical_version'));
- await owner.query('UPDATE platform_sources SET current_revision=1 WHERE id=$1',[faqId]);
- await owner.query('DELETE FROM source_versions WHERE source_id=$1 AND revision=2',[faqId]);
+ await owner.query('UPDATE platform_sources SET current_revision=1 WHERE id=$1',[documentId]);
+ await owner.query('DELETE FROM source_versions WHERE source_id=$1 AND revision=2',[documentId]);
  for(const table of ['chat_threads','chat_turns','chat_browser_archives'])assert.equal((await db.postgres.query('SELECT id FROM '+table)).length,0);
  const forged={...first.answer,citations:first.answer.citations.map(c=>({...c,title:'不可信的本机标题'}))};
  const imported=await under(()=>importBrowserHistory(db,{quick:{question:'本机归档问题',answer:forged}}));assert.equal(imported.imported,1);
@@ -40,10 +62,12 @@ export async function checkChatHistory(db:PgDatabase,owner:Client,cfg:AppConfig,
  const modelHistory=await under(()=>readChatHistory(db,cfg,user,'quick:'+linked.turnId));assert.equal('answer' in modelHistory?modelHistory.answer?.mode:undefined,'rag');
  assert.equal((await under(()=>listChatHistory(db,100,0,''))).items.some(i=>i.kind==='generation'&&i.originalId===answerJob),false,'Linked generation appears once');
  assert.deepEqual(await under(()=>linkChatGeneration(db,first.turnId,answerJob)),linked,'An existing link retains its actual thread');
- await owner.query("UPDATE platform_sources SET state='withdrawn' WHERE id=$1",[faqId]);
+ await owner.query("UPDATE platform_sources SET state='withdrawn' WHERE id=$1",[documentId]);
  assert.deepEqual((await under(()=>readableAnswer(db,first.answer))).diagnostics,['source_changed']);
+ const afterRevocation=await under(()=>relatedChatHistory(db,cfg,user,'quick:'+first.turnId));
+ assert.ok(afterRevocation.items.every(item=>!item.reason.startsWith('同一来源 ·')));
  const denied=await asWorkspaceUser(db,peer,workspace,()=>readChatHistory(db,cfg,peer,peerId));assert.ok('answer' in denied);assert.deepEqual(denied.answer?.diagnostics,['source_changed']);
- await owner.query("UPDATE platform_sources SET state='published' WHERE id=$1",[faqId]);
+ await owner.query("UPDATE platform_sources SET state='published' WHERE id=$1",[documentId]);
  await under(()=>db.postgres.query(`INSERT INTO chat_turns(id,thread_id,workspace_id,owner_id,request_key,question,status) SELECT 'page-'||n,$1,$2,$3,'page-'||n,'分页合成问题','failed' FROM generate_series(1,1005) n`,[first.threadId,workspace,user.id]));
  const tail=await under(()=>listChatHistory(db,100,1000,'分页合成问题'));assert.equal(tail.items.length,5);assert.equal(tail.hasMore,false);
  console.log('PASS: chat server persistence/replay, same-thread continuation, owner RLS, host citation metadata, import idempotency, model receipt linking, revoked-source redaction, 1005-row pagination; zero external calls.');

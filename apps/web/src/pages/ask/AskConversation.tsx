@@ -36,6 +36,8 @@ export function AskComposer({
         <label className="field">
           <span className="composer-prompt">{isFollowUp ? '继续分析' : '你想查找或分析什么？'}</span>
           <textarea
+            id="knowledge-question"
+            maxLength={8000}
             ref={questionInputRef}
             rows={isFollowUp?1:3}
             value={question}

@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {AppError,type AskResponse} from '@knowpilot/shared';
 import type {PgDatabase} from '../db/pg-database.ts';
 import {withWriteTransaction} from '../db/index.ts';
+import {trackResearchGap} from './question-watches.ts';
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function ownedThread(db:PgDatabase,thread:string,question:string,topic:string|null){
@@ -33,13 +34,16 @@ export async function beginAnalysisTurn(db:PgDatabase,thread:string,question:str
 }
 export async function finishAnalysisTurn(db:PgDatabase,id:string,response:AskResponse|null,runId?:string,cancelled=false){
   const state=response?(response.delivery.status==='verified'?'completed':response.delivery.status):cancelled?'cancelled':'failed';
-  await db.postgres.query(`UPDATE chat_turns SET status=$2,updated_at=now(),
+  await withWriteTransaction(db,async()=>{
+    await db.postgres.query(`UPDATE chat_turns SET status=$2,updated_at=now(),
     answer=answer || jsonb_build_object('response',$3::jsonb,'state',$4::text,'runId',$5::text,
       'earlierRuns',CASE WHEN answer->>'runId' IS NOT NULL AND answer->>'runId' IS DISTINCT FROM $5::text
         THEN coalesce(answer->'earlierRuns','[]'::jsonb)||jsonb_build_array(answer->>'runId')
         ELSE coalesce(answer->'earlierRuns','[]'::jsonb) END)
     WHERE id=$1 AND answer->>'format'='analysis-v1'`,
     [id,response?'completed':'failed',response?JSON.stringify(response):null,state,response?.runId??runId??null]);
+    if(response)await trackResearchGap(db,id,response);
+  });
 }
 export async function finishResumedAnalysis(db:PgDatabase,taskId:string,response:AskResponse){
   const existing=await db.postgres.query<{id:string}>(`SELECT id FROM chat_turns WHERE answer->>'format'='analysis-v1' AND answer->'response'->'delivery'->>'taskId'=$1 LIMIT 1`,[taskId]);

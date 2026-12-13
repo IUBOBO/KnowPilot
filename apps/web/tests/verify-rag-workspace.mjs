@@ -56,7 +56,7 @@ try{
  await openParsePreview();
  await dialog.getByRole('button',{name:'章节与结构',exact:true}).waitFor();
  await page.setViewportSize({width:1600,height:1000});await dialog.getByRole('button',{name:'确认建立新版本索引',exact:true}).click();await dialog.getByText('新版本已启用',{exact:true}).waitFor();await dialog.getByRole('button',{name:'关闭',exact:true}).click();assert.equal(cancelCalls,0,'closing a window never cancels a task');
- await page.goto(base+'/workbench');await page.getByRole('heading',{name:'智能问答',exact:true}).waitFor();await page.getByRole('checkbox',{name:'我已阅读并理解',exact:true}).click();const question=page.getByRole('textbox',{name:'你想查找或分析什么？',exact:true});await question.fill('合成提问');await question.press('Shift+Enter');assert.equal(askBody,undefined);await question.type('请分析适用条件');await question.press('Enter');
+ await page.goto(base+'/workbench?mode=deep');await page.getByRole('heading',{name:'智能问答',exact:true}).waitFor();await page.getByRole('checkbox',{name:'我已阅读并理解',exact:true}).click();const question=page.getByRole('textbox',{name:'你想查找或分析什么？',exact:true});await question.fill('合成提问');await question.press('Shift+Enter');assert.equal(askBody,undefined);await question.type('请分析适用条件');await question.press('Enter');
  const timing=page.getByLabel('本次查询耗时',{exact:true});await timing.getByText('已用时', {exact:false}).waitFor();
  const clockValue=await timing.innerText();await page.waitForFunction(previous=>document.querySelector('[aria-label="本次查询耗时"]').innerText!==previous,clockValue);
  const assertTimingPosition=async()=>{

@@ -13,8 +13,16 @@ const sources = Array.from({ length: 511 }, (_, i) => ({
 }));
 const answer = { version: 2, mode: 'evidence_only', text: '合成答复', diagnostics: [],
   citations: [{ source: { sourceId: 'source-510', kind: 'document', revision: '1', locator: {page:1}, workspaceId:'lab', contentHash:'a'.repeat(64) }, title: '合成资料 510', excerpt: '摘录' }] };
-const writes = [], offsets = [], errors = [];
-let failSecondPage = true, previewGate, browser, page;
+const writes = [], errors = [], historySearches=[];
+const question = '投稿前要准备哪些材料？';
+const previewAnswer = {...answer, text:'投稿材料需要核对。', citations:[510,407].map(n => ({
+  ...answer.citations[0], title:sources[n].title, source:{...answer.citations[0].source,sourceId:sources[n].id},
+  excerpt:'摘录 '+n,
+}))};
+const turns = [];
+const older = {id:'quick:archive',originalId:'archive',threadId:'archive-thread',kind:'quick',question:'之前的制度检索',
+  status:'completed',createdAt:'2026-01-01T00:00:00Z',answer:previewAnswer};
+let browser,page,revoked=false;
 try {
   browser = await chromium.launch({ headless: true, executablePath: process.env.KP_UI_CHROME });
   page = await browser.newPage();
@@ -26,91 +34,80 @@ try {
     if (req.method() !== 'GET') writes.push({path, body: req.postDataJSON()});
     if (path === '/api/v1/auth/me') return send({user: {id:'tester',displayName:'验收',role:'member'}, permissions:['chat.use']});
     if (path === '/api/v2/workspaces') return send({workspaces:[{id:'lab',name:'实验室',role:'member'}],legacyWorkspaceId:'lab'});
-    if (path === '/api/v2/sources') {
-      const offset = Number(url.searchParams.get('offset') ?? 0);
-      offsets.push(offset);
-      if (offset && failSecondPage) return route.fulfill({status:503,json:{error:{code:'upstream_unavailable',title:'暂不可用',message:'分页暂不可用'}}});
-      return send({sources:sources.slice(offset, offset + Number(url.searchParams.get('limit'))), total:sources.length});
+    if(path==='/api/v2/chat/preferences')return send({historyDays:null});
+    if(path.endsWith('/related'))return send({items:[{...older,reason:'同一来源 · 合成资料 510'}]});
+    if (path === '/api/v2/chat/history') {
+      historySearches.push(Object.fromEntries(url.searchParams));
+      if(url.searchParams.get('view')==='groups')return send({items:[{id:'thread:'+older.threadId,title:older.question,kind:'quick',count:1,latestAt:older.createdAt,latestId:older.id}],hasMore:false});
+      const group=url.searchParams.get('group'),q=url.searchParams.get('q')??'';
+      return send({items:[older,...turns].filter(turn=>(!group||'thread:'+turn.threadId===group)&&turn.question.includes(q)).toReversed(),hasMore:false});
     }
-    if (path === '/api/v2/chat/resolve') return send({answer,threadId:'thread',turnId:'turn'});
-    if (path === '/api/v2/generation/preview') {
-      if (previewGate) await previewGate.promise;
-      return send({consentId:'fixture',destination:'合成目标',modelId:'合成模型',sources:[],
-        maxRequests:2,maxTokens:24000,notice:'仅测试预览'});
+    if (path.startsWith('/api/v2/chat/history/')) {
+      const id=decodeURIComponent(path.slice('/api/v2/chat/history/'.length));
+      if(req.method()==='DELETE'){
+        const at=turns.findIndex(row=>row.id===id);assert(at>=0);turns.splice(at,1);return send({ok:true});
+      }
+      const turn=[older,...turns].find(row=>row.id===id);
+      if(revoked)return route.fulfill({status:403,json:{error:{code:'permission_denied',title:'无权限',message:'记录不可读',retryable:false}}});
+      return send({...turn,turnId:turn.originalId,sourceIds:turn===older?['source-407']:null,conditions:[]});
     }
+    if (path === '/api/v2/sources/read') return send({});
+    const source = sources.find(s => path === '/api/v2/sources/'+s.id);
+    if (source) return send({source:{...source, revision:1,currentRevision:1,metadata:{},
+      body:'投稿材料原文。摘录 '+source.id.slice('source-'.length)+'。'}});
+    if (path.endsWith('/dependencies')) return send({sources:[]});
+    if (path.endsWith('/versions')) return send({versions:[]});
+    if(path==='/api/v1/ask/stream')return route.fulfill({contentType:'text/event-stream',body:'data: '+JSON.stringify({type:'failed',error:{error:{code:'upstream_unavailable',title:'测试结束',message:'已结束测试调用',retryable:false}}})+'\n\n'});
     return send({items:[],jobs:[],feedback:null});
   });
 
-  function openPinned(ids) {
-    const url = new URL('workbench',web.resolvedUrls.local[0]);
-    for (const id of ids) url.searchParams.append('source', id);
-    url.searchParams.set('q', '合成问题');
-    return page.goto(url.href);
-  }
-  const start = page.getByRole('button',{name:'开始分析',exact:true});
-  const settings = page.locator('details.chat-scope-menu > summary');
-  const query = page.getByRole('searchbox',{name:'筛选资料标题'});
-  await openPinned(['source-510','source-510','removed']);
-  await settings.click();
-  const retry = page.getByRole('button',{name:'重新加载资料'});
-  await retry.waitFor();
-  assert.ok(await start.isDisabled());
-  failSecondPage = false;
-  await retry.click();
-  await page.getByRole('button',{name:'移除不可用资料'}).click();
-  await query.fill('合成资料 510');
-  assert.ok(await page.getByRole('checkbox',{name:/合成资料 510/}).isChecked());
-  assert.deepEqual(offsets,[0,500,0,500]);
-  await settings.click();
-  await start.click();
-  const dialog = page.getByRole('dialog',{name:'确认模型回答范围'});
-  await dialog.getByText('合成模型',{exact:true}).waitFor();
-  assert.deepEqual(writes.map(x=>[x.path,x.body.sourceIds]),[
-    ['/api/v2/chat/resolve',['source-510']],['/api/v2/generation/preview',['source-510']]]);
-  await dialog.getByRole('button',{name:'重新选源'}).click();
-  await dialog.getByRole('textbox',{name:'研究问题'}).fill('已核对的问题');
-  previewGate = Promise.withResolvers();
-  await dialog.getByRole('button',{name:'查看授权范围'}).click();
-  await dialog.getByRole('status').waitFor();
-  assert.equal(await dialog.getByRole('textbox',{name:'研究问题'}).isVisible(),false);
-  assert.equal(await dialog.getByRole('checkbox').count(),0);
-  previewGate.resolve();
-  await dialog.getByText('合成模型',{exact:true}).waitFor();
-  assert.equal(writes.at(-1).body.question,'已核对的问题');
+  const origin=web.resolvedUrls.local[0];
+  const url=path=>new URL(path,origin).href;
+  turns.push({...older,id:'quick:active',originalId:'active',threadId:'active-thread',question});
+  await page.goto(url('workbench?turn=active'));
+  const answerArea=page.getByRole('article',{name:'本轮回答'});
+  await answerArea.getByTitle('合成资料 407',{exact:true}).click();
+  const sidebar=page.getByRole('complementary',{name:'会话与资料'});
+  await sidebar.locator('.source-full-text mark').filter({hasText:'摘录 407'}).waitFor();
+  await sidebar.getByRole('button',{name:'返回当前会话',exact:true}).click();
+  assert.equal(await page.locator('#knowledge-question:visible').count(),0);
+  await answerArea.getByRole('link',{name:'从这轮继续研究'}).click();
+  const composer=page.locator('#knowledge-question');
+  await composer.waitFor();await page.waitForURL(u=>!u.searchParams.has('new'));
+  await page.getByRole('checkbox',{name:'我已阅读并理解',exact:true}).click();
+  await composer.fill('为什么需要这些材料？');await composer.press('Enter');
+  await page.getByText('已结束测试调用',{exact:true}).waitFor();
+  const first=writes.find(w=>w.path==='/api/v1/ask/stream');
+  assert.deepEqual(first.body.history,[{question,answer:previewAnswer.text}]);
+  assert.equal(first.body.documentScope,undefined);
+  assert.equal(writes.some(w=>w.path==='/api/v2/chat/resolve'),false);
 
-  const ids = sources.slice(0,101).map(s=>s.id);
-  await openPinned(ids);
-  await settings.click();
-  await page.getByText('请减少到 100 份以内再提问。').waitFor();
-  assert.ok(await start.isDisabled());
-  await query.fill('合成资料 100');
-  await page.getByRole('checkbox',{name:/合成资料 100/}).uncheck();
-  await query.fill('合成资料 510');
-  assert.ok(await page.getByRole('checkbox',{name:/合成资料 510/}).isDisabled());
-  await settings.click();
-  await start.click();
-  await dialog.getByText('合成模型',{exact:true}).waitFor();
-  assert.deepEqual(writes.at(-1).body.sourceIds,ids.slice(0,100));
-  await dialog.getByRole('button',{name:'重新选源'}).click();
-  await dialog.getByRole('searchbox').fill('合成资料 510');
-  assert.ok(await dialog.getByRole('checkbox',{name:/合成资料 510/}).isDisabled());
-
-  await openPinned(['source-510']);
-  await settings.click();
-  await page.getByRole('radio',{name:'全部可访问的正式资料'}).check();
-  await settings.click();
-  await start.click();
-  await dialog.getByText('合成模型',{exact:true}).waitFor();
-  const lastResolve = writes.filter(w=>w.path.endsWith('/resolve')).at(-1);
-  assert.equal('sourceIds' in lastResolve.body,false);
-  assert.equal(writes.some(w=>w.path.endsWith('/confirm')),false);
+  await page.goto(url('workbench?new=1&fromTurn=active'));
+  await composer.waitFor();await page.waitForURL(u=>!u.searchParams.has('new'));
+  revoked=true;await composer.fill('再查这些材料');await composer.press('Enter');
+  await page.getByText('记录不可读',{exact:true}).first().waitFor();
+  assert.equal(writes.filter(w=>w.path==='/api/v1/ask/stream').length,1,'revoked historical content cannot be sent');
+  revoked=false;
+  await composer.fill('我上周问过哪些投稿问题？');await composer.press('Enter');
+  const history=page.getByRole('region',{name:'历史会话'});
+  await history.getByRole('textbox',{name:'搜索历史问题'}).waitFor();
+  await history.getByRole('button',{name:new RegExp(question)}).first().click();
+  assert(historySearches.some(filter=>filter.q==='投稿'&&filter.from&&filter.until));
+  await history.getByRole('button',{name:'相关问题',exact:true}).click();
+  await history.getByRole('button',{name:/之前的制度检索.*同一来源/u}).click();
+  await history.getByRole('heading',{name:older.question}).waitFor();
+  await page.goto(url('workbench?turn=active'));await answerArea.waitFor();
+  await sidebar.getByRole('button',{name:new RegExp(question)}).first().click();
+  await sidebar.getByRole('button',{name:'删除这轮记录'}).click();
+  assert.equal(turns.length,1);await sidebar.getByRole('button',{name:'确认删除'}).click();
+  await page.waitForURL(u=>u.searchParams.get('mode')==='history'&&!u.searchParams.has('turn'));
+  assert.equal(turns.length,0);
   assert.deepEqual(errors,[]);
-  console.log('PASS 511 sources, retry, duplicate and unavailable deep links, full scope, 100-item resolve and preview limits, pending preview, zero confirmations.');
+  console.log('PASS private legacy turn, highlighted source, consented deep follow-up, revocation, local historical lookup, related questions and confirmed deletion.');
 } catch (error) {
   console.error({writes: writes.map(x=>x.path), errors, visible: await page?.locator('body').innerText({timeout:1500}).catch(()=>undefined)});
   throw error;
 } finally {
-  previewGate?.resolve();
   await browser?.close();
   await web.close();
 }

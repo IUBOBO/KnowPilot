@@ -1,4 +1,5 @@
 import {Link} from 'react-router-dom';
+import {CitationDisclosure} from '../evidence/CitationDisclosure.tsx';
 import {RECORD_TYPE_LABELS,type AskHistoryRecord,type AskRecordSource} from '@knowpilot/shared';
 import {CNY_RATE_NOTE,formatCnyFromUsd} from '../../currency.ts';
 import {fmtDateTime,formatAnswerQueryTimes} from '../../format.ts';
@@ -19,10 +20,10 @@ export function AskItem({ record, preview,showQuestion=true,onSource }: { record
       )}
       <p className="ask-meta" title={CNY_RATE_NOTE}>费用估算 <strong>{formatCnyFromUsd(record.usage.costUsd)}</strong></p>
       <div className="ask-history-sources">
-        <span className="dim">引用来源</span>
+        {(sources?.length??0)<2 && <span className="dim">引用来源</span>}
         {sources === null ? <span className="dim">未记录</span> : sources.length === 0
           ? <span className="dim">暂无可显示的引用</span>
-          : <SourceList sources={sources} onSource={onSource}/>}
+          : <CitationDisclosure count={sources.length}><SourceList sources={sources} onSource={onSource}/></CitationDisclosure>}
       </div>
       {record.otherSources?.length > 0 && (
         <details className="ask-history-more">
@@ -51,7 +52,7 @@ function SourceList({ sources,onSource }: { sources: readonly AskRecordSource[];
           'M-THESIS': `/theses?focus=${id}`,
           'M-PERSON': `/people?q=${title}&focus=${id}`,
         }[source.type];
-        const label = source.type === 'wiki' ? 'Wiki' : source.type === 'faq' ? 'FAQ' : source.type === 'document' ? '知识库文档' : RECORD_TYPE_LABELS[source.type];
+        const label = source.type === 'wiki'||source.type === 'faq' ? '归档资料' : source.type === 'document' ? '文档' : RECORD_TYPE_LABELS[source.type];
         return (
           <li key={`${source.type}:${source.id}`}>
             <Link to={source.source ? `/library?read=${encodeURIComponent(source.source.sourceId)}&revision=${encodeURIComponent(source.source.revision)}` : url} title={`${label} · ${source.title}`}

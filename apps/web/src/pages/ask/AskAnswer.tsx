@@ -1,4 +1,4 @@
-import {ActionMenu,Button,IconButton,UiIcon} from '../../components/ui/controls.tsx';
+import {Button,IconButton,UiIcon} from '../../components/ui/controls.tsx';
 import type { EvidenceReaderSources } from '../../components/evidence/evidence-reader.ts';
 import { answerEvidenceSources } from '../../components/evidence/evidence-reader.ts';
 import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
@@ -13,7 +13,7 @@ import { ConfirmDialog } from '../../components/ConfirmDialog.tsx';
 import { ErrorNotice } from '../../components/ErrorNotice.tsx';
 import { formatCnyFromUsd } from '../../currency.ts';
 import { FinalAnswerBody } from './AnswerMarkdown.tsx';
-import { AskNoteActions } from './AskNoteActions.tsx';
+import { answerMarkdown, AskNoteActions } from './AskNoteActions.tsx';
 import { answerNoteSections } from './answer-note-sections.ts';
 import type {NoteDraft} from './AskNoteActions.tsx';
 import { renderAnswerCitations, type CitationOpenContext } from './AnswerSources.tsx';
@@ -50,35 +50,32 @@ export function AskAnswer({
  onOpenEvidence,documentSearchLink,onReviewSources,onNoteSaved,onAppendToRecord,
 }:AskAnswerProps){
  const sources=onOpenEvidence===undefined?{}:{citationOpen:{runId:result.runId,onOpenEvidence}};
- const [panel,setPanel]=useState<'review'|'notes'|'feedback'|null>(null);const [copied,setCopied]=useState(false);const [copyError,setCopyError]=useState('');const body=useRef<HTMLDivElement>(null);
+ const [panel,setPanel]=useState<'review'|'notes'|'feedback'|null>(null);const [copied,setCopied]=useState(false);const [copyError,setCopyError]=useState('');
  const menuTrigger = useRef<HTMLButtonElement>(null);
  useEffect(()=>{setPanel(null);setCopied(false);setCopyError('');},[result.runId]);
  useEffect(()=>{if(!copied)return;const timer=setTimeout(()=>setCopied(false),2000);return()=>clearTimeout(timer);},[copied]);
- async function copy(){try{await navigator.clipboard.writeText(body.current?.innerText??result.answer.answer);setCopied(true);setCopyError('');}catch{setCopyError('复制失败，请选择正文后复制。');}}
+ async function copy(){try{await navigator.clipboard.writeText(answerMarkdown(result));setCopied(true);setCopyError('');}catch{setCopyError('复制失败，请选择正文后复制。');}}
  const headings={review:'核对回答依据',notes:'回答说明',feedback:'评价回答'};
  const closePanel=()=>{setPanel(null);menuTrigger.current?.focus();};
  return <article className="card ask-answer-article" aria-label="回答">
   {result.followUpRewrite?.changed&&<p className="ask-context-rewrite">本次追问：{result.followUpRewrite.rewritten}</p>}
-  <div ref={body} className="ask-note-content"><FinalAnswerBody text={result.answer.answer} byId={byId} {...sources}/>{blocks??(result.answer.blocks!==undefined&&<Suspense fallback={null}><AnswerBlocks response={result} {...(onOpenEvidence?{onOpenEvidence}:{})} {...(documentSearchLink?{documentSearchLink}:{})}/></Suspense>)}</div>
+  <div className="ask-note-content"><FinalAnswerBody text={result.answer.answer} byId={byId} {...sources}/>{blocks??(result.answer.blocks!==undefined&&<Suspense fallback={null}><AnswerBlocks response={result} {...(onOpenEvidence?{onOpenEvidence}:{})} {...(documentSearchLink?{documentSearchLink}:{})}/></Suspense>)}</div>
   {(stopMessages[result.delivery.stopReason] || result.delivery.status==='interrupted')&&<p className="ask-answer-note" role="status">
     {stopMessages[result.delivery.stopReason]??'查询中断。'} 已取得 {result.delivery.evidenceCount} 条证据。
     {result.delivery.resumeAvailable===true&&'可以从已保存的位置继续检索。'}
   </p>}
   {result.delivery.status==='partial'&&result.answer.verification.counts.contradicted>0&&<p className="ask-answer-note">部分说法与资料不一致，请结合来源核对。</p>}
   {result.answer.conflicts.length>0&&<div className="answer-important-note" role="note"><strong>资料存在冲突</strong><ul>{result.answer.conflicts.map((text,index)=><li key={index}>{text}</li>)}</ul></div>}
-  {result.answer.evidenceGaps.length>0&&<div className="answer-important-note" role="note"><strong>依据不足</strong><p>{result.answer.evidenceGaps.join('；')}</p></div>}
-  {sourceCount > 0 && <button type="button" className="answer-source-link" ref={sourceButtonRef}
-    onClick={onOpenSources}>
-    查看依据（{sourceCount}）<UiIcon name="right" size={14}/>
-  </button>}
   <div className="answer-actionbar" role="group" aria-label="回答工具">
-   <Button onClick={()=>void copy()}><UiIcon name={copied?'check':'copy'}/>{copied?'已复制':'复制'}</Button>
-   <AskNoteActions key={'note-'+result.runId} result={result} {...(onNoteSaved?{onSaved:onNoteSaved}:{})} {...(onAppendToRecord?{onAppendToRecord}:{})}/>
-   <ActionMenu buttonRef={menuTrigger} ariaLabel="回答更多操作" items={[
+   {sourceCount > 0 && <Button className="answer-source-link" variant="ghost" ref={sourceButtonRef} onClick={onOpenSources}>
+     引用来源（{sourceCount} 份）<UiIcon name="right" size={14}/>
+   </Button>}
+   <Button variant="ghost" onClick={()=>void copy()}><UiIcon name={copied?'check':'copy'}/>{copied?'已复制':'复制'}</Button>
+   <AskNoteActions key={result.runId} result={result} menuRef={menuTrigger}
+    {...(onNoteSaved?{onSaved:onNoteSaved}:{})} {...(onAppendToRecord?{onAppendToRecord}:{})} actions={[
     ...(result.answer.citations.length>0?[{label:'核对回答依据',onSelect:()=>setPanel('review')}]:[]),
-    {label:'回答说明',disabled:answerNoteSections(result.answer).length===0,onSelect:()=>setPanel('notes')},
+    ...(answerNoteSections(result.answer).length?[{label:'回答说明',onSelect:()=>setPanel('notes')}]:[]),
     {label:'评价回答',onSelect:()=>setPanel('feedback')},
-
    ]}/>
   </div>
   {copyError&&<p role="alert" className="kp-error">{copyError}</p>}
@@ -253,7 +250,7 @@ function AnswerEvidenceReview({ response, consent, pageActive, byId, citationOpe
               <li key={index}>
                 <strong>{claim.statement}</strong>{' '}
                 <span className={`pill ${{ supported: 'ok', insufficient: 'warn', contradicted: 'err' }[claim.verdict]}`}>
-                  {{ supported: '原文支持', insufficient: '依据不足', contradicted: '与原文冲突' }[claim.verdict]}
+                  {{ supported: '原文支持', insufficient: '待核对', contradicted: '与原文冲突' }[claim.verdict]}
                 </span>
                 <p>{claim.reason}</p>
                 {claim.evidence.map((source, sourceIndex) => (
@@ -419,19 +416,7 @@ function AnswerFeedbackBar({ runId }: { runId: string }) {
   );
 }
 
-/** 回答的几个"附带说明"区块。没有内容就整块不显示，不留空标题。 */
-/**
- * 回答的附带说明（依据缺口 / 边界 / 注意事项 / 矛盾）。
- *
- * 【2026-10-17：四个独立提示框合并成一个折叠区】（「界面整理-new」§六.2）
- *   原先它们各自是一块 `.notice` 灰框，一次回答下面叠三四个 ——
- *   读完正文之后还要再滚过三屏"注意事项"，而其中多数时候只有一两条。
- *   合并之后：**一行摘要**常驻（带总条数），点开才展开明细。
- *
- * 【为什么"矛盾"默认展开】它是四类里唯一**可能改变结论**的一类：
- *   「资料之间互相矛盾」意味着正文里那个结论有一个同样有出处的反例，
- *   用户不点开就永远不知道。其余三类是"完备性说明"，收着更合适。
- */
+/** Public answer notes are shared with the note exporter. Conflicts stay open for review. */
 export function AnswerNotes({ answer }: { answer: Answer }) {
   const blocks = answerNoteSections(answer);
   if (blocks.length === 0) return null;

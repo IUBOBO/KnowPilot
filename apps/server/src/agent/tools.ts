@@ -102,7 +102,7 @@ const SubmitAnswerParams = Type.Object({
   })),
   answer: Type.String({
     description:
-      '给用户看的中文正文。事实性结论后面必须跟 [E1] 这样的证据号，编号只能来自检索工具返回的内容。',
+      '给用户看的中文正文。事实性结论后面必须跟 [E1] 这样的证据号，编号只能来自检索工具返回的内容。只简述直接影响回答的未确认事项，检索词、零命中清单及工具日志留在内部。',
   }),
   quotes: Type.Array(
     Type.Object({
@@ -112,12 +112,12 @@ const SubmitAnswerParams = Type.Object({
       quote: Type.String({
         description:
           '从该证据原文里逐字复制的支撑片段（至少 8 个字，不含空白；允许空白差异，不允许改字或拼接）。' +
-          '文档、Wiki 和 FAQ 文本证据都需要；台账、数据集、分区记录由服务端填内容，不必提供。',
+          '文档原文证据都需要；台账、数据集、分区记录由服务端填内容，不必提供。',
       }),
     }),
     {
       description:
-        '逐条引用摘录。正文里每引用一条文档、Wiki 或 FAQ 文本证据，这里就要有一条对应的 evidence_id + quote；' +
+        '逐条引用摘录。正文里每引用一条文档原文证据，这里就要有一条对应的 evidence_id + quote；' +
         '没有对应摘录的文档引用会被服务端剔除。确实没有引用时传空数组。',
     },
   ),
@@ -260,7 +260,7 @@ export function createRetrieveTool(deps: RetrieveToolDeps): AgentTool<typeof Ret
     name: RETRIEVE_TOOL,
     label: '检索实验室资料',
     description:
-      '同时检索实验室 FAQ、Wiki 和原始文档，综合分析适用条件和冲突。返回带证据号（[E1]、[E2]…）的原文片段。' +
+      '检索可访问的实验室资料，综合分析适用条件和冲突。返回带证据号（[E1]、[E2]…）的原文片段。' +
       '回答里的每个事实性结论都必须引用这里返回的证据号。',
     parameters: RetrieveParams,
     execute: async (_toolCallId, params, signal): Promise<AgentToolResult<RetrieveDetails>> => {

@@ -379,7 +379,7 @@ export function renderEvidenceForModel(ev: Evidence, window?: EvidenceWindow): s
       : `原文 ${view.originalChars} 字 · 全文可见（0–${view.originalChars}）`;
 
   if (ev.kind === 'knowledge') {
-    const label = { document: '原始文档', wiki: 'Wiki 章节', faq: 'FAQ 标准问答', record: '业务记录' }[ev.source.kind];
+    const label = { document: '原始文档', wiki: '历史资料', faq: '历史资料', record: '业务记录' }[ev.source.kind];
     return wrapEvidence(ev.id, `[${ev.id}] 【${label}】《${ev.title}》\n来源版本 ${ev.source.revision} · ${range}\n` +
       `同源分组 ${JSON.stringify(ev.originRootIds)}（同一来源的派生知识不算独立佐证）\n${ev.bundle?.warnings?.length?ev.bundle.warnings.join('\n')+'\n':''}${view.text}`);
   }

@@ -104,7 +104,7 @@ export function PeoplePage() {
             </span>
             <h1>人员主档</h1>
           </div>
-          <p className="lead">登录成员可查看人员姓名、学号、课题组和状态。</p>
+          <p className="lead">可查看人员姓名、学号、年级和在册状态。</p>
         </div>
         <div className="page-head-actions">
           <button type="button" className="link-btn" onClick={() => void load()}>
@@ -152,7 +152,7 @@ export function PeoplePage() {
         )}
 
         {error !== null && <ErrorNotice error={error} onRetry={() => void load()} />}
-        {state === null && error === null && <SkeletonTable rows={4} cols={canManage ? 7 : 5} />}
+        {state === null && error === null && <SkeletonTable rows={4} cols={canManage ? 6 : 4} />}
 
         {state !== null && state.items.length === 0 && (
           <EmptyState
@@ -166,7 +166,7 @@ export function PeoplePage() {
             }
           >
             {q.trim() === ''
-              ? '还没有人员记录。管理员可以把课题组人员录入进来。'
+              ? '还没有人员记录。管理员可以新建人员档案。'
               : `没有找到匹配「${q.trim()}」的人员。`}
           </EmptyState>
         )}
@@ -180,7 +180,6 @@ export function PeoplePage() {
                   <th style={{ width: 180 }}>姓名</th>
                   <th style={{ width: 95 }}>年级 ↑</th>
                   <th style={{ width: 150 }}>学号</th>
-                  <th>课题组</th>
                   <th style={{ width: 100 }}>状态</th>
                   {canManage && <th style={{ width: 180 }}>登录账号</th>}
                   {canManage && <th style={{ width: 90 }}>操作</th>}
@@ -201,7 +200,6 @@ export function PeoplePage() {
                     <td className="mono">
                       {p.studentNoVisible ? p.studentNo ?? '—' : <span className="dim">受限</span>}
                     </td>
-                    <td>{p.groupId === null ? <span className="dim">—</span> : <span className="person-group">{p.groupId}</span>}</td>
                     <td>
                       <span className={p.status === 'active' ? 'pill ok' : 'pill'}>
                         {PERSON_STATUS_LABELS[p.status]}
@@ -283,7 +281,6 @@ function PersonModal({
       return;
     }
     const studentNo = String(data.get('studentNo') ?? '').trim();
-    const groupId = String(data.get('groupId') ?? '').trim();
     const status = String(data.get('status') ?? 'active') as PersonStatus;
     const userId = String(data.get('userId') ?? '').trim();
     const note = String(data.get('note') ?? '').trim();
@@ -296,7 +293,6 @@ function PersonModal({
         const res = await apiPost<CreatePersonResponse>('/api/v1/people', {
           name,
           ...(studentNo !== '' ? { studentNo } : {}),
-          ...(groupId !== '' ? { groupId } : {}),
           status,
           ...(userId !== '' ? { userId } : {}),
           ...(note !== '' ? { note } : {}),
@@ -309,7 +305,6 @@ function PersonModal({
             name,
             // 空串 = 清空（服务端把空串归一成 null）。
             studentNo: studentNo === '' ? null : studentNo,
-            groupId: groupId === '' ? null : groupId,
             status,
             userId: userId === '' ? null : userId,
             note: note === '' ? null : note,
@@ -357,10 +352,6 @@ function PersonModal({
             defaultValue={person?.studentNo ?? ''}
             placeholder="按原样保存，保留前导零"
           />
-        </label>
-        <label className="field">
-          <span>课题组（可留空）</span>
-          <input name="groupId" type="text" defaultValue={person?.groupId ?? ''} />
         </label>
         <label className="field">
           <span>状态</span>

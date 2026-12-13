@@ -140,6 +140,10 @@ const PATHS: Record<string, ReactNode> = {
   ),
 
   // ── 管理端 ──────────────────────────────────────────────
+  robot: <><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 7V4M8 12v1m8-1v1m-6 3h4"/><circle cx="12" cy="3" r="1"/></>,
+  moon: <path d="M20.5 14a8.5 8.5 0 0 1-10.6-10.6 8.7 8.7 0 1 0 10.6 10.6Z"/>,
+  sun: <><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></>,
+  logout: <path d="M10 4H5v16h5m-1-8h12m-5-5 5 5-5 5"/>,
   admin: (
     <>
       <rect x="3.5" y="3.5" width="7" height="7" rx="1.5" />

@@ -93,7 +93,7 @@ export function openDb(dbPath: string): { db: DatabaseSync; migration: MigrateRe
  * 执行迁移。事务保证：要么这条迁移整个生效，要么完全没发生。
  * 中途失败不会留下"改了一半的表"。
  */
-export function migrate(db: DatabaseSync): MigrateResult {
+export function migrate(db: DatabaseSync, throughVersion = MIGRATIONS.at(-1)!.version): MigrateResult {
   db.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version    INTEGER PRIMARY KEY,
@@ -130,7 +130,7 @@ export function migrate(db: DatabaseSync): MigrateResult {
     }
   }
 
-  const pending = MIGRATIONS.filter((m) => !appliedVersions.has(m.version)).sort(
+  const pending = MIGRATIONS.filter((m) => !appliedVersions.has(m.version) && m.version <= throughVersion).sort(
     (a, b) => a.version - b.version,
   );
 
@@ -140,7 +140,7 @@ export function migrate(db: DatabaseSync): MigrateResult {
     applied.push(`v${m.version}:${m.name}`);
   }
 
-  const toVersion = MIGRATIONS.reduce((max, m) => Math.max(max, m.version), fromVersion);
+  const toVersion = pending.reduce((max, m) => Math.max(max, m.version), fromVersion);
   return { fromVersion, toVersion, applied };
 }
 

@@ -9,7 +9,7 @@ import {
 import { loadConfig } from "../config.ts";
 import { openDb } from "../db/index.ts";
 import { createLabModels } from "../agent/models.ts";
-import { createTopic, admitRun, runFor } from "./repo.ts";
+import { createTopic, admitRun, listTopics, privateSessionPartition, runFor } from "./repo.ts";
 import { ResearchRuntime } from "./runtime.ts";
 import { AppError, ROLE_PERMISSIONS, segmentForIndex, type AuthUser } from "@knowpilot/shared";
 import { authorizeTool, retryRead } from "../agent/tool-access.ts";
@@ -87,6 +87,15 @@ try {
     ),
   );
   const topic = (await createTopic(db, owner.id, "A 论文比较"));
+  const thread=crypto.randomUUID(),otherThread=crypto.randomUUID();
+  const partition=privateSessionPartition(db,owner.id,thread);
+  assert.notEqual(partition,privateSessionPartition(db,"other",thread));
+  assert.notEqual(partition,privateSessionPartition(db,owner.id,otherThread));
+  const admitSession=()=>admitRun(db,owner,partition,"one-session-request","逐份核对归档材料",undefined,{},thread);
+  const firstSessionRun=await admitSession();
+  assert.equal((await admitSession()).run.id,firstSessionRun.run.id);
+  await assert.rejects(admitRun(db,owner,partition,"wrong-thread","继续核对",undefined,{},otherThread));
+  assert(!(await listTopics(db,owner.id)).some(row=>row.id===partition));
   const m = (await remember(db, owner.id, topic.id, "object", {
     text: "论文 A 使用 SYNTH202601",
     aliases: ["A"],

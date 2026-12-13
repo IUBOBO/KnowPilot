@@ -275,6 +275,18 @@ try {
     "explicit cancel does not become resumable",
   );
   await assert.rejects(hanging.execute(owner.id, cancelRun.id, true));
+  const pauseTopic = await createTopic(db, owner.id, 'explicit pause');
+  const pauseRun = (await admitRun(db,owner,pauseTopic.id,'pause','分步整理现有资料')).run;
+  let markRunning!: () => void;
+  const startedPauseTest = new Promise<void>(resolve => { markRunning = resolve; });
+  const slow = new ResearchRuntime({...deps, models:mockResearchModels({hang:true,onCall:markRunning})});
+  const interrupted = assert.rejects(slow.execute(owner.id,pauseRun.id));
+  await startedPauseTest;
+  assert.equal(await slow.pause(owner.id,pauseRun.id),'paused');
+  await interrupted;
+  await assert.rejects(slow.execute(owner.id,pauseRun.id));
+  await runtime.execute(owner.id,pauseRun.id,true);
+  check((await runFor(db,owner.id,pauseRun.id)).status==='completed','explicit pause preserves checkpoint and requires explicit resume');
   const memory = (await remember(db, owner.id, topic.id, "object", {
     text: "论文 A 条件为低温",
     aliases: ["论文 A"],
@@ -535,7 +547,7 @@ try {
   const upgraded = openDb(legacyPath);
   check(
     upgraded.migration.fromVersion === 60 &&
-      upgraded.migration.toVersion === 61 &&
+      upgraded.migration.toVersion === MIGRATIONS.at(-1)!.version &&
       !!(await upgraded.db.prepare("SELECT 1 FROM users WHERE id='legacy'").get()),
     "real v60 schema migrates once without replacing users",
   );

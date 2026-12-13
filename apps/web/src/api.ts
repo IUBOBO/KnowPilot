@@ -9,7 +9,7 @@
  *      需要在这里合成为一个和业务错误同形状的对象，页面才不用写两套分支。
  */
 import type { ApiErrorBody, AskStreamEvent, ErrorCode } from '@knowpilot/shared';
-import {workspaceHeaders,workspaceSignal} from './workspace-selection.ts';
+import {workspaceHeaders} from './workspace-selection.ts';
 
 /** 带结构化错误体的异常。页面捕获它就能直接渲染后端给的标题与建议。 */
 export class ApiError extends Error {
@@ -83,19 +83,18 @@ function redirectToLogin(): void {
   window.location.assign(`/login?next=${encodeURIComponent(next)}`);
 }
 
-/** Apply workspace identity and cancellation to all authenticated transports. */
+/** Apply protocol negotiation to authenticated requests. */
 async function workspaceFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  const signal = workspaceSignal(init.signal);
+  const signal = init.signal;
   try {
     return await fetch(path, {
       credentials: 'include',
       ...init,
       cache: path.startsWith('/api/v2/') ? 'no-store' : init.cache ?? 'default',
       headers: { ...Object.fromEntries(new Headers(init.headers)), ...workspaceHeaders(path) },
-      signal,
     });
   } catch (error) {
-    signal.throwIfAborted();
+    signal?.throwIfAborted();
     if (isAbort(error)) throw error;
     throw synthetic('upstream_unavailable', '无法连接后端', '请检查网络连接，并确认服务正在运行。', true);
   }
@@ -153,9 +152,8 @@ export function apiPostForm<T>(path: string, form: FormData, signal?: AbortSigna
 }
 
 export function apiUploadForm<T>(
-  path: string, form: FormData, callerSignal: AbortSignal, onProgress: (percent: number) => void,
+  path: string, form: FormData, signal: AbortSignal, onProgress: (percent: number) => void,
 ): Promise<T> {
-  const signal = workspaceSignal(callerSignal);
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
       reject(new DOMException('已取消上传', 'AbortError'));
@@ -302,6 +300,20 @@ export async function apiPostSse(
   });
   if (!res.ok) decodeResponse(await res.text(), res.status, res.headers.get('x-request-id'));
 
+  let terminal = false;
+  await readSseFrames(res, (value) => {
+    if (!isAskStreamEvent(value)) return;
+    if (['verified_final', 'partial', 'interrupted', 'failed'].includes(value.type)) terminal = true;
+    onEvent(value);
+  });
+  if (!terminal) throw incompleteStream();
+}
+
+function incompleteStream() {
+  return synthetic('upstream_unavailable', '连接中断', '本轮查询在完成前中断，请重试。', true);
+}
+
+async function readSseFrames(res: Response, onEvent: (event: unknown) => boolean | void): Promise<void> {
   if (res.body === null) {
     throw synthetic('internal', '流式响应没有响应体', '浏览器或代理把响应体丢掉了。', false);
   }
@@ -311,19 +323,6 @@ export async function apiPostSse(
   // 中文一个字 3 字节，正好被切在中间时，不这么设就会解出乱码。
   const decoder = new TextDecoder();
   let buffer = '';
-  let terminal = false;
-
-  const handle = (event: AskStreamEvent): void => {
-    if (
-      event.type === 'verified_final' ||
-      event.type === 'partial' ||
-      event.type === 'interrupted' ||
-      event.type === 'failed'
-    ) {
-      terminal = true;
-    }
-    onEvent(event);
-  };
 
   try {
     for (;;) {
@@ -337,23 +336,21 @@ export async function apiPostSse(
       while (sep !== -1) {
         // 只处理完整的帧。最后剩下的半帧留在 buffer 里等下一个 chunk ——
         // 拿半截 JSON 去 parse 必然抛，而那个"错误"只是网络把它切成了两半。
-        parseSseFrame(buffer.slice(0, sep), handle);
+        if (parseSseFrame(buffer.slice(0, sep), onEvent)) {
+          await reader.cancel().catch(()=>{});
+          return;
+        }
         buffer = buffer.slice(sep + 2);
         sep = buffer.indexOf('\n\n');
       }
     }
+  } catch (error) {
+    await reader.cancel().catch(()=>{});
+    throw error;
   } finally {
     reader.releaseLock();
   }
 
-  if (!terminal) {
-    throw synthetic(
-      'upstream_unavailable',
-      '连接中断',
-      '回答还没输出完连接就断了。半截回答没有显示出来，请重试。',
-      true,
-    );
-  }
 }
 
 /**
@@ -364,7 +361,7 @@ export async function apiPostSse(
  * 两处都读的话，就成了同一件事有两个来源，早晚会漂移。
  * （服务端仍然照发 `event:`，那是给 curl 和将来用 EventSource 的人看的。）
  */
-function parseSseFrame(frame: string, onEvent: (event: AskStreamEvent) => void): void {
+function parseSseFrame(frame: string, onEvent: (event: unknown) => boolean | void): boolean | void {
   const dataLines: string[] = [];
   for (const line of frame.split('\n')) {
     if (!line.startsWith('data:')) continue;
@@ -381,23 +378,12 @@ function parseSseFrame(frame: string, onEvent: (event: AskStreamEvent) => void):
     return;
   }
 
-  // 逐个字段核对而不是整体 as：这条链路上有模型输出，万一掺进来一个
-  // 形状不对的帧，宁愿当没收到，也不要让一个 undefined 字段流进渲染层。
-  if (typeof parsed !== 'object' || parsed === null) return;
-  const type = (parsed as { type?: unknown }).type;
-  if (
-    type !== 'status' &&
-    type !== 'evidence' &&
-    type !== 'draft_delta' &&
-    type !== 'draft_reset' &&
-    type !== 'verified_final' &&
-    type !== 'partial' &&
-    type !== 'interrupted' &&
-    type !== 'failed'
-  ) {
-    return;
-  }
-  onEvent(parsed as AskStreamEvent);
+  return onEvent(parsed);
+}
+
+function isAskStreamEvent(event: unknown): event is AskStreamEvent {
+  return typeof event === 'object' && event !== null && 'type' in event && typeof event.type === 'string' &&
+    ['status','evidence','draft_delta','draft_reset','verified_final','partial','interrupted','failed'].includes(event.type);
 }
 
 /** 把任意异常归一成 ApiError，页面只需要处理一种错误类型。 */

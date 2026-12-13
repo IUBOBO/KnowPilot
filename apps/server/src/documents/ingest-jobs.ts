@@ -8,7 +8,7 @@ import { embeddingModelKey, type AppConfig } from '../config.ts';
 import { withWriteTransaction, type Db } from '../db/index.ts';
 import { assertDocumentAvailable } from './delete.ts';
 import { findByContentHash, getDocumentSummary } from './repo.ts';
-import { prepareDocumentUpload, type UploadInput } from './upload.ts';
+import { prepareDocumentUpload, withOriginalTransaction, type UploadInput } from './upload.ts';
 
 export const DOCUMENT_INGEST_CONCURRENCY = 1;
 const LEASE_MS = 30_000;
@@ -33,6 +33,9 @@ export async function getDocumentIngestJob(db: Db, ownerId: string, jobId: strin
 
 export async function listDocumentIngestJobs(db: Db, ownerId: string): Promise<DocumentIngestJob[]> {
   const rows = (await db.prepare(SELECT_RECEIPTS + `
+    AND r.id=(SELECT first_receipt.id FROM document_ingest_receipts first_receipt
+      WHERE first_receipt.owner_id=r.owner_id AND first_receipt.document_id=r.document_id
+      ORDER BY first_receipt.created_at,first_receipt.id LIMIT 1)
     ORDER BY (j.status IN ('QUEUED','PROCESSING','INDEXING')) DESC, r.created_at DESC, r.id`
   ).all(ownerId)) as unknown as JobRow[];
   return Promise.all(rows.map(row=>withParseJob(db,jobFromRow(row))));
@@ -43,7 +46,7 @@ export async function enqueueDocumentUpload(
 ): Promise<UploadDocumentResponse> {
   const prepared = await prepareDocumentUpload(cfg, input);
   const model = embeddingModelKey(cfg);
-  return (await withWriteTransaction(db, async () => {
+  return (await withOriginalTransaction(db, prepared.contentHash, async () => {
     const existing = (await findByContentHash(db, prepared.contentHash, model));
     const documentId = existing?.id ?? prepared.id;
     (await assertDocumentAvailable(db, documentId));
@@ -51,19 +54,20 @@ export async function enqueueDocumentUpload(
     if (existing === undefined) {
       prepared.storeOriginal();
       await prepared.insert(db);
-    } else if (existing.status !== 'ready' &&
-        (!existing.source_path || !existsSync(resolveDocumentSource(cfg, existing.source_path))) &&
+    } else if ((!existing.source_path || !existsSync(resolveDocumentSource(cfg, existing.source_path))) &&
         (await db.prepare('SELECT 1 FROM document_ingest_leases WHERE document_id = ? AND expires_at > ?')
           .get(documentId, Date.now())) === undefined) {
       // Re-upload can restore a missing original before the user retries parsing it.
-      prepared.storeOriginal();
-      (await db.prepare('UPDATE documents SET source_path = ? WHERE id = ?').run(prepared.sourcePath, documentId));
+      const path=prepared.storeOriginal(existing.file_name ?? prepared.fileName);
+      await db.prepare('UPDATE documents SET source_path = ? WHERE id = ?').run(path, documentId);
     }
     (await db.prepare(`
       INSERT INTO document_ingest_jobs (document_id, status, queued_at, updated_at)
       VALUES (?, ?, ?, ?) ON CONFLICT(document_id) DO NOTHING`
     ).run(documentId, existing?.status === 'ready' ? 'COMPLETED' : 'QUEUED', now, now));
-    const receipt = (await db.prepare(`
+    const prior = await db.prepare(`SELECT id FROM document_ingest_receipts WHERE owner_id=? AND document_id=?
+      ORDER BY created_at,id LIMIT 1`).get(input.uploadedBy,documentId);
+    const receipt = (prior ?? await db.prepare(`
       INSERT INTO document_ingest_receipts (id, document_id, owner_id, file_name, created_at)
       VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(owner_id, document_id, file_name) DO UPDATE SET file_name = excluded.file_name

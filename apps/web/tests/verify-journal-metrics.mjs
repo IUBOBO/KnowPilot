@@ -14,7 +14,8 @@ import {openDb} from '../../server/src/db/index.ts';
 import {MIGRATIONS} from '../../server/src/db/migrations.ts';
 import {createSession, SESSION_COOKIE} from '../../server/src/auth/session.ts';
 import {insertSubmission} from '../../server/src/submissions/repo.ts';
-import {fixtureDeps,seedGrowth} from '../../../scripts/fixtures/growth/fixture.mjs';
+import {insertUser} from '../../server/src/auth/users.ts';
+import {fixtureDeps} from './fixtures/server-deps.mjs';
 import {verifyJournalMarks} from './journal-marks-check.mjs';
 
 const root=await mkdtemp(join(tmpdir(),'kp-journal-v57-'));
@@ -38,7 +39,8 @@ assert.equal(restored.prepare('SELECT note FROM journal_rankings').get().note,'I
 restored.close();
 const {db,migration}=openDb(oldPath);
 assert.equal(migration.fromVersion,56);
-const deps=fixtureDeps(db,root), ids=await seedGrowth(deps,'Synthetic-Test-Only-2026');
+const deps=fixtureDeps(db,root), ids={};
+for (const [username,role] of [['admin','admin'],['lin','member']]) ids[username]=await insertUser(db,username,{password:'Synthetic-Test-Only-2026',role,displayName:username,groupId:null},new Date());
 const app=await createApp({...deps,schemaVersion:migration.toVersion,startedAt:Date.now()});
 const tokens = {};
 for (const key of ['admin','lin']) {

@@ -1,4 +1,21 @@
-import type { QuickSearchHit } from '@knowpilot/shared';
+import type { QuestionWatchItem, QuickSearchHit } from '@knowpilot/shared';
+
+export function questionWatchLink({id, turnId, historyKind}:Pick<QuestionWatchItem,'id'|'turnId'|'historyKind'>) {
+  const params = new URLSearchParams({watch:id});
+  if(historyKind==='analysis'){
+    params.set('mode','history');
+    params.set('history','analysis:'+turnId);
+  } else if(historyKind==='research')params.set('run',turnId);
+  else params.set('turn',turnId);
+  return '/workbench?'+params;
+}
+
+export function documentQuestion(title: string, topic?: string) {
+  const question = topic?.trim()
+    ? `《${title}》中有哪些内容与“${topic.trim()}”有关？`
+    : `《${title}》里有哪些要点？`;
+  return { question, href: '/workbench?' + new URLSearchParams({ q: question }) };
+}
 
 export function searchHitHref(hit: QuickSearchHit): string {
   const focus = encodeURIComponent(hit.id);

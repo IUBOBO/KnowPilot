@@ -14,7 +14,7 @@ import { ingestDocument } from '../../server/src/documents/ingest.ts';
 import { uploadDocument } from '../../server/src/documents/upload.ts';
 import { createKnowledgeDrafts } from '../../server/src/knowledge/drafts.ts';
 import { insertEntries } from '../../server/src/knowledge/repo.ts';
-import { fixtureDeps } from '../../../scripts/fixtures/growth/fixture.mjs';
+import { fixtureDeps } from './fixtures/server-deps.mjs';
 
 const root = await mkdtemp(join(tmpdir(),'kp-knowledge-single-'));
 const shots = process.env.KP_KNOWLEDGE_SHOTS ?? join(root,'screenshots');

@@ -1,0 +1,59 @@
+{
+  "name": "@knowpilot/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "KnowPilot 课题组知识助手",
+  "main": "main.cjs",
+  "scripts": {
+    "dev": "electron .",
+    "pack": "electron-builder --dir",
+    "dist:mac": "electron-builder --mac dmg",
+    "dist:win": "electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "org.knowpilot.desktop",
+    "productName": "KnowPilot",
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "settings.html",
+      "settings.js"
+    ],
+    "directories": {
+      "output": "../../tmp/desktop-releases"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.productivity",
+      "icon": "assets/icon.icns"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "fileAssociations": [
+      {
+        "ext": [
+          "pdf",
+          "docx",
+          "pptx",
+          "md",
+          "txt"
+        ],
+        "name": "KnowPilot 资料",
+        "role": "Viewer"
+      }
+    ],
+    "toolsets": {
+      "nsis": "1.2.1"
+    }
+  }
+}

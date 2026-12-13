@@ -34,7 +34,7 @@ try {
     }
     if(path==='/api/v2/generation/preview'){
       previews++;
-      assert.deepEqual(route.request().postDataJSON().sourceIds,['test-source']);
+
       return route.fulfill({json:{consentId:'consent',destination:'合成环境',modelId:'仅作展示',sources:[],maxRequests:2,maxTokens:24000,notice:'测试'}});
     }
     if(path==='/api/v2/knowledge-jobs/fixture-job/cancel'){
@@ -48,11 +48,12 @@ try {
   await page.goto(url);
   await page.getByText('模型任务执行中',{exact:true}).waitFor();
   assert.equal(sourceReads,0,'direct tracking should not download the source list');
-  await page.locator('summary').filter({hasText:'检索设置'}).click();
-  await page.getByRole('radio',{name:/自选资料/}).click();
-  await page.getByRole('checkbox',{name:/任务测试资料/}).waitFor();
-  assert.equal(sourceReads,1);
-  await page.locator('summary').filter({hasText:'检索设置'}).click();
+  await page.getByRole('link',{name:'在任务中心查看'}).click();
+  await page.getByRole('link',{name:'查看最近的生成任务'}).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('job'),job.id);
+  await page.goBack();
+  await page.getByText('模型任务执行中',{exact:true}).waitFor();
+  assert.equal(await page.getByText('选资料',{exact:true}).count(),0);
   await button.click();
   await page.getByText('已请求取消，正在等待任务状态更新。',{exact:true}).waitFor();
   assert.equal(await button.isDisabled(),true);
@@ -86,21 +87,15 @@ try {
   assert.equal(cancelRequests,2);
   assert.equal(fullListRequests,0,'tracking a job must not load the full list');
   forbidden = false;
-  const citation={source:{sourceId:'test-source',kind:'wiki',revision:'1',locator:{sectionId:'part'}},title:'合成来源',excerpt:'合成依据'};
-  jobs=[{...job,status:'completed',result:{version:2,mode:'rag',text:'任务回答',citations:[citation],diagnostics:[]}}];
+  const citation={source:{sourceId:'test-source',kind:'document',revision:'1',locator:{page:1}},title:'合成来源',excerpt:'合成依据'};
+  jobs=[{...job,status:'completed',result:{version:2,mode:'evidence_only',text:'任务回答',citations:[citation],diagnostics:[]}}];
   await page.reload();
   await page.getByText('任务回答',{exact:true}).waitFor();
-  assert.equal(sourceReads,1);
-  await page.getByRole('button',{name:'确认资料与模型后生成'}).click();
-  const dialog=page.getByRole('dialog',{name:'确认模型回答范围'});
-  await dialog.getByRole('textbox',{name:'研究问题'}).fill('核对来源并整理回答');
-  assert.equal(sourceReads,2);
+  assert.equal(sourceReads,0);
+  await page.getByRole('button',{name:/合成来源/}).waitFor();
   assert.equal(previews,0);
-  await dialog.getByRole('button',{name:'查看授权范围'}).click();
-  await dialog.getByText('仅作展示').waitFor();
-  assert.equal(previews,1);
   assert.deepEqual(errors,[]);
-  console.log('PASS: accepted and declined cancellations follow server state, unavailable jobs stop polling, and direct links load sources only for scope or generation.');
+  console.log('PASS: accepted and declined cancellations follow server state, unavailable jobs stop polling, and task result links preserve context without loading the catalog or requesting generation.');
 } finally {
   await browser?.close();
   await web.close();

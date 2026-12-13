@@ -4,10 +4,12 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import type { AskResponse, Citation, DocumentCitation, EvidenceOpenRequest } from '@knowpilot/shared';
 import type { AnswerBlock } from '@knowpilot/shared/answer-blocks';
 import { AuthProvider } from '../src/auth.tsx';
+import { ToastProvider } from '../src/components/Toast.tsx';
 import { AskAnswer } from '../src/pages/ask/AskAnswer.tsx';
 import '../src/index.css';
 import '../src/a-theme.css';
 import '../src/pages/ask/ask.css';
+import '../src/components/ui/workspace.css';
 
 const moment = '2026-01-01T00:00:00Z';
 const summaryLine = '该摘要用于演示合成材料。';
@@ -36,8 +38,8 @@ const metric = {
 };
 const cases: { label: string; id: string; body: string; blocks?: AnswerBlock[] }[] = [
   { label: '文档查找', id: 'document', body: '定位到 **合成资料**。[E1]', blocks: [{ kind: 'documents', evidenceIds: ['E1'] }] },
-  { label: '简单问答', id: 'simple', body: '合成旧文本仍可读取。[E1]' },
-  { label: '多论文比较', id: 'compare', body: '这里有两个合成来源。[E1] [E2]', blocks: [
+  { label: '简单问答', id: 'simple', body: '\n## 详细说明\n合成旧文本仍可读取。[E1]' },
+  { label: '多论文比较', id: 'compare', body: '共同口径[E1][E2]、[E1]。单独的结果[E2]。\n\n| 甲 | 乙 |\n| --- | --- |\n| 95% [E1] | 91% [E2] |', blocks: [
     { kind: 'papers', evidenceIds: ['E1', 'E2'] }, { kind: 'comparison', ...metric },
   ] },
   { label: '指标分析', id: 'metric', body: '合成指标如下。[E1] [E2]', blocks: [{ kind: 'chart', ...metric }] },
@@ -82,8 +84,8 @@ function Fixture() {
         ))}
       </nav>
       <AskAnswer key={id} result={response} byId={byId} consent={false}
-        sourceCount={3} readerOpen={false} sourceButtonRef={triggerRef}
-        onToggleReader={() => {}} onRetry={() => {}} blocks={null}
+        sourceCount={3} sourceButtonRef={triggerRef}
+        onOpenSources={() => {}} onRetry={() => {}} blocks={null}
         onOpenEvidence={(request) => { setReader(request); return allowed; }} />
       <label><input type="checkbox" checked={allowed} onChange={(event) => setAllowed(event.currentTarget.checked)} />模拟阅读器接收</label>
       <pre aria-label="模拟阅读器请求">{reader === null ? '' : JSON.stringify(reader)}</pre>
@@ -92,4 +94,4 @@ function Fixture() {
   );
 }
 
-createRoot(window.document.getElementById('root')!).render(<MemoryRouter><AuthProvider><Fixture /></AuthProvider></MemoryRouter>);
+createRoot(window.document.getElementById('root')!).render(<MemoryRouter><AuthProvider><ToastProvider><Fixture /></ToastProvider></AuthProvider></MemoryRouter>);

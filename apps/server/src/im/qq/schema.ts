@@ -161,3 +161,31 @@ END $$;
 REVOKE ALL ON FUNCTION knowpilot.qq_gateway_channels() FROM PUBLIC;
 REVOKE ALL ON FUNCTION knowpilot.accept_qq_gateway_event(text,text,text,text,text,text,text,timestamptz) FROM PUBLIC;
 `;
+
+// Webhook group @ events use the group's source grants, independent of the sender's private account.
+export const QQ_WEBHOOK_GROUP_SCHEMA = `
+ALTER TABLE qq_inbox ADD COLUMN binding_revision integer;
+UPDATE qq_inbox i SET binding_revision=b.revision FROM qq_bindings b
+ WHERE i.audience='private' AND i.status='queued' AND b.channel_id=i.channel_id AND b.owner_id=i.owner_id AND b.platform_id=i.sender_id AND b.active;
+CREATE OR REPLACE FUNCTION knowpilot.accept_qq_event(cid text,ev text,mid text,aud text,sender text,target text,body text,occurred timestamptz)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+DECLARE c public.qq_channels%ROWTYPE; jid text; actor text; bind_rev integer;
+BEGIN
+ SELECT * INTO c FROM public.qq_channels WHERE id=cid AND enabled AND transport='webhook' FOR SHARE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'channel unavailable' USING ERRCODE='42501'; END IF;
+ IF aud = 'group' THEN
+   IF NOT c.outbound_enabled OR NOT EXISTS (SELECT 1 FROM public.qq_group_scopes s
+     WHERE s.channel_id=cid AND s.group_openid=target AND s.enabled AND cardinality(s.source_ids)>0)
+   THEN RETURN NULL; END IF;
+ ELSIF aud = 'private' THEN
+   SELECT b.owner_id,b.revision INTO actor,bind_rev FROM public.qq_bindings b WHERE b.channel_id=cid AND b.platform_id=sender AND b.active;
+ ELSE
+   RETURN NULL;
+ END IF;
+ INSERT INTO public.qq_inbox(id,channel_id,workspace_id,owner_id,event_key,message_id,audience,sender_id,target_id,content,occurred_at,transport,binding_revision)
+ VALUES(gen_random_uuid()::text,cid,c.workspace_id,actor,ev,mid,aud,sender,target,body,occurred,'webhook',bind_rev)
+ ON CONFLICT DO NOTHING RETURNING id INTO jid;
+ RETURN jid;
+END $$;
+CREATE INDEX qq_private_recent ON qq_inbox(channel_id,owner_id,sender_id,occurred_at DESC) WHERE audience='private' AND status='completed';
+`;

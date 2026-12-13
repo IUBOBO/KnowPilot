@@ -16,9 +16,6 @@
     "smoke": "npm run smoke -w @knowpilot/server",
     "dev:server": "npm run dev -w @knowpilot/server",
     "dev:web": "npm run dev -w @knowpilot/web",
-    "demo:growth": "node --import tsx scripts/growth-demo.mjs",
-    "verify:growth": "node --import tsx --test scripts/verify-growth.mjs",
-    "verify:growth-ui": "node --import tsx apps/web/tests/verify-growth-workspace.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "review:local": "node scripts/start-local-review.mjs",
@@ -32,6 +29,7 @@
     "stop:local": "pwsh -NoProfile -File scripts/dev/local-app.ps1 -Action stop",
     "status:local": "pwsh -NoProfile -File scripts/dev/local-app.ps1 -Action status",
     "backup:platform": "node --env-file=.env --import tsx scripts/dev/platform-backup.ts",
+    "lab:eval": "node --env-file-if-exists=.env --import tsx scripts/eval-lab-workflows.ts",
     "rag:eval": "node --env-file=.env --import tsx scripts/eval-rag-refactor.ts",
     "rag:pressure": "node --env-file=.env --import tsx scripts/eval-rag-pressure.ts",
     "rag:profile": "node --env-file=.env --import tsx scripts/dev/rag-profile.ts"

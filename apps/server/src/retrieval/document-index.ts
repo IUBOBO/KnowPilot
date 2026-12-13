@@ -5,7 +5,7 @@ import {retrieveUnified,readSourceRef} from './unified.ts';
 export interface IndexedDocumentRow{chunk_id:string;doc_id:string;text:string;page:number|null;section_path:string|null;doc_title:string;material:Material;score:number}
 
 async function documentHits(db:PgDatabase,cfg:AppConfig,query:string,limit:number,scope:ReadonlySet<string>|undefined,options:{vector?:readonly number[];material?:Material}={}){
- const identity=db.postgres.identity();if(!identity)throw new AppError('permission_denied','检索缺少课题组身份。');
+ const identity=db.postgres.identity();if(!identity)throw new AppError('permission_denied','无法确认当前账号的资料库权限。');
  const ids=options.material?(await db.postgres.query<{id:string}>("SELECT id FROM documents WHERE material=$1 AND status='ready'",[options.material])).map(d=>d.id):undefined;
  return retrieveUnified(db,cfg,{version:2,workspaceId:identity.workspaceId,query:query||'向量查询',limit:Math.min(50,Math.max(1,limit)),sourceKinds:['document'],requestedStrategy:options.vector?'semantic':'keyword'},
   {...(scope?{partIds:scope}:{}),...(ids?{authorizedSourceIds:ids}:{}),...(options.vector?{embedQuery:async()=>Float32Array.from(options.vector!)}:{})});

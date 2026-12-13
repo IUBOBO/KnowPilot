@@ -16,14 +16,6 @@ import { researchPermissions } from '../research/routes.ts';
  *   `'public' | 'authenticated' | Permission` —— 权限点本身是带点的字符串，
  *   永远不会等于前两个字面量，所以这个联合类型不会有歧义，读起来也最省事。
  */
-import { advicePermissions } from '../meetings/advice/routes.ts';
-import { growthPermissions } from '../growth/routes.ts';
-import { historyPermissions } from '../meetings/history/routes.ts';
-import { mentorWorkspacePermissions } from '../meetings/mentor-workspace/routes.ts';
-import { progressPermissions } from '../meetings/progress/routes.ts';
-import { meetingNotificationPermissions } from '../meetings/notifications/routes.ts';
-import { taskPermissions } from '../meetings/tasks/routes.ts';
-import { channelPermissions } from '../meeting-channels/routes.ts';
 import type { Permission } from '@knowpilot/shared';
 
 export type RouteRule = 'public' | 'authenticated' | Permission;
@@ -41,48 +33,6 @@ export interface RoutePermission {
  */
 export const ROUTE_PERMISSIONS: readonly RoutePermission[] = [
   ...researchPermissions,
-  ...channelPermissions,
-  ...taskPermissions,
-  ...historyPermissions,
-  ...mentorWorkspacePermissions,
-  ...advicePermissions,
-  ...growthPermissions,
-  {method:'GET',path:'/api/v1/meetings/:occ/preparation/:owner',rule:'meeting.access'},
-  {method:'POST',path:'/api/v1/meetings/:occ/preparation/:owner',rule:'meeting.access'},
-  ...progressPermissions,
-  {method:'GET',path:'/api/v1/student-workspace',rule:'meeting.access'},
-  ...meetingNotificationPermissions,
-  { method: 'GET', path: '/api/v1/meeting-groups/:id/configuration', rule: 'meeting.configure' },
-  { method: 'GET', path: '/api/v1/meetings', rule: 'meeting.access' },
-  { method: 'GET', path: '/api/v1/meetings/:id', rule: 'meeting.access' },
-  { method: 'PATCH', path: '/api/v1/meetings/:id', rule: 'meeting.access' },
-  { method: 'GET', path: '/api/v1/meeting-groups', rule: 'meeting.access' },
-  { method: 'GET', path: '/api/v1/meeting-groups/:id/subjects', rule: 'meeting.access' },
-  { method: 'POST', path: '/api/v1/meeting-groups', rule: 'meeting.configure' },
-  { method: 'PUT', path: '/api/v1/meeting-groups/:id/access', rule: 'meeting.configure' },
-
-  { method: 'GET', path: '/api/v1/meeting-groups/:group/series', rule: 'meeting.access' },
-  { method: 'POST', path: '/api/v1/meeting-groups/:group/series', rule: 'meeting.access' },
-  { method: 'GET', path: '/api/v1/meeting-groups/:group/series/:series', rule: 'meeting.access' },
-  { method: 'PATCH', path: '/api/v1/meeting-groups/:group/series/:series/rule', rule: 'meeting.access' },
-  { method: 'PATCH', path: '/api/v1/meeting-groups/:group/series/:series/occurrences/:occurrence', rule: 'meeting.access' },
-
-  { method: 'GET', path: '/api/v1/meetings/:occ/feedback/:owner/:version', rule: 'meeting.access' },
-  { method: 'POST', path: '/api/v1/meetings/:occ/feedback/:owner/:version', rule: 'meeting.access' },
-  { method: 'POST', path: '/api/v1/meetings/:occ/feedback/:owner/:version/extract', rule: 'meeting.access' },
-  { method: 'GET', path: '/api/v1/meetings/:occ/confirmed-record/:owner', rule: 'meeting.access' },
-  { method: 'POST', path: '/api/v1/meetings/:occ/confirmed-record/:owner', rule: 'meeting.access' },
-  { method: 'POST', path: '/api/v1/meetings/:occ/confirmed-record/:owner/withdraw', rule: 'meeting.access' },
-  { method: 'GET', path: '/api/v1/meetings/:occ/record-draft', rule: 'meeting.access' },
-  { method: 'PUT', path: '/api/v1/meetings/:occ/record-draft', rule: 'meeting.access' },
-  { method: 'POST', path: '/api/v1/meetings/:occ/record-draft/generate', rule: 'meeting.access' },
-  { method: 'GET', path: '/api/v1/meeting-submissions', rule: 'meeting.access' },
-  { method: 'GET', path: '/api/v1/meetings/:occ/submissions/:owner', rule: 'meeting.access' },
-  { method: 'PUT', path: '/api/v1/meetings/:occ/submissions/:owner', rule: 'meeting.access' },
-  { method: 'POST', path: '/api/v1/meetings/:occ/submissions/:owner/materials', rule: 'meeting.access' },
-  { method: 'POST', path: '/api/v1/meetings/:occ/submissions/:owner/materials/:mid', rule: 'meeting.access' },
-  { method: 'GET', path: '/api/v1/meetings/:occ/submissions/:owner/materials/:mid/file', rule: 'meeting.access' },
-
   // ── 认证 ──────────────────────────────────────────────────
   // 登录必须公开（还没有会话），但要限流 —— 限流在 handler 里做，
   // 不属于"需要什么身份"这一类。

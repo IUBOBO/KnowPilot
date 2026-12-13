@@ -8,7 +8,7 @@
  */
 
 /** 阶段 1 接入的材料类型。投稿台账 / 代码数据集是结构化数据，各有自己的表（阶段 3）。 */
-export const MATERIALS = ['paper', 'knowledge', 'experience', 'sop', 'rule'] as const;
+export const MATERIALS = ['paper', 'knowledge', 'experience', 'sop', 'rule', 'template'] as const;
 
 export type Material = (typeof MATERIALS)[number];
 
@@ -19,6 +19,7 @@ export const MATERIAL_LABELS: Record<Material, string> = {
   experience: '经验与解题',
   sop: '流程与技术',
   rule: '实验室制度',
+  template: '表单与模板',
 };
 
 /**
@@ -73,6 +74,8 @@ export type DocumentStatus = (typeof DOCUMENT_STATUSES)[number];
 export const INDEX_VERSION = 4;
 
 export interface DocumentSummary {
+  /** Whether this document belongs to the current maintenance scope. */
+  inManagementScope?: boolean;
   id: string;
   material: Material;
   /** 文档标题。上传时默认取原始文件名，单元 2 解析后可能被更准确的标题覆盖。 */

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { MATERIAL_LABELS } from '@knowpilot/shared';
-import type { AskProcessEventV1, AskProcessPhase, AskProcessSource, AskProcessStep, AskProcessV1, AskStatusEvent } from '@knowpilot/shared';
+import type { AskProcessEventV1, AskProcessPhase, AskProcessSource, AskProcessStep, AskProcessV1, AskStatusEvent, KnowledgeAnswer } from '@knowpilot/shared';
+import {fmtQueryTime} from '../../format.ts';
 import { AskWarningNotice } from '../../components/AskWarningNotice.tsx';
 
 /**
@@ -30,6 +31,15 @@ export function LiveElapsedTime({ startedAt }: { startedAt: number }) {
     return () => window.clearInterval(id);
   }, []);
   return formatElapsed(Math.max(0, now - startedAt));
+}
+
+export function QuickAnswerProcess({timing}: {timing: NonNullable<KnowledgeAnswer['timing']>}) {
+  const steps = timing.steps.map(step => ({...step, label:step.message, added:0}));
+  const retrievalMs = steps.find(step=>step.stepId==='retrieval')?.durationMs;
+  return <div className="quick-answer-process">
+    <time dateTime={timing.startedAt}>查询于 {fmtQueryTime(timing.startedAt)}</time>
+    <QueryDetails steps={steps} elapsedMs={timing.durationMs} retrievalMs={retrievalMs}/>
+  </div>;
 }
 
 function QueryTiming({process, elapsedMs, retrievalMs, runningSince}: AskProcessProps) {
@@ -115,7 +125,8 @@ export function QueryDetails(props: AskProcessProps) {
               <span>{step.label.replace(/^正在/u, '')}</span>
               <span className="ask-query-duration">
                 {step.added > 0 && `找到 ${step.added} 条证据 · `}
-                {step.durationMs === undefined ? '耗时未知' : formatElapsed(step.durationMs)}
+                {step.durationMs !== undefined ? formatElapsed(step.durationMs)
+                  : runningSince !== undefined && index===steps.length-1 ? '进行中' : '耗时未知'}
               </span>
             </li>
           ))}
@@ -128,14 +139,9 @@ export function QueryDetails(props: AskProcessProps) {
   const { counts } = process;
   const candidateCount = counts.candidates ??
     (process.steps.some((step: AskProcessStep) => step.phase === 'retrieval' && step.state !== 'skipped') ? '未观察到' : '检索未执行');
-  const summary = [
-    counts.documents === undefined ? undefined : `${counts.documents} 份资料`,
-    counts.pooled === undefined ? undefined : `${counts.pooled} 条证据`,
-
-  ].filter((part) => part !== undefined);
   return (
     <details className="ask-query-details" open={expanded||undefined}>
-      <summary>查询过程{summary.length > 0 && ` · ${summary.join(' · ')}`} {timing}</summary>
+      <summary>查询过程{counts.documents !== undefined && ` · ${counts.documents} 份资料`} {timing}</summary>
       <p className="ask-query-duration">
         候选（逐次合计）{candidateCount} · 入池 {counts.pooled ?? '未观察到'} ·
         {' '}模型上下文 {counts.modelVisible ?? '未观察到'} · 终稿引用 {counts.citations ?? '未生成'}

@@ -3,6 +3,7 @@ export function sourceListResponse(rows, params) {
   const term = (params.get('q') ?? '').toLocaleLowerCase();
   const directory = params.get('directory');
   const visible = rows.filter(s =>
+    (!params.has('material')||s.material===params.get('material')) &&
     (!term || s.title.toLocaleLowerCase().includes(term)) &&
     (!params.has('state') || params.get('state') === s.state) &&
     (!params.has('visibility') || params.get('visibility') === s.visibility) &&

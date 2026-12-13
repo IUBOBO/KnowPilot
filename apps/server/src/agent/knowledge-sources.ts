@@ -2,7 +2,7 @@ import { AppError, MATERIALS, type Material, type SourceRefV2 } from '@knowpilot
 import type { PgDatabase } from '../db/pg-database.ts';
 import { readSourceRef } from '../retrieval/unified.ts';
 
-/** Keep FAQ applicability with the answer in both model context and historical citations. */
+/** Reconstruct the original conditions when opening a citation saved before document migration. */
 export async function readResearchSource(db: PgDatabase, source: SourceRefV2) {
   const read = await readSourceRef(db, source);
   if (source.kind === 'record') throw new AppError('invalid_argument', '业务记录请通过相应台账工具查询。');

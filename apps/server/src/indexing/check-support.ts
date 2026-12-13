@@ -1,3 +1,4 @@
+import {checkResearchKnowledge} from '../agent/knowledge-retrieval-check.ts';
 import {checkChunkPreview} from '../documents/chunk-preview-check.ts';
 import assert from 'node:assert/strict';
 import { randomUUID, createHash } from 'node:crypto';
@@ -12,12 +13,12 @@ import { stageSourceVersion, type StageSourceInput } from './sources.ts';
 import { checkUnifiedRetrieval } from '../retrieval/check-support.ts';
 import { checkKnowledgeWorkflow } from '../knowledge/workflow-check.ts';
 
-export async function checkIndexWorkflow(db:PgDatabase,owner:Client,config:AppConfig,admin:AuthUser,alpha:string,beta:string):Promise<void>{
+export async function checkIndexWorkflow(db:PgDatabase,owner:Client,config:AppConfig,admin:AuthUser,alpha:string,beta:string,peer:AuthUser):Promise<void>{
   const vectors=new KnowledgeVectorIndex(process.env['KNOWPILOT_TEST_QDRANT_URL']??'http://127.0.0.1:16333',{key:'synthetic-index-v1',dimensions:4},'knowpilot_workflow_'+randomUUID().replaceAll('-','').slice(0,12));
   const worker=new IndexWorker(db,config,{vectors});
   const under=<T>(workspace:string,run:()=>Promise<T>)=>asWorkspaceUser(db,admin,workspace,run);
-  const input=(body:string):StageSourceInput=>({kind:'wiki',title:'合成知识',body,metadata:{},visibility:'workspace',modelKey:vectors.model.key,
-    parts:[{id:'section-'+createHash('sha256').update(body).digest('hex').slice(0,12),body,locator:{sectionId:'intro'},recordKind:'wiki_section',vector:new Float32Array([1,0,0,0]),vectorModel:vectors.model.key}]});
+  const input=(body:string):StageSourceInput=>({kind:'document',title:'合成知识',body,metadata:{},visibility:'workspace',modelKey:vectors.model.key,
+    parts:[{id:'section-'+createHash('sha256').update(body).digest('hex').slice(0,12),body,locator:{chunkId:'section-'+createHash('sha256').update(body).digest('hex').slice(0,12),page:1,sectionPath:['正文']},recordKind:'document_chunk',vector:new Float32Array([1,0,0,0]),vectorModel:vectors.model.key}]});
   try{
     const first=await under(alpha,()=>stageSourceVersion(db,input('第一版合成知识')));
     const claimed=await worker.claim();assert.equal(claimed?.job_id,first.jobId);
@@ -31,7 +32,7 @@ export async function checkIndexWorkflow(db:PgDatabase,owner:Client,config:AppCo
     const second=await under(alpha,()=>stageSourceVersion(db,{...input('第二版合成知识'),sourceId:first.sourceId,expectedRevision:1}));
     const old=await worker.claim();assert.equal(old?.generation,second.generation);
     const p2=input('第二版合成知识').parts[0]!;
-    await vectors.upsert(alpha,[{id:pointId(first.sourceId,p2.id!,second.generation,vectors.model.key),sourceId:first.sourceId,partId:p2.id!,revision:2,generation:second.generation,kind:'wiki',text:p2.body,vector:[1,0,0,0]}]);
+    await vectors.upsert(alpha,[{id:pointId(first.sourceId,p2.id!,second.generation,vectors.model.key),sourceId:first.sourceId,partId:p2.id!,revision:2,generation:second.generation,kind:'document',text:p2.body,vector:[1,0,0,0]}]);
     await owner.query("UPDATE index_outbox SET status='failed' WHERE id=$1",[second.jobId]);
     const third=await under(alpha,()=>stageSourceVersion(db,{...input('第三版合成知识'),sourceId:first.sourceId,expectedRevision:1,replaceFailedGeneration:true}));
     assert.equal(await worker.process(old!),'superseded');
@@ -57,6 +58,7 @@ export async function checkIndexWorkflow(db:PgDatabase,owner:Client,config:AppCo
     await under(alpha,()=>db.postgres.query('SELECT knowpilot.withdraw_source($1,3,true)',[first.sourceId]));
     const cleanup=await worker.claim();assert.equal(cleanup?.action,'delete');await worker.process(cleanup!);
     assert.equal((await vectors.client.count(vectors.collection(alpha),{exact:true,filter:{must:[{key:'source_id',match:{value:first.sourceId}}]}})).count,0);
+    await checkResearchKnowledge(db,config,admin,alpha,vectors,peer);
     console.log('PASS: real PG/Qdrant outbox crash replay, idempotence, old-event suppression, retained active revision, workspace fairness, dependency grant revocation and exact cleanup.');
   }finally{
     for(const workspace of [alpha,beta])if((await vectors.client.collectionExists(vectors.collection(workspace))).exists)await vectors.client.deleteCollection(vectors.collection(workspace));

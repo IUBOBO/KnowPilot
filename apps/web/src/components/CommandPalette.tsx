@@ -135,7 +135,7 @@ function PaletteDialog({ pages, triggerRef, close }: {
     }));
 
   const groups: PaletteGroup[] = [
-    { label: '全局检索', items: [{key:'global-search',title:lowered?'搜索「'+query.trim()+'」的全部结果':'打开全局搜索',detail:'文档全文 · Wiki · FAQ · 业务记录',href:'/find'+(lowered?'?q='+encodeURIComponent(query.trim()):''),kind:'搜索'}] },
+    { label: '全局检索', items: [{key:'global-search',title:lowered?'搜索「'+query.trim()+'」的全部结果':'打开全局搜索',detail:'资料全文 · 台账记录',href:'/find'+(lowered?'?q='+encodeURIComponent(query.trim()):''),kind:'搜索'}] },
     { label: '页面', items: pageItems },
     ...QUICK_SEARCH_KINDS.map((kind) => ({
       label: QUICK_SEARCH_LABELS[kind],
@@ -223,7 +223,7 @@ function PaletteDialog({ pages, triggerRef, close }: {
         aria-controls={listId}
         aria-autocomplete="list"
         {...(activeId === undefined ? {} : { 'aria-activedescendant': activeId })}
-        placeholder="搜知识、Wiki、FAQ、业务记录或页面…"
+        placeholder="搜索资料、台账记录或页面…"
         value={query}
         onChange={(event) => {
           setQuery(event.target.value);

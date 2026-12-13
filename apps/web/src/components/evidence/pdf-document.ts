@@ -1,6 +1,6 @@
 import { AnnotationMode, getDocument, GlobalWorkerOptions, OPS, PasswordResponses, TextLayer, type PDFDocumentLoadingTask, type PDFDocumentProxy, type PDFPageProxy } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import {workspaceHeaders,workspaceSignal} from '../../workspace-selection.ts';
+import {workspaceHeaders} from '../../workspace-selection.ts';
 
 import { matchPdfText } from './pdf-text-match.ts';
 
@@ -11,7 +11,7 @@ export class OriginalUnavailable extends PdfPreviewError {}
 
 async function fetchPdf(fileUrl: string, signal: AbortSignal): Promise<Uint8Array> {
   const response = await fetch(fileUrl, {
-    signal:workspaceSignal(signal),headers:workspaceHeaders(fileUrl),
+    signal, headers:workspaceHeaders(fileUrl),
     cache: 'no-store',
     credentials: 'same-origin',
     mode: 'same-origin',

@@ -31,7 +31,7 @@ import { fmtDateTime } from '../format.ts';
  *   与"能改账号"在本项目里不是两件事（见 server 的 routes.ts）。
  *
  * 【为什么列表页要做成"就地改"而不是每条点进详情页】要改的东西一共就四项
- *   （显示名、角色、状态、课题组），并且管理员来这一页的动机多半是"给谁换个
+ *   （显示名、角色、状态），并且管理员来这一页的动机多半是"给谁换个
  *   角色"。跳一层详情页意味着每次改一个字都要多两次导航，还要回答
  *   "我刚才改的是哪个人"。
  *
@@ -101,7 +101,7 @@ export function UsersPage() {
   }, [refresh]);
   const visible = state?.items.filter((account) => {
     const needle = query.trim().toLocaleLowerCase();
-    return (needle === '' || `${account.username} ${account.displayName} ${account.groupId ?? ''}`.toLocaleLowerCase().includes(needle))
+    return (needle === '' || `${account.username} ${account.displayName}`.toLocaleLowerCase().includes(needle))
       && (roleFilter === 'all' || account.role === roleFilter)
       && (statusFilter === 'all' || account.status === statusFilter);
   }) ?? null;
@@ -111,7 +111,7 @@ export function UsersPage() {
       <div className="page-head">
         <div className="page-head-main">
           <PageTitle icon="users">用户与权限</PageTitle>
-          <p className="lead">管理账号、角色权限模板与登录状态。</p>
+          <p className="lead">管理平台账号、平台角色与登录状态。</p>
         </div>
         <div className="page-head-actions">
           <button type="button" className="link-btn" disabled={loading} onClick={() => void load()}>
@@ -138,7 +138,7 @@ export function UsersPage() {
         {state !== null && state.items.length > 0 && (
           <div className="users-filter-row">
             <label className="field users-filter-search"><span>搜索账号</span>
-              <input type="search" value={query} placeholder="用户名、显示名或课题组" onChange={(event) => setQuery(event.target.value)} />
+              <input type="search" value={query} placeholder="用户名或显示名" onChange={(event) => setQuery(event.target.value)} />
             </label>
             <label className="field"><span>角色</span>
               <select value={roleFilter} onChange={(event) => setRoleFilter(event.target.value as Role | 'all')}>
@@ -159,9 +159,7 @@ export function UsersPage() {
         )}
 
         {error !== null && <ErrorNotice error={error} onRetry={() => void load()} />}
-        {/* 真实表格 7 列（用户名/显示名/角色/状态/课题组/创建时间/操作），
-            所以骨架也用 7 列 —— 列数不一致的话，内容到达时表头宽度会跳一次。 */}
-        {state === null && error === null && <SkeletonTable rows={4} cols={7} />}
+        {state === null && error === null && <SkeletonTable rows={4} cols={6} />}
 
         {state !== null && state.items.length === 0 && (
           <EmptyState
@@ -190,7 +188,6 @@ export function UsersPage() {
                 <th style={{ width: 140 }}>显示名</th>
                 <th style={{ width: 90 }}>角色</th>
                 <th style={{ width: 90 }}>状态</th>
-                <th>课题组</th>
                 <th style={{ width: 150 }}>创建时间</th>
                 <th style={{ width: 130 }}>操作</th>
               </tr>
@@ -284,12 +281,11 @@ function NewUserModal({
     }
     const role = String(fd.get('role') ?? '');
     if (!isRole(role)) {
-      setFormError('角色只能是管理员、导师或成员。');
+      setFormError('角色只能是学生、导师或管理员。');
       return;
     }
 
     const displayName = String(fd.get('displayName') ?? '').trim();
-    const groupId = String(fd.get('groupId') ?? '').trim();
 
     setFormError(null);
     setError(null);
@@ -302,7 +298,6 @@ function NewUserModal({
         // 空串不发出去：服务端把空串与"未提供"当同一件事（显示名会退回用户名）。
         // 少传一个字段，契约上就少一种需要解释的输入。
         ...(displayName !== '' ? { displayName } : {}),
-        ...(groupId !== '' ? { groupId } : {}),
       });
       // 建成功就关掉弹窗、把回执交给页面显示（失败**不关**：错误提示就在弹窗里，
       // 关掉等于让用户重填一遍六个字段）。
@@ -353,10 +348,6 @@ function NewUserModal({
               <option key={r} value={r}>{roleLabel(r)}</option>
             ))}
           </select>
-        </label>
-        <label className="field">
-          <span>课题组（可留空）</span>
-          <input name="groupId" type="text" placeholder="当前部署未启用分组" />
         </label>
         <p className="dim" style={{ flexBasis: '100%', margin: 0, fontSize: '0.8125rem' }}>
           口令只查长度（≥ {MIN_PASSWORD_LENGTH} 位）。建完请当面或私下告诉本人，并让他自己登录改掉。
@@ -431,7 +422,6 @@ function UserRow({
     setNotice(null);
     setBusy(true);
     try {
-      const groupId = String(fd.get('groupId') ?? '').trim();
       const res = await apiPatch<UpdateUserResponse>(`/api/v1/users/${encodeURIComponent(user.id)}`, {
         // 只在真的改名时才发这个字段：改显示名/角色时没必要顺带写一次用户名。
         ...(renamed ? { username: normalizedUsername } : {}),
@@ -439,8 +429,6 @@ function UserRow({
         // 显示名就是当时的用户名；改名时如果这里仍原样回传旧显示名，
         // 服务端就分不清"我要保留它"还是"它只是没改"，自动跟随逻辑会被盖掉。
         ...(displayName !== user.displayName ? { displayName } : {}),
-        // 空串 → null = 清空课题组（契约里的三态：缺省=不动、有值=改、空=清空）。
-        groupId: groupId === '' ? null : groupId,
         ...(role !== null && isRole(String(role)) ? { role: String(role) as Role } : {}),
         ...(status !== null && isUserStatus(String(status)) ? { status: String(status) as UserStatus } : {}),
       });
@@ -517,7 +505,6 @@ function UserRow({
             {USER_STATUS_LABELS[user.status]}
           </span>
         </td>
-        <td className="dim">{user.groupId ?? '—'}</td>
         <td className="mono" style={{ fontSize: '0.71875rem' }}>{fmtDateTime(user.createdAt)}</td>
         <td>
           {/* 先「编辑」后「重置口令」：改角色是常见的，重设口令是少见的。
@@ -535,7 +522,7 @@ function UserRow({
 
       {editing && (
         <tr>
-          <td colSpan={7} style={{ background: 'var(--surface-2)' }}>
+          <td colSpan={6} style={{ background: 'var(--surface-2)' }}>
             <form className="form-row" onSubmit={(e) => void onSave(e)}>
               <label className="field" style={{ flex: '1 1 180px' }}>
                 <span>用户名（登录名）</span>
@@ -571,10 +558,6 @@ function UserRow({
                   ))}
                 </select>
               </label>
-              <label className="field" style={{ flex: '1 1 180px' }}>
-                <span>课题组（留空 = 未分组）</span>
-                <input name="groupId" type="text" defaultValue={user.groupId ?? ''} />
-              </label>
               <button type="submit" disabled={busy}>
                 {busy ? '保存中…' : '保存'}
               </button>
@@ -588,7 +571,7 @@ function UserRow({
               但<b>旧用户名从此登不进来</b>。你自己改名后，下次登录请用新用户名。
               {isSelf ? (
                 <>
-                  {' '}{selfHint}显示名与课题组仍可改。
+                  {' '}{selfHint}可以修改显示名。
                 </>
               ) : (
                 <>
@@ -609,7 +592,7 @@ function UserRow({
 
       {resetting && (
         <tr>
-          <td colSpan={7} style={{ background: 'var(--surface-2)' }}>
+          <td colSpan={6} style={{ background: 'var(--surface-2)' }}>
             <form className="form-row" onSubmit={(e) => void onReset(e)}>
               <label className="field" style={{ flex: '1 1 240px' }}>
                 <span>新口令</span>
@@ -643,7 +626,7 @@ function UserRow({
 
       {!editing && !resetting && notice !== null && (
         <tr>
-          <td colSpan={7} style={{ background: 'var(--surface-2)' }}>
+          <td colSpan={6} style={{ background: 'var(--surface-2)' }}>
             <div className="notice ok" style={{ margin: 0 }}>
               <p className="notice-body" style={{ margin: 0 }}>{notice}</p>
             </div>

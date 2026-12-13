@@ -4,8 +4,9 @@ import { PgDatabase } from '../db/pg-database.ts';
 import { withWriteTransaction } from '../db/index.ts';
 import { vecToBlob } from '../documents/embed.ts';
 import { rankingText } from '../documents/ranking-text.ts';
+import {readVersionDependencies} from '../retrieval/history-dependencies.ts';
 
-export type KnowledgeKind='document'|'wiki'|'faq'|'record';
+export type KnowledgeKind='document'|'record';
 export interface SourceDependencyRef {sourceId:string;revision:number;contentHash:string}
 export interface SourcePartInput {id?:string;body:string;locator:Record<string,unknown>;recordKind:string;vector?:Float32Array;vectorModel?:string}
 export interface StageSourceInput {
@@ -44,9 +45,9 @@ export async function validateDependencies(db:PgDatabase,dependencies:readonly S
   }
 }
 
-/** Called only after an explicit human publication action; generators create proposals instead. */
+/** Stage a new generation. Readers keep the active version until indexing finishes. */
 export async function stageSourceVersion(db:PgDatabase,input:StageSourceInput):Promise<{sourceId:string;revision:number;generation:string;jobId:string}> {
-  const identity=db.postgres.identity();if(!identity)throw new AppError('unauthenticated','缺少课题组身份。');
+  const identity=db.postgres.identity();if(!identity)throw new AppError('unauthenticated','无法确认当前账号的资料库权限。');
   if(!input.title.trim()||input.title.length>300||!input.body.trim()||input.body.length>2_000_000||!input.parts.length||input.parts.length>10000)throw new AppError('invalid_argument','知识标题、正文或分块数量无效。');
   return withWriteTransaction(db,async()=>{
     const sourceId=input.sourceId??randomUUID(),generation=randomUUID(),jobId=randomUUID();
@@ -62,7 +63,6 @@ export async function stageSourceVersion(db:PgDatabase,input:StageSourceInput):P
       const maximum=(await db.postgres.query<{revision:number}>('SELECT max(revision) AS revision FROM source_versions WHERE source_id=$1',[sourceId]))[0]?.revision??existing.current_revision;
       revision=maximum+1;
     }else{
-      if(input.sourceId&&input.kind!=='document'&&input.kind!=='record')throw new AppError('not_found','知识不存在或不可编辑。');
       await db.postgres.query(`INSERT INTO platform_sources(id,workspace_id,kind,owner_id,title,visibility,state) VALUES($1,$2,$3,$4,$5,$6,'draft')`,
         [sourceId,identity.workspaceId,input.kind,identity.userId,input.title.trim(),input.visibility]);
     }
@@ -71,10 +71,11 @@ export async function stageSourceVersion(db:PgDatabase,input:StageSourceInput):P
        ?(await db.postgres.query<{metadata:Record<string,unknown>}>('SELECT metadata FROM source_versions WHERE source_id=$1 AND revision=$2',[sourceId,existing.current_revision]))[0]:undefined;
       if(input.kind!=='document'||!approved?.metadata['originalHash']||approved.metadata['originalHash']!==input.metadata['originalHash'])throw new AppError('permission_denied','共享到课题组需要导师或组内管理员核对。');
     }
-    await validateDependencies(db,input.dependencies??[],sourceId);
+    const dependencies=input.dependencies??(existing?await readVersionDependencies(db,sourceId,existing.current_revision):[]);
+    await validateDependencies(db,dependencies,sourceId);
     if(input.parseId){const artifact=(await db.postgres.query<{source_id:string;workspace_id:string;quality:{state:string}}>('SELECT source_id,workspace_id,quality FROM source_parse_artifacts WHERE parse_id=$1',[input.parseId]))[0];if(!artifact||artifact.source_id!==sourceId||artifact.workspace_id!==identity.workspaceId||artifact.quality.state!=='ready')throw new AppError('invalid_argument','解析候选无效或未完成，未发布。');}
     await db.postgres.query(`INSERT INTO source_versions(source_id,revision,content_hash,body,metadata,author_id,parse_id) VALUES($1,$2,$3,$4,$5::jsonb,$6,$7)`,
-      [sourceId,revision,hash(input.body),input.body,JSON.stringify({...input.metadata,title:input.title.trim(),visibility:input.visibility,dependencyCount:input.dependencies?.length??0}),identity.userId,input.parseId??null]);
+      [sourceId,revision,hash(input.body),input.body,JSON.stringify({...input.metadata,title:input.title.trim(),visibility:input.visibility,dependencyCount:dependencies.length}),identity.userId,input.parseId??null]);
     for(let ordinal=0;ordinal<input.parts.length;ordinal++){
       const part=input.parts[ordinal]!;
       if(!part.body.trim()||part.body.length>50000)throw new AppError('invalid_argument','分块为空或超过单块上限。');
@@ -84,7 +85,7 @@ export async function stageSourceVersion(db:PgDatabase,input:StageSourceInput):P
         part.vector?vecToBlob(part.vector):null,part.vectorModel??null,part.vector?.length??null,part.vector?embeddingHash(embeddingInput(input.title.trim(),part.body,part.locator)):null]);
       if(input.parseId)await db.postgres.query(`UPDATE source_parts SET parse_id=$4,parent_id=$5,source_ranges=$6::jsonb,parent_ranges=$7::jsonb,embedding_tokens=$8,retrieval_text=$9 WHERE source_id=$1 AND revision=$2 AND id=$3`,[sourceId,revision,id,input.parseId,part.locator['parentId']??null,JSON.stringify(part.locator['sourceRanges']??[]),JSON.stringify(part.locator['parentRanges']??[]),part.locator['embeddingTokens']??null,part.locator['retrievalText']??null]);
     }
-    for(const dep of input.dependencies??[])await db.postgres.query('INSERT INTO source_dependencies(source_id,revision,dependency_id,dependency_revision) VALUES($1,$2,$3,$4)',[sourceId,revision,dep.sourceId,dep.revision]);
+    for(const dep of dependencies)await db.postgres.query('INSERT INTO source_dependencies(source_id,revision,dependency_id,dependency_revision) VALUES($1,$2,$3,$4)',[sourceId,revision,dep.sourceId,dep.revision]);
     await db.postgres.query(`UPDATE platform_sources SET pending_revision=$2,pending_generation=$3,updated_at=now() WHERE id=$1`,[sourceId,revision,generation]);
     await db.postgres.query(`INSERT INTO index_outbox(id,workspace_id,source_id,revision,generation,action,model_key,parse_id,retrieval_profile) VALUES($1,$2,$3,$4,$5,'upsert',$6,$7,$8)`,[jobId,identity.workspaceId,sourceId,revision,generation,input.modelKey,input.parseId??null,input.parseId?'rag-v2':null]);
     await db.postgres.query(`INSERT INTO platform_audit(id,workspace_id,actor_id,action,object_id,detail) VALUES($1,$2,$3,'source.stage',$4,$5::jsonb)`,

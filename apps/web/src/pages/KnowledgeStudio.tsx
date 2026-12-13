@@ -1,12 +1,17 @@
-import {PageTitle} from '../components/PageTitle.tsx';
-import {Suspense,lazy} from 'react';
 import {Link,useSearchParams} from 'react-router-dom';
 import {useAuth} from '../auth.tsx';
-import {KnowledgeProposals} from './KnowledgeProposals.tsx';
-const Experiences=lazy(()=>import('./KnowledgePage.tsx').then(m=>({default:m.KnowledgePage})));
-const Conflicts=lazy(()=>import('./KnowledgeReviewPage.tsx').then(m=>({default:m.KnowledgeReviewPage})));
+import {KnowledgePage} from './KnowledgePage.tsx';
+import {KnowledgeReviewPage} from './KnowledgeReviewPage.tsx';
+import {PageTitle} from '../components/PageTitle.tsx';
+
 export function KnowledgeStudio(){
- const {can}=useAuth();const [params]=useSearchParams();const tab=params.get('tab')??'proposals';
- return <section className="knowledge-studio"><header className="kp-page-heading"><div><PageTitle icon="capture">草稿与审核</PageTitle><p>核对草稿与来源，处理冲突后发布到知识库。</p></div></header><nav className="kp-tabs" aria-label="草稿工作区"><Link className={tab==='proposals'?'active':''} to="/drafts">Wiki / FAQ 草稿</Link><Link className={tab==='experience'?'active':''} to="/drafts?tab=experience">经验与记录</Link>{can('knowledge.review')&&<Link className={tab==='conflicts'?'active':''} to="/drafts?tab=conflicts">冲突处理</Link>}</nav>
- <Suspense fallback={<p role="status">正在读取草稿…</p>}>{tab==='experience'?<Experiences embedded/>:tab==='conflicts'?(can('knowledge.review')?<Conflicts embedded/>:<p role="alert">只有知识审核者可处理冲突。</p>):<KnowledgeProposals embedded/>}</Suspense></section>;
+  const {can}=useAuth();
+  const [params]=useSearchParams();
+  const focus=params.get('focus');
+  const review=params.get('tab')==='conflicts' && can('knowledge.review');
+  return <section className="knowledge-studio">
+    <header className="kp-page-heading"><PageTitle icon="experience">方法与经验</PageTitle><Link className="btn" to="/library">返回资料库</Link></header>
+    {can('knowledge.review')&&<nav className="kp-tabs" aria-label="经验记录"><Link className={!review?'active':''} to="/drafts">经验记录</Link><Link className={review?'active':''} to="/drafts?tab=conflicts">待核对</Link></nav>}
+    {review?<KnowledgeReviewPage embedded key={focus} focus={focus}/>:<KnowledgePage embedded key={focus} focus={focus}/>}
+  </section>;
 }

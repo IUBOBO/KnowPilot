@@ -484,6 +484,7 @@ export interface UpdateSubmissionResponse {
 
 /** POST /api/v1/submissions/:id/status 的请求体 */
 export interface UpdateSubmissionStatusRequest {
+  expectedRevision?: number;
   status: SubmissionStatus;
   /** 进入新状态的实际日期（YYYY-MM-DD）；不填表示未知，不自动拿当前时间冒充。 */
   statusSince?: string;

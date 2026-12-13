@@ -107,6 +107,15 @@ const newest = db.prepare(`INSERT INTO knowledge_entries
 for (let i=0;i<201;i++) (await newest.run('recent-fixture-'+i,author.id,'recent-fixture-group-'+i));
 const list = await request('/api/v1/knowledge?limit=200',reviewer);
 assert.equal((await list.json() as { items: KnowledgeEntry[] }).items.some((entry)=>entry.id===baseline.entry.id),false);
+const focusedDraft = '/api/v1/knowledge?focus=' + duplicate.entry.id;
+const myFocused = await request(focusedDraft, other);
+assert.deepEqual((await myFocused.json() as {items: KnowledgeEntry[]}).items.map(entry => entry.id), [duplicate.entry.id]);
+const hiddenDraft = await request(focusedDraft, reviewer);
+assert.deepEqual((await hiddenDraft.json() as {items: KnowledgeEntry[]}).items, []);
+const focusedReview = await request('/api/v1/knowledge/review?focus=' + supplement.entry.id, reviewer);
+assert.deepEqual((await focusedReview.json() as KnowledgeReviewQueueResponse).items.map(entry => entry.id), [supplement.entry.id]);
+const staleReview = await request('/api/v1/knowledge/review?focus=' + baseline.entry.id, reviewer);
+assert.deepEqual((await staleReview.json() as KnowledgeReviewQueueResponse).items, []);
 const queue = await request('/api/v1/knowledge/review',reviewer);
 assert.equal(queue.status,200);
 const queueBody = await queue.json() as KnowledgeReviewQueueResponse;

@@ -6,21 +6,6 @@
  * 不要在前端手抄一遍"看起来一样"的 interface —— 那就等于没有契约。
  */
 
-export * from './mentor-feedback.ts';
-export * from './meeting-record.ts';
-export * from './research-advice.ts';
-export * from './meeting-preparation.ts';
-export * from './research-history.ts';
-export * from './mentor-workspace.ts';
-export * from './research-tasks.ts';
-export * from './research-progress.ts';
-export * from './student-workspace.ts';
-export * from './meeting-submissions.ts';
-export * from './meeting.ts';
-export * from './meeting-instance.ts';
-export * from './meeting-schedule.ts';
-export * from './meeting-channel.ts';
-export * from './meeting-notifications.ts';
 export * from './errors.ts';
 export * from './text.ts';
 export * from './documents.ts';
@@ -32,6 +17,7 @@ export * from './answer-table.ts';
 export * from './answer-math.ts';
 export * from './answer-preview.ts';
 export * from './submissions.ts';
+export * from './submission-change.ts';
 export * from './code-assets.ts';
 export * from './uploads.ts';
 export * from './organize.ts';
@@ -72,7 +58,6 @@ export interface HealthResponse {
   /** ISO 8601 时间戳 */
   time: string;
 }
-export * from './growth-archive.ts';
 export * from './workspaces.ts';
 export * from './sources-v2.ts';
 export * from './retrieval-v2.ts';
@@ -84,3 +69,6 @@ export * from './chat-history.ts';
 export * from './document-ir.ts';
 export * from './rag-evidence.ts';
 export * from './platform-fields.ts';
+
+export * from './personal-history.ts';
+export {routeTask, type TaskRoute} from './task-route.ts';

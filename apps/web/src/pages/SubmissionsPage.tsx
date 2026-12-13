@@ -1,3 +1,4 @@
+import {RevisionChecklist} from './submissions/RevisionChecklist.tsx';
 import {ActionMenu,Button} from '../components/ui/controls.tsx';
 import { JournalSummary } from '../components/JournalSummary.tsx';
 import { JournalMark } from '../components/JournalMark.tsx';
@@ -19,7 +20,7 @@ import {
   type UpdateSubmissionResponse,
   type UpdateSubmissionStatusResponse,
 } from '@knowpilot/shared';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { apiGet, apiPatch, apiPost, isAbort, toApiError, type ApiError } from '../api.ts';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { EmptyState } from '../components/EmptyState.tsx';
@@ -73,10 +74,21 @@ function parseSubmissionFilter(raw: string | null): SubmissionFilter {
 }
 
 export function SubmissionsPage() {
-  const [params] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  useEffect(() => {
+    const query = new URLSearchParams(location.search);
+    if (!query.has('templates') && !query.has('templateId')) return;
+    query.delete('templates');
+    query.delete('templateId');
+    void navigate({ pathname:location.pathname, search:query.toString(), hash:location.hash }, {
+      replace:true, state:location.state, preventScrollReset:true,
+    });
+  }, [location, navigate]);
+  const [checklist,setChecklist]=useState<Submission>();
   /** 筛选落 URL（`filter=active|done|overdue`，全部时不带参数）：
    *  能刷新、能收藏、能按后退键回到上一档 —— 与知识库材料标签页同一条约定。 */
-  const filter = parseSubmissionFilter(params.get('filter'));
+  const filter = parseSubmissionFilter(new URLSearchParams(location.search).get('filter'));
 
   const [items, setItems] = useState<readonly Submission[] | null>(null);
   const [listError, setListError] = useState<ApiError | null>(null);
@@ -455,7 +467,7 @@ export function SubmissionsPage() {
             </span>
             <h1>投稿台账</h1>
           </div>
-          <p className="lead">登记并追踪课题组稿件的审稿流转状态与时间线。</p>
+          <p className="lead">登记稿件，追踪审稿状态与时间线。</p>
         </div>
         <div className="page-head-actions">
           {/* 全页**只留这一个**刷新（原先列表卡片右上角还有一个）。
@@ -470,6 +482,7 @@ export function SubmissionsPage() {
         </div>
       </div>
 
+      {checklist&&<RevisionChecklist submissionId={checklist.id} title={checklist.title} onClose={()=>setChecklist(undefined)}/>}
       {/* 快速筛选条：点一下就把列表收到那一档，不用靠滚动去数。
           做成 <Link> 而不是按钮 —— 每一档都有自己的地址（同知识库材料标签页）。
           计数来自服务端已按权限过滤后的数据，前端不再判一次归属。 */}
@@ -657,6 +670,7 @@ export function SubmissionsPage() {
                 key={s.id}
                 submission={s}
                 initialExpanded={index === 0}
+                onChecklist={()=>setChecklist(s)}
                 patrolTask={taskBySubmission.get(s.id)}
                 busy={busyId === s.id}
                 editing={editingId === s.id}
@@ -844,6 +858,7 @@ function SubmissionItem({
   busy,
   editing,
   onToggleEdit,
+  onChecklist,
   error,
   onSubmit,
   onDismiss,
@@ -860,6 +875,7 @@ function SubmissionItem({
   /** 这一行是否正展开着"改状态"编辑条。状态由父组件持有（见 SubmissionsPage 里的说明）。 */
   editing: boolean;
   onToggleEdit: () => void;
+  onChecklist: () => void;
   error: ApiError | null;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onDismiss: (task: PatrolTask) => void;
@@ -900,6 +916,7 @@ function SubmissionItem({
           <span className={`pill sub-status-pill ${statusTone(s.status)}`}>{SUBMISSION_STATUS_LABELS[s.status]}</span>
           {patrolTask !== undefined && <OverduePill task={patrolTask} />}
         </div>
+        <Button size="small" onClick={onChecklist}>返修清单</Button>
         {canEdit && (
           <Button size="small" onClick={onEditDetails}>编辑资料</Button>
         )}

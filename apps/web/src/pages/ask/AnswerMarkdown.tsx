@@ -1,7 +1,7 @@
 import { lazy, Suspense, useId, type ReactNode } from 'react';
 import {
-  answerInlineToken, extractEvidenceIds, MAX_ANSWER_FORMULA_LENGTH,
-  readAnswerCodeFence, readAnswerDisplayMath, readAnswerTable, stripAnswerEvidenceMarkers, type Citation,
+  answerInlineToken, MAX_ANSWER_FORMULA_LENGTH,
+  readAnswerCodeFence, readAnswerDisplayMath, readAnswerTable, type Citation,
 } from '@knowpilot/shared';
 import { formatAnswerQueryTimes } from '../../format.ts';
 import { renderAnswerCitations, type CitationOpenContext } from './AnswerSources.tsx';
@@ -55,14 +55,16 @@ export function FinalAnswerBody({ text, byId, citationOpen }: {
     }
     i += 1;
   }
-  if (detailAt <= 0) return <AnswerBody text={text} {...sources} />;
+  if (detailAt < 0) return <AnswerBody text={text} {...sources} />;
 
+  const summary = lines.slice(0, detailAt).join('\n').trim();
   const details = lines.slice(detailAt + 1).join('\n').trim();
+  if (!summary) return <AnswerBody text={details} {...sources} />;
   return (
     <>
-      <AnswerBody text={lines.slice(0, detailAt).join('\n')} {...sources} />
-      {details !== '' && (
-        <details className="answer-notes">
+      <AnswerBody text={summary} {...sources} />
+      {details !== '' && details !== summary && (
+        <details className="answer-notes answer-detail-disclosure">
           <summary>详细说明</summary>
           <AnswerBody text={details} {...sources} />
         </details>
@@ -91,9 +93,9 @@ export function AnswerBody({ text, byId, citationOpen, equations: answerRefs }: 
     const math = fence === null ? readAnswerDisplayMath(lines, i) : null;
     if (fence !== null) {
       addProse(i);
-      blocks.push(
-        <pre className="ask-answer-code" key={i} tabIndex={0} role="region" aria-label="回答代码"><code>{fence.code}</code></pre>,
-      );
+      blocks.push(fence.isMath
+        ? <AnswerMath key={i} source={fence.code} raw={lines.slice(i, fence.end).join('\n')} display standalone equations={equations} />
+        : <pre className="ask-answer-code" key={i} tabIndex={0} role="region" aria-label="回答代码"><code>{fence.code}</code></pre>);
       i = start = fence.end;
       continue;
     }
@@ -119,22 +121,13 @@ export function AnswerBody({ text, byId, citationOpen, equations: answerRefs }: 
           <table className="ask-answer-table" style={{ minWidth: table.headers.length * 7.5 + 'rem' }}>
             <thead><tr>{table.headers.map((cell, col) => <th scope="col" key={col}>{renderAnswerInline(cell, byId, equations, citationOpen)}</th>)}</tr></thead>
             <tbody>
-              {table.rows.map((row, index) => {
-                const ids = [...new Set(row.cells.flatMap(extractEvidenceIds))];
-                const cells = row.cells.map((cell) => stripAnswerEvidenceMarkers(cell).trim());
-                const coreColumn = cells.findIndex((cell, col) => cell !== '' && !/^(序号|行号|#)$/u.test(table.headers[col]!));
-                const markers = ids.map((id) => `[${id}]`).join(' ');
-                return (
-                  <tr key={index}>
-                    {cells.map((cell, col) => (
-                      <td key={col}>
-                        {renderAnswerInline(cell, byId, equations, citationOpen)}
-                        {col === Math.max(0, coreColumn) && markers !== '' && <> {renderAnswerCitations(markers, byId, citationOpen)}</>}
-                      </td>
-                    ))}
-                  </tr>
-                );
-              })}
+              {table.rows.map((row, index) => (
+                <tr key={index}>
+                  {row.cells.map((cell, col) => (
+                    <td key={col}>{renderAnswerInline(cell, byId, equations, citationOpen)}</td>
+                  ))}
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>,
@@ -179,12 +172,19 @@ function renderAnswerInline(text: string, byId: ReadonlyMap<string, Citation>, e
   for (const token of text.matchAll(answerInlineToken())) {
     const start = token.index;
     if (start > end) nodes.push(<span key={end}>{renderAnswerCitations(formatAnswerQueryTimes(text.slice(end, start)), byId, citationOpen)}</span>);
-    const { escaped, code, paren, dollar, displayDollar, displayBracket, ref, label, strong, emphasis } = token.groups!;
+    const { escaped, code, paren, dollar, displayDollar, displayBracket, ref, label, strong, emphasis, scriptTag, scriptText, bare } = token.groups!;
     const display = displayDollar ?? displayBracket;
     const formula = display ?? paren ?? dollar;
     if (escaped !== undefined) nodes.push(<span key={start}>{escaped}</span>);
     else if (code !== undefined) nodes.push(<code key={start}>{code}</code>);
-    else if (formula !== undefined) {
+    else if (scriptTag !== undefined) {
+      const Tag = scriptTag === 'sub' ? 'sub' : 'sup';
+      nodes.push(<Tag key={start} data-answer-formula={token[0]}>{scriptText}</Tag>);
+    } else if (bare !== undefined) {
+      // In plain notation 10^-12 means 10^{-12}. TeX needs explicit grouping.
+      const tex = bare.replaceAll('−', '-').replace(/([_^])([+-]?\d+)/gu, '$1{$2}');
+      nodes.push(<AnswerMath key={start} source={tex} raw={bare} equations={equations} />);
+    } else if (formula !== undefined) {
       nodes.push(<AnswerMath key={start} source={formula} raw={token[0]} display={display !== undefined} equations={equations} />);
     } else if (ref !== undefined) {
       const target = equations.get(label!);

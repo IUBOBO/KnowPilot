@@ -75,14 +75,14 @@ function GroupSettings({channel, data, sources, busy, run}:{
     {!local && <datalist id={'qq-groups-'+channel.id}>{groups.map(item=><option key={item.groupOpenId} value={item.groupOpenId}/>)}</datalist>}
     {groupId && <form key={groupId+':'+(group?.revision??0)} onSubmit={save}>
       <fieldset className="source-picker"><legend>允许在群内引用的资料</legend>
-        {sources.length===0 && <p>请先在知识库发布对整个工作区可见且有依据的资料。</p>}
+        {sources.length===0 && <p>请先在资料库共享一份已可检索的文档。</p>}
         {sources.map(source=><label key={source.id}>
           <input name="sourceId" type="checkbox" value={source.id} defaultChecked={group?.sourceIds.includes(source.id)}/>
           <span>{source.title}<small>版本 {source.revision}</small></span>
         </label>)}
       </fieldset>
       <label className="kp-check"><input name="allowGroup" type="checkbox" defaultChecked={group?.enabled}/>
-        {local?'允许本群所有成员直接 @ 机器人查询所选资料':'启用本群已绑定成员的 @ 问答'}
+        允许本群所有成员直接 @ 机器人查询所选文档
       </label>
       <button className="btn primary" disabled={busy}>保存群范围</button>
     </form>}
@@ -106,7 +106,7 @@ export function QqSettings() {
     ]);
     const library = channels.canManage ? await listKnowledgeSources(signal,'published') : [];
     signal.throwIfAborted();
-    setData(channels); setSources(library.filter(s=>s.visibility==='workspace'&&s.state==='published'&&s.grounded));
+    setData(channels); setSources(library.filter(s=>s.kind==='document'&&s.visibility==='workspace'&&s.state==='published'&&s.grounded));
     setDeliveries(history.deliveries);
   }
   useEffect(()=>{
@@ -131,7 +131,7 @@ export function QqSettings() {
   const statuses:Record<string,string> = {sent:'已发送',unknown:'投递待核实',failed:'发送失败',prepared:'已准备',sending:'发送中'};
   return <section className="knowledge-main">
     <header className="kp-page-heading"><div><PageTitle icon="config">QQ 机器人</PageTitle>
-      <p>本地单群问答 · 成员直接 @ 提问，机器人从本群获准资料中摘取答案并注明出处。</p></div>
+      <p>群内 @ 可查询本群获准的文档。绑定 QQ 后，可通过 Webhook 私聊查询自己的可见资料与台账。</p></div>
       <button className="btn" disabled={busy} onClick={()=>void run(()=>Promise.resolve(),'已刷新状态。')}>刷新状态</button>
     </header>
     {error&&<p className="kp-error" role="alert">{error}</p>}
@@ -150,7 +150,7 @@ export function QqSettings() {
       </dl>
       {isAdmin&&<ConnectionSettings key={channel.revision} channel={channel} busy={busy} run={run}/>}
       {isAdmin&&<GroupSettings key={channel.transport} channel={channel} data={data} sources={sources} busy={busy} run={run}/>}
-      {channel.transport==='webhook'&&<><h3>我的 QQ 身份</h3>
+      {channel.transport==='webhook'&&<><h3>我的 QQ 身份</h3><p>绑定后可私聊机器人提问。30 分钟内发「追问：…」可接着查询同一件事。</p>
         {data.bindings.filter(b=>b.channelId===channel.id&&b.active).map(b=><p key={b.channelId}>已绑定，标识末 6 位 {b.platformSuffix} <button className="btn" disabled={busy} onClick={()=>void run(()=>apiPost('/api/v2/qq/channels/'+channel.id+'/unbind',{}),'已解绑。')}>解绑</button></p>)}
         <button className="btn" disabled={busy} onClick={()=>void run(async()=>{
           const result=await apiPost<{command:string}>('/api/v2/qq/channels/'+channel.id+'/bind-challenge',{});

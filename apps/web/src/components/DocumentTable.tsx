@@ -164,10 +164,10 @@ function DocumentRow({ doc, busy, canReindex, onReindex, onDelete, onOpen }: {
           {/* 按钮对每一份都显示、不等"过时"才出现（只有过时的才给按钮的话，
               用户会以为这是某种异常处理入口）。过时的行有黄色标记指路，
               想主动重切某一份时也不用先想办法把它标成过时。 */}
-          <ActionMenu compact ariaLabel={'文档操作：'+doc.title} items={[
+          {doc.inManagementScope !== false && <ActionMenu compact ariaLabel={'文档操作：'+doc.title} items={[
            {label:'重建索引（v'+INDEX_VERSION+'）',disabled:busy,onSelect:()=>onReindex(doc.id)},
            doc.knowledgeEntryId!==null?{label:'知识撤回',href:'/drafts?tab=experience'}:{label:'删除文档',danger:true,disabled:busy,onSelect:()=>onDelete(doc)},
-          ]}/>
+          ]}/>}
         </td>
       )}
     </tr>

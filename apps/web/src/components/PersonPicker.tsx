@@ -40,13 +40,11 @@ export function PersonPicker({
 
   const describe = (person: Person) => {
     if (person.studentNoVisible && person.studentNo) return person.name + '（' + person.studentNo + '）';
-    const group = person.groupId;
     const others = results.filter(p => p.id !== person.id && p.name === person.name);
-    if (group && others.every(p => p.groupId !== group)) return person.name + '（' + group + '）';
     // Legacy record IDs may share a prefix. Keep that short form only when it distinguishes the choices.
     const prefix = person.id.slice(0,8);
     const recordId = others.some(p => p.id.startsWith(prefix)) ? person.id : prefix;
-    return person.name + '（' + (group ? group + ' · ' : '') + '档案 ' + recordId + '）';
+    return person.name + '（档案 ' + recordId + '）';
   };
   const shown = selected ?? results.find(p=>p.id===selectedId);
   return (

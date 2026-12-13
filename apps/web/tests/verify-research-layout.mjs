@@ -35,22 +35,21 @@ try{
  const handle=page.getByRole('separator',{name:'调整回答与侧栏宽度'});
  const answer=page.locator('.research-content');
  await side.getByRole('button',{name:'当前会话',exact:true}).waitFor();
- await page.getByRole('button',{name:'研究目录',exact:true}).click();
- await side.getByRole('button',{name:'实验与投稿状态',exact:true}).click();
- await page.waitForFunction(()=>document.querySelector('.research-content').scrollTop>0);
- await side.getByRole('button',{name:'历史记录',exact:true}).click();
- assert.equal(await handle.getAttribute('aria-valuenow'),'60');
+ const pageActions=page.locator('.smart-heading-actions');
+ assert.deepEqual(await pageActions.getByRole('button').allTextContents(),['新建会话']);
+ assert.equal(await pageActions.getByRole('link').count(),0);
+ assert.equal(await handle.getAttribute('aria-valuenow'),'70');
  await handle.focus();await page.keyboard.press('ArrowLeft');
- assert.equal(await handle.getAttribute('aria-valuenow'),'58');
- await page.reload();await handle.waitFor();assert.equal(await handle.getAttribute('aria-valuenow'),'58');
- await handle.dblclick();assert.equal(await handle.getAttribute('aria-valuenow'),'60');
- checks.push('默认六四分栏、键盘调宽、刷新恢复、双击复位、目录定位');
+ assert.equal(await handle.getAttribute('aria-valuenow'),'68');
+ await page.reload();await handle.waitFor();assert.equal(await handle.getAttribute('aria-valuenow'),'68');
+ await handle.dblclick();assert.equal(await handle.getAttribute('aria-valuenow'),'70');
+ checks.push('默认七三分栏、键盘调宽、刷新恢复、双击复位、精简页头');
  for(const width of [1920,1600,1280,768,360]){
    await page.setViewportSize({width,height:900});
    if(width>=1280){
      await handle.waitFor();
      const box=await answer.boundingBox(),panel=await side.boundingBox(),form=await page.locator('.ask-form').boundingBox();
-     assert(Math.abs(box.x-form.x)<=2 && Math.abs(box.width/(box.width+panel.width)-.6)<.02);
+     assert(box && panel && form && panel.x>box.x && Math.abs(box.width/(box.width+panel.width)-Number(await handle.getAttribute('aria-valuenow'))/100)<.025);
    }else{
      await page.getByRole('button',{name:'侧栏',exact:true}).click();
      await side.getByRole('button',{name:'全部历史',exact:true}).click();
@@ -63,7 +62,7 @@ try{
  checks.push('五档尺寸对齐、独立面板与窄屏切换');
  const partial=await open(context,{...response,delivery:{...response.delivery,status:'partial',stopReason:'no_new_evidence'}});
  await partial.getByText('连续补读未找到新证据。',{exact:false}).waitFor();
- await partial.getByRole('note').getByText('实验细节仍需进一步核实。',{exact:true}).waitFor();
+ assert.equal(await partial.getByText('实验细节仍需进一步核实。',{exact:true}).count(),0);
  assert.equal(await partial.getByRole('button',{name:'继续检索',exact:true}).count(),0);
  await partial.close();
  checks.push('连续无新增证据的停止原因、遗留问题和续跑资格');

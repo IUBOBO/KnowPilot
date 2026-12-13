@@ -1,296 +1,157 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { AskRecord, HomeLibraryItem, HomeLibrarySummary, HomeOverviewResponse, MePendingSummary } from '@knowpilot/shared';
+import type { HomeLibraryItem, HomeOverviewResponse, MaterialReviewItem } from '@knowpilot/shared';
 import { apiGet, isAbort, toApiError, type ApiError } from '../api.ts';
-import { EmptyState } from '../components/EmptyState.tsx';
-import { PageTitle } from '../components/PageTitle.tsx';
-import { ErrorNotice } from '../components/ErrorNotice.tsx';
-import { SkeletonList } from '../components/Skeleton.tsx';
-import { SystemHealth } from '../components/SystemHealth.tsx';
-import { useAuth } from '../auth.tsx';
 import { useDocumentUploads } from '../components/DocumentUploads.tsx';
-import { Button } from '../components/ui/controls.tsx';
-import { DOCUMENT_FILE_ACCEPT } from '../document-parsing.ts';
-import { fmtDateTime, fmtDuration } from '../format.ts';
+import { LedgerDeletionActivity } from '../components/LedgerDeletionActivity.tsx';
+import { ErrorNotice } from '../components/ErrorNotice.tsx';
+import { SkeletonLines } from '../components/Skeleton.tsx';
+import { UiIcon } from '../components/ui/controls.tsx';
+import { fmtDate } from '../format.ts';
+import { NavGlyph } from '../nav-icons.tsx';
+import { useAuth } from '../auth.tsx';
+import { RecentConversations } from '../components/knowledge/ChatContext.tsx';
+import {questionWatchLink} from '../search-links.ts';
+import './home-page.css';
 
-const DocumentsPage = lazy(() => import('./DocumentsPage.tsx').then(m => ({ default: m.DocumentsPage })));
+const longDate = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
+const libraryStatus: Record<HomeLibraryItem['status'], string> = {
+  ready: '可检索', processing: '处理中', failed: '处理失败', review: '待核对', withdrawn: '已撤回', unavailable: '暂不可检索',
+};
+const reviewLabels: Record<MaterialReviewItem['kind'], string> = {
+  objection: '收到资料质疑', draft: '待确认入库', conflict: '待裁决冲突', parse: '待核对解析', watch: '你的问题有了新依据',
+};
+const PAGE_SIZE = 8;
+
+function reviewLink(item: MaterialReviewItem) {
+  const id = encodeURIComponent(item.id);
+  switch (item.kind) {
+    case 'watch': return questionWatchLink(item);
+    case 'draft': return '/drafts?focus=' + id;
+    case 'conflict': return '/drafts?tab=conflicts&focus=' + id;
+    case 'parse': return '/library?parse=' + encodeURIComponent(item.sourceId);
+    case 'objection': return '/library?read=' + encodeURIComponent(item.sourceId) + '&objection=' + id;
+  }
+}
+
+function ReviewList({items}: {items: MaterialReviewItem[]}) {
+  const [visible, setVisible] = useState(PAGE_SIZE);
+  if (!items.length) return <p className="dashboard-empty"><UiIcon name="check" size={20}/>当前没有需要你处理的资料。</p>;
+  return <>
+    <ul className="dashboard-list">
+      {items.slice(0, visible).map(item => <li key={item.kind + ':' + item.id}>
+        <Link to={reviewLink(item)} className="dashboard-review">
+          <span className="dashboard-doc-body">
+            <span className="dashboard-review-meta">
+              <span className={'dashboard-review-kind kind-' + item.kind}>{reviewLabels[item.kind]}</span>
+              <time dateTime={item.createdAt}>{fmtDate(item.createdAt)}</time>
+            </span>
+            <strong>{item.title}</strong>
+            {item.description && <span className="dashboard-review-description">{item.description}</span>}
+          </span>
+          <UiIcon name="right" size={15}/>
+        </Link>
+      </li>)}
+    </ul>
+    {items.length > visible && <button type="button" className="link-btn" onClick={() => setVisible(n => n + PAGE_SIZE)}>显示更多待办（剩余 {items.length - visible} 项）</button>}
+  </>;
+}
+
+function RecentItem({ item }: { item: HomeLibraryItem }) {
+  const id = encodeURIComponent(item.id);
+  const path = item.target === 'source' ? '/library?read=' + id : '/library?view=tools&focus=' + id;
+  return <li><Link className="dashboard-document" to={path}>
+    <span className="dashboard-doc-icon"><NavGlyph name="docs" size={21}/></span>
+    <span className="dashboard-doc-body">
+      <strong>{item.title}</strong>
+      <small>{item.ingestedAt && <><time dateTime={item.ingestedAt}>{fmtDate(item.ingestedAt)}</time><span aria-hidden="true"> · </span></>}
+        <span className={'dashboard-doc-status status-' + item.status}>{libraryStatus[item.status]}</span>
+      </small>
+    </span>
+    <UiIcon name="right" size={15}/>
+  </Link></li>;
+}
 
 export function HomePage() {
-  return (
-    <>
-      <header className="kp-page-heading"><div>
-        <PageTitle icon="home">工作概览</PageTitle>
-        <p>查看待办、最近问答和知识库收录情况。</p>
-      </div></header>
-
-      <MyOverview />
-      <SystemHealth />
-    </>
-  );
-}
-
-type OverviewState =
-  | { kind: 'loading' }
-  | { kind: 'ok'; data: HomeOverviewResponse }
-  | { kind: 'error'; error: ApiError };
-
-function MyOverview() {
-  const [state, setState] = useState<OverviewState>({ kind: 'loading' });
-
-  const [attempt, setAttempt] = useState(0);
+  const { can, user } = useAuth();
   const { documentListRevision } = useDocumentUploads();
-
+  const [data, setData] = useState<HomeOverviewResponse>();
+  const [error, setError] = useState<ApiError>();
+  const [attempt, setAttempt] = useState(0);
+  const reload = useCallback(() => setAttempt(n => n + 1), []);
+  const [now, setNow] = useState(() => new Date());
+  const today = fmtDate(now.toISOString());
   useEffect(() => {
-    const ac = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function load() {
+    const controller = new AbortController();
+    let loading = false;
+    let timer: number;
+    async function refresh() {
+      if (document.hidden || loading) return;
+      loading = true;
+      window.clearTimeout(timer);
+      setNow(new Date());
+      setError(undefined);
+      let interval = 60_000;
       try {
-        const data = await apiGet<HomeOverviewResponse>('/api/v1/me/overview?view=home', ac.signal);
-        if (ac.signal.aborted) return;
-        setState({ kind: 'ok', data });
-        if (data.library?.recent.some(item => item.status === 'processing')) timer = setTimeout(load, 5000);
-      } catch (err) {
-        if (!isAbort(err) && !ac.signal.aborted) setState({ kind: 'error', error: toApiError(err) });
+        const result = await apiGet<HomeOverviewResponse>('/api/v1/me/overview?view=home', controller.signal, { cache: 'no-store' });
+        if (!controller.signal.aborted) {
+          setData(result);
+          if (result.library?.recent.some(item => item.status === 'processing')) interval = 5_000;
+        }
+      } catch (reason) {
+        if (!controller.signal.aborted && !isAbort(reason)) {
+          setData(undefined);
+          setError(toApiError(reason));
+        }
+      } finally {
+        loading = false;
+        if (!controller.signal.aborted && !document.hidden) timer = window.setTimeout(refresh, interval);
       }
     }
-    void load();
-    return () => { ac.abort(); clearTimeout(timer); };
+    void refresh();
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }, [attempt, documentListRevision]);
+  const library = data?.library;
 
-  if (state.kind === 'loading') {
-    // 骨架照着**最终页面的样子**搭：三张卡，标题照常显示，只把数据区换成骨架。
-    // 标题来自常量、不来自接口，加载期间显示它不但不撒谎，还能让整页高度
-    // 一次到位 —— 内容到达时只有数据区在换，页面不会往下撑一截。
-    return (
-      <div className="home-overview">
-        <div className="card home-workbench">
-          <h2>待我处理</h2>
-          <SkeletonList rows={3} />
-        </div>
-        <div className="card home-recent-asks">
-          <h2>最近问答</h2>
-          <SkeletonList rows={3} />
-        </div>
-        <div className="card home-knowledge">
-          <h2>知识库</h2>
-          <SkeletonList rows={3} />
-        </div>
+  return <div className="dashboard">
+    <header className="dashboard-heading">
+      <div className="dashboard-intro"><time dateTime={today}>{longDate.format(now)}</time><h1>首页</h1></div>
+      <div className="dashboard-heading-actions">
+        {library && <Link className="dashboard-library-count" to="/library">
+          <strong>{library.total.toLocaleString('zh-CN')}</strong><span>份可见资料</span>
+        </Link>}
+        <Link className="btn" to="/tasks"><UiIcon name="task" size={17}/>任务中心</Link>
+        {can('chat.use') && <Link className="btn primary" to="/workbench"><NavGlyph name="search" size={17}/>知识检索</Link>}
       </div>
-    );
-  }
-
-  if (state.kind === 'error') {
-    return (
-      <div className="card">
-        <ErrorNotice error={state.error} onRetry={() => setAttempt(n => n + 1)} />
-      </div>
-    );
-  }
-
-  const { askRecords, pending, library } = state.data;
-
-  return (
-    <div className="home-overview">
-      <WorkbenchCard pending={pending} />
-      <RecentAsksCard records={askRecords} />
-      <KnowledgeCard library={library} />
+    </header>
+    {error && <ErrorNotice error={error} onRetry={reload}/>}
+    <div className="dashboard-grid">
+      <section className="dashboard-card dashboard-agenda" aria-labelledby="today-heading">
+        <div className="dashboard-section-heading">
+          <div className="dashboard-calendar" aria-hidden="true"><span>{now.getMonth() + 1} 月</span><strong>{now.getDate()}</strong></div>
+          <h2 id="today-heading">今天待办</h2>
+          {Array.isArray(data?.reviewQueue) && <span className="dashboard-task-count">{data.reviewQueue.length} 项</span>}
+        </div>
+        {error ? <p className="dashboard-empty">暂时无法读取待办。</p> : !data ? <SkeletonLines rows={2}/> : Array.isArray(data.reviewQueue) ? <ReviewList items={data.reviewQueue}/> :
+          <p className="dashboard-empty" role="status">资料待办暂时不可用。<button type="button" className="link-btn" onClick={reload}>重试</button></p>}
+      </section>
+      <section className="dashboard-card" aria-labelledby="recent-heading">
+        <div className="dashboard-section-heading"><h2 id="recent-heading">最近消息</h2><Link className="dashboard-more" to="/library">查看资料库<UiIcon name="right" size={14}/></Link></div>
+        <h3 className="dashboard-message-heading">最近入库</h3>
+        {error ? <p className="dashboard-empty">暂时无法读取入库记录。</p> : !data ? <SkeletonLines rows={3}/> : !library ? <p className="dashboard-empty">当前账号没有资料库访问权限。</p> :
+          library.recent.length === 0 ? <p className="dashboard-empty">资料库暂无入库记录。</p> :
+          <ul className="dashboard-list">{library.recent.map(item => <RecentItem key={item.id} item={item}/>)}</ul>}
+        {can('ledger.deletions.read') && <LedgerDeletionActivity canRestore={can('ledger.delete.all')}/>}
+      </section>
     </div>
-  );
-}
-
-function WorkbenchCard({ pending }: { pending: MePendingSummary }) {
-  const items = [
-    {
-      key: 'overdue',
-      label: '超期投稿',
-      hint: '超过各自阈值、还没处理的稿件',
-      count: pending.overdueSubmissions,
-      unit: '篇',
-      to: '/submissions?filter=overdue',
-    },
-    {
-      key: 'knowledge',
-      label: '待确认的知识草案',
-      hint: '你提交、还没确认入库的条目',
-      count: pending.proposedKnowledge,
-      unit: '条',
-      to: '/knowledge',
-    },
-    {
-      key: 'upload',
-      label: '未完成的上传',
-      hint: '还没传完的数据集文件',
-      count: pending.unfinishedUploads,
-      unit: '个',
-      to: '/datasets/upload',
-    },
-  ] as const;
-
-  // 只有"三项都拿得到且都是 0"才能说"今天没有需要处理的事"。
-  // 有拿不到的那一项时继续列行、写「无权查看」——"没有事"与"不许看"不能混成一句。
-  const allClear = items.every((item) => item.count === 0);
-
-  return (
-    <div className="card home-workbench">
-      <h2>待我处理</h2>
-      {allClear ? (
-        <EmptyState icon="home" illustration="all-clear">
-          今天没有需要处理的事。新的超期、草案与未完成上传会出现在这里。
-        </EmptyState>
-      ) : (
-        <ul className="workbench-list">
-          {items.map((item) => {
-            const main = (
-              <span className="workbench-main">
-                <span className="workbench-label">{item.label}</span>
-                <span className="workbench-hint">{item.hint}</span>
-              </span>
-            );
-            const tail =
-              item.count === null ? (
-                <span className="workbench-none">无权查看</span>
-              ) : item.count === 0 ? (
-                <span className="workbench-none">0 {item.unit}</span>
-              ) : (
-                <span className="workbench-count">
-                  {item.count}
-                  <span className="unit">{item.unit}</span>
-                </span>
-              );
-            return (
-              <li key={item.key}>
-                {item.count !== null && item.count > 0 ? (
-                  <Link className="workbench-item" data-kind={item.key} to={item.to}>
-                    {main}
-                    {tail}
-                  </Link>
-                ) : (
-                  <div className="workbench-item">
-                    {main}
-                    {tail}
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-function RecentAsksCard({ records }: { records: readonly AskRecord[] }) {
-  return (
-    <div className="card home-recent-asks">
-      <h2>
-        最近问答
-        <span className="card-actions">
-          <Link className="link-btn" to="/asks">问答记录</Link>
-        </span>
-      </h2>
-      {records.length === 0 ? (
-        <EmptyState
-          icon="ask"
-          action={<Link className="link-btn" to="/ask">去提第一个问题</Link>}
-        >
-          你还没有提过问题。在「知识问答」里就着库里的材料问一句，
-          回答会带着引用与出处。
-        </EmptyState>
-      ) : (
-        <ul className="sub-list">
-          {records.map((r) => (
-            <li key={r.runId} className="sub-item">
-              <AskLine record={r} />
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-const statusLabels: Record<HomeLibraryItem['status'], string> = {
-  ready: '可提问', processing: '处理中', failed: '处理失败',
-  review: '待核对', withdrawn: '已撤回', unavailable: '暂不可提问',
-};
-
-function KnowledgeCard({ library }: { library: HomeLibrarySummary | null }) {
-  const { can } = useAuth();
-  const picker = useRef<HTMLInputElement>(null);
-  const [files, setFiles] = useState<File[]>([]);
-  const canImport = library !== null && can('material.upload');
-  const empty = library?.recent.length === 0;
-  const importButton = canImport ? (
-    <Button variant={empty ? 'primary' : 'secondary'} size="small"
-      onClick={() => picker.current?.click()}>
-      {empty ? '导入第一份资料' : '导入资料'}
-    </Button>
-  ) : null;
-
-  return (
-    <section className="card home-knowledge" aria-labelledby="home-library-heading">
-      <header className="home-library-header">
-        <h2 id="home-library-heading">知识库</h2>
-        {library !== null && !empty && (
-          <span className="card-actions">
-            <Link className="link-btn" to={library.collection === 'documents' || library.total === 0 ? '/library?view=tools' : '/library'}>查看全部</Link>
-          </span>
-        )}
-      </header>
-      {library === null ? (
-        <p className="dim">当前账号没有查看知识库的权限。</p>
-      ) : empty ? (
-        <EmptyState icon="docs" action={importButton}>知识库还没有资料</EmptyState>
-      ) : (
-        <>
-          {library.total > 0 && <p className="home-library-total">已收录 <strong>{library.total.toLocaleString('zh-CN')}</strong> 份资料</p>}
-          <h3 className="home-sub">最近资料</h3>
-          <ul className="home-library-list">
-            {library.recent.map(item => {
-              const id = encodeURIComponent(item.id);
-              const url = item.target === 'source' ? '/library?read=' + id : '/library?view=tools&focus=' + id;
-              return (
-                <li key={item.id}>
-                  <Link className="home-library-title" to={url}>{item.title}</Link>
-                  {item.status === 'failed' ? (
-                    <details className="home-library-failure">
-                      <summary aria-label={item.title + '，处理失败，查看原因'}>处理失败 · 查看原因</summary>
-                      <p>{item.failureReason || '未记录具体原因。'}</p>
-                    </details>
-                  ) : (
-                    <span className="home-library-status" data-status={item.status}>{statusLabels[item.status]}</span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-          {importButton}
-        </>
-      )}
-      {canImport && (
-        <input ref={picker} type="file" hidden multiple accept={DOCUMENT_FILE_ACCEPT} onChange={event => {
-          const selected = Array.from(event.currentTarget.files ?? []);
-          event.currentTarget.value = '';
-          if (selected.length) setFiles(selected);
-        }} />
-      )}
-      {canImport && files.length > 0 && (
-        <Suspense fallback={<p role="status">正在打开导入窗口…</p>}>
-          <DocumentsPage embedded uploadOnly initialFiles={files} onUploadClose={() => setFiles([])} />
-        </Suspense>
-      )}
-    </section>
-  );
-}
-
-function AskLine({ record }: { record: AskRecord }) {
-  return (
-    <>
-      <p className="sub-meta" style={{ margin: '0 0 4px' }}>
-        {fmtDateTime(record.askedAt)} · {record.deliveryStatus === 'partial' ? '需核对 · ' : ''}引用 {record.citationCount} 条 · 耗时{' '}
-        {fmtDuration(record.durationMs)}
-      </p>
-      <span className="sub-title">{record.question}</span>
-    </>
-  );
+    {can('chat.use') && <RecentConversations key={user?.id}
+      firstSource={library?.recent.find(item => item.target === 'source' && item.status === 'ready')}/>}
+  </div>;
 }

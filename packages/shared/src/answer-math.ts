@@ -15,7 +15,11 @@ export function readAnswerCodeFence(lines: readonly string[], start: number) {
     const closing = CODE_FENCE.exec(lines[end]!);
     if (closing !== null && closing[1]!.startsWith(marker) && closing[2]!.trim() === '') break;
   }
-  return { code: lines.slice(start + 1, end).join('\n'), end: end + 1 };
+  return {
+    code: lines.slice(start + 1, end).join('\n'),
+    isMath: opening[2]!.trim() === 'math' && end < lines.length,
+    end: end + 1,
+  };
 }
 
 export const MAX_ANSWER_FORMULA_LENGTH = 4000;
@@ -88,13 +92,14 @@ export function mapAnswerProse(text: string, map: (prose: string) => string, onM
   for (let i = 0; i < lines.length;) {
     const fence = readAnswerCodeFence(lines, i);
     if (fence !== null) {
+      if (fence.isMath) onMath?.(fence.code);
       result.push(...lines.slice(i, fence.end));
       i = fence.end;
       continue;
     }
     const math = readAnswerDisplayMath(lines, i);
     if (math === null) {
-      const table = /^\s*\|/u.test(lines[i]!) ? readAnswerTable(lines, i) : null;
+      const table = lines[i]!.includes('|') ? readAnswerTable(lines, i) : null;
       if (table === null) {
         result.push(inline(lines[i++]!));
       } else {

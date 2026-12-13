@@ -4,7 +4,7 @@ import { apiDelete, apiGet, isAbort, toApiError } from '../api.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 
 export function DocumentDeletion({ target, onClose, onBusy, refresh }: {
-  target: DocumentSummary | null;
+  target: Pick<DocumentSummary, 'id' | 'title'> | null;
   onClose: () => void;
   onBusy: (busy: boolean) => void;
   refresh: () => void;

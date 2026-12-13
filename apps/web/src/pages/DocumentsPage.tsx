@@ -62,7 +62,7 @@ const UPLOAD_CONSENT_KEY = 'knowpilot.upload.consent.v2';
  * 上传结果会说明正文能否检索，并提醒用户哪些内容需要核对原件。
  */
 export function DocumentsPage({
-  embedded = false, onOpenSource, uploadOnly = false, initialFiles = [], onUploadClose, focusId,
+  embedded = false, onOpenSource, uploadOnly = false, initialFiles, onUploadClose, focusId,
 }: {
   embedded?: boolean;
   onOpenSource?: (id: string) => void;
@@ -99,7 +99,14 @@ export function DocumentsPage({
   const [deleteTarget, setDeleteTarget] = useState<DocumentSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [showUpload, setShowUpload] = useState(uploadOnly);
-  const [files, setFiles] = useState(initialFiles);
+  const [files, setFiles] = useState<File[]>(initialFiles ?? []);
+  const received = useRef(initialFiles?.length ?? 0);
+  useEffect(() => {
+    if (!initialFiles) return;
+    const additions = initialFiles.slice(received.current);
+    received.current = initialFiles.length;
+    if (additions.length) setFiles(current => [...current, ...additions]);
+  }, [initialFiles]);
   const [dragging, setDragging] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -252,7 +259,7 @@ export function DocumentsPage({
   // 只对当前这一屏看得见的文档算。这是筛选后的列表，所以"重建过时的 N 份"
   // 指的是"这一屏里的 N 份" —— 文案里没写"全部"正是因为这一点。
   const shownDocs = docs === null ? null : focusId ? docs.filter(doc=>doc.id===focusId) : docs;
-  const stale = shownDocs === null ? [] : shownDocs.filter(isStale);
+  const stale = shownDocs === null ? [] : shownDocs.filter(doc => doc.inManagementScope !== false && isStale(doc));
   const busy = reindexing !== null;
 
   return (

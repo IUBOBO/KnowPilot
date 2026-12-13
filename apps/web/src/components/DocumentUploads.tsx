@@ -5,7 +5,8 @@ import type {
 import { apiGet, apiPost, apiUploadForm, isAbort, toApiError } from '../api.ts';
 import { useAuth } from '../auth.tsx';
 import { describeParsingFailure } from '../document-parsing.ts';
-import { Link } from 'react-router-dom';
+import { useFocusTarget } from '../use-focus-target.ts';
+import { Link, useLocation } from 'react-router-dom';
 import './document-uploads.css';
 import {DocumentParsePanel} from './knowledge/DocumentParsePanel.tsx';
 
@@ -55,7 +56,7 @@ function UploadQueue({ children, enabled }: { children: ReactNode; enabled: bool
   const [transfers, setTransfers] = useState<Transfer[]>([]);
   const [jobs, setJobs] = useState<readonly DocumentIngestJob[]>([]);
   const [duplicates, setDuplicates] = useState<readonly string[]>([]);
-  const [message, setMessage] = useState('');
+  const [notice, setNotice] = useState<{text: string; focus?: string}>();
   const [pollError, setPollError] = useState('');
   const [retryErrors, setRetryErrors] = useState<Record<string, string>>({});
   const active = useRef(new Map<string, AbortController>());
@@ -66,13 +67,21 @@ function UploadQueue({ children, enabled }: { children: ReactNode; enabled: bool
   const [pollRevision, setPollRevision] = useState(0);
   const hasPending = transfers.some((item) => item.status !== 'failed') || jobs.some(isPending);
 
+  const { pathname, search } = useLocation();
+  const params = new URLSearchParams(search);
+  const uploadTabOpen = pathname === '/tasks' && !params.has('job') && !params.has('source')
+    && !['generation', 'indexing'].includes(params.get('tab') ?? '');
+  const focus = params.get('focus');
+  useFocusTarget('upload-task-', uploadTabOpen && (jobs.some(job => job.jobId === focus) || transfers.some(item => 'transfer-' + item.id === focus)));
+  const observeJobs = enabled && (uploadTabOpen || hasPending);
+
   const refresh = useCallback(() => {
     version.current += 1;
     setPollRevision((current) => current + 1);
   }, []);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!observeJobs) return;
     const resume = () => { if (document.visibilityState === 'visible') refresh(); };
     window.addEventListener('focus', resume);
     document.addEventListener('visibilitychange', resume);
@@ -80,10 +89,10 @@ function UploadQueue({ children, enabled }: { children: ReactNode; enabled: bool
       window.removeEventListener('focus', resume);
       document.removeEventListener('visibilitychange', resume);
     };
-  }, [enabled, refresh]);
+  }, [observeJobs, refresh]);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!observeJobs) return;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
@@ -100,10 +109,10 @@ function UploadQueue({ children, enabled }: { children: ReactNode; enabled: bool
             statuses.has(job.jobId) && statuses.get(job.jobId) !== job.status);
           if (changed.length === 1) {
             const item = changed[0]!;
-            setMessage(item.fileName + '：' + LABELS[item.status]);
+            setNotice({text: item.fileName + '：' + LABELS[item.status], focus: item.jobId});
           } else if (changed.length > 1) {
             const failed = changed.filter((job) => job.status === 'FAILED').length;
-            setMessage('解析完成 ' + (changed.length - failed) + ' 份，失败 ' + failed + ' 份。');
+            setNotice({text: '解析完成 ' + (changed.length - failed) + ' 份，失败 ' + failed + ' 份。'});
           }
         }
         previous.current = items;
@@ -118,7 +127,7 @@ function UploadQueue({ children, enabled }: { children: ReactNode; enabled: bool
       abort.abort();
       clearTimeout(timer);
     };
-  }, [enabled, hasPending, pollRevision]);
+  }, [observeJobs, hasPending, pollRevision]);
 
   useEffect(() => () => {
     active.current.forEach((request) => request.abort());
@@ -146,8 +155,8 @@ function UploadQueue({ children, enabled }: { children: ReactNode; enabled: bool
         previous.current = upsert(previous.current ?? []);
         if (duplicated) {
           setDuplicates((current) => current.includes(job.jobId) ? current : [...current, job.jobId]);
-          setMessage(item.file.name + '：已复用相同内容的文档。');
         }
+        setNotice({text: item.file.name + (duplicated ? '：已复用相同内容的文档。' : '：已接收上传。'), focus: job.jobId});
         refresh();
         setTransfers((current) => current.filter((entry) => entry.id !== item.id));
       }).catch((error: unknown) => {
@@ -155,7 +164,7 @@ function UploadQueue({ children, enabled }: { children: ReactNode; enabled: bool
         const detail = describeParsingFailure(toApiError(error), 'upload');
         setTransfers((current) => current.map((entry) => entry.id === item.id ?
           { ...entry, status: 'failed', error: detail } : entry));
-        setMessage(item.file.name + '：上传失败。');
+        setNotice({text: item.file.name + '：上传失败。', focus: 'transfer-' + item.id});
       }).finally(() => active.current.delete(item.id));
     }
   }, [enabled, transfers]);
@@ -166,7 +175,7 @@ function UploadQueue({ children, enabled }: { children: ReactNode; enabled: bool
       id: String(++nextTransferId.current), file, material, title, status: 'waiting',
     }));
     setTransfers((current) => [...current, ...additions]);
-    setMessage('已将 ' + additions.length + ' 份文档加入上传队列。');
+    setNotice({text: '已将 ' + additions.length + ' 份文档加入上传队列。', ...(additions.length === 1 && {focus: 'transfer-' + additions[0]!.id})});
   }
 
   async function retryJob(job: DocumentIngestJob) {
@@ -193,10 +202,11 @@ function UploadQueue({ children, enabled }: { children: ReactNode; enabled: bool
   const documentListRevision = pollRevision + ':' + jobs.map((job) => job.documentId + job.status).sort().join('|');
   const queuePanel = enabled ? <div className="document-jobs-queue">
             {pollError !== '' && <p className="notice err" role="alert">暂时无法更新解析状态。{pollError} <button onClick={refresh}>重新读取任务</button></p>}
-            {transfers.length + jobs.length === 0 && pollError === '' && <p className="dim">暂无文档后台任务。</p>}
+            {transfers.length + jobs.length === 0 && pollError === '' &&
+              <p className="dim" role="status">{previous.current === null ? '正在读取上传任务…' : '暂无文档后台任务。'}</p>}
             <ul className="document-jobs-list">
               {transfers.map((item) => (
-                <li key={item.id} className="document-jobs-item">
+                <li key={item.id} id={'upload-task-transfer-' + item.id} className="document-jobs-item">
                   <strong>{item.file.name}</strong>
                   <span className={'pill ' + (item.status === 'failed' ? 'err' : 'warn')}>
                     {item.status === 'failed' ? '上传失败' : item.status === 'waiting' ? '等待上传' : '上传中'}
@@ -217,7 +227,7 @@ function UploadQueue({ children, enabled }: { children: ReactNode; enabled: bool
                 </li>
               ))}
               {jobs.map((job) => (
-                <li key={job.jobId} className="document-jobs-item">
+                <li key={job.jobId} id={'upload-task-' + job.jobId} className="document-jobs-item">
                   <strong>{job.fileName}</strong>
                   <span className={'pill ' + (job.status === 'COMPLETED' ? 'ok' : job.status === 'FAILED' ? 'err' : 'warn')}>
                     {job.parse?({resource_wait:'等待解析资源',preview_ready:'解析预览已就绪',needs_review:'解析需要核对',ready:'索引已就绪',cancelled:'已取消'} as Record<string,string>)[job.parse.state]??LABELS[job.status]:LABELS[job.status]}
@@ -246,6 +256,9 @@ function UploadQueue({ children, enabled }: { children: ReactNode; enabled: bool
   return <Context.Provider value={{enqueue, documentListRevision, refreshDocuments: refresh, queuePanel, pendingCount}}>
     {children}
     {parseDocument&&<DocumentParsePanel sourceId={parseDocument} onClose={()=>setParseDocument(undefined)} onConfirmed={refresh}/>}
-    {message !== '' && <div className="document-jobs-notice"><span role="status">{message}</span><Link to="/tasks?tab=upload" onClick={()=>setMessage('')}>查看任务</Link><button type="button" className="link-btn" aria-label="关闭任务提示" onClick={()=>setMessage('')}>关闭</button></div>}
+    {notice && <div className="document-jobs-notice"><span role="status">{notice.text}</span>
+      <Link to={'/tasks?tab=upload' + (notice.focus ? '&focus=' + encodeURIComponent(notice.focus) : '')} onClick={() => setNotice(undefined)}>查看任务</Link>
+      <button type="button" className="link-btn" aria-label="关闭任务提示" onClick={() => setNotice(undefined)}>关闭</button>
+    </div>}
   </Context.Provider>;
 }

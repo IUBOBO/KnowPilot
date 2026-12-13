@@ -1,3 +1,4 @@
+import {distinctFileSources} from '../knowledge/distinct-file-sources.ts';
 /**
  * 首页「今日工作台」的聚合查询（O14）。
  *
@@ -67,24 +68,29 @@ export async function knowledgeSummary(db: Db, model: string): Promise<MeKnowled
 }
 
 export async function homeLibrary(db: Db, userId: string): Promise<HomeLibrarySummary> {
-  type Row = HomeLibraryItem & { total: number };
+  type Row = HomeLibraryItem & { total: number; ingestedAt: string };
   let rows: Row[];
   if (db instanceof PgDatabase) {
     // Sources are RLS-scoped. An upload has only a document row until its first
     // version is staged. Include it in recent activity immediately. The count
     // follows the full library, where it appears once staging completes.
+    const visibleSources=distinctFileSources("SELECT * FROM platform_sources WHERE kind='document' AND state<>'deleted'");
     rows = await db.postgres.query<Row>(`
       WITH visible AS (
-        SELECT id, updated_at, 'source' AS target FROM platform_sources WHERE state <> 'deleted'
+        SELECT s.id, coalesce(d.created_at::timestamptz, first_version.created_at, s.updated_at) AS added_at,
+          'source' AS target
+        FROM (${visibleSources}) s
+        LEFT JOIN documents d ON d.id = s.id
+        LEFT JOIN source_versions first_version ON first_version.source_id = s.id AND first_version.revision = 1
         UNION ALL
         SELECT d.id, d.created_at::timestamptz, 'document' FROM documents d
         WHERE d.uploaded_by = $1 AND NOT EXISTS (SELECT 1 FROM platform_sources s WHERE s.id = d.id)
           AND NOT EXISTS (SELECT 1 FROM document_deletion_requests r WHERE r.document_id = d.id)
       ), recent AS (
         SELECT *, count(*) FILTER (WHERE target = 'source') OVER () AS total
-        FROM visible ORDER BY updated_at DESC, id LIMIT 3
+        FROM visible ORDER BY added_at DESC, id LIMIT 3
       )
-      SELECT r.total, r.id, r.target, coalesce(s.title, d.title) AS title,
+      SELECT r.total, r.id, r.target, r.added_at AS "ingestedAt", coalesce(s.title, d.title) AS title,
         CASE WHEN s.state = 'withdrawn' THEN 'withdrawn'
           WHEN s.state = 'published' AND active.generation IS NOT NULL THEN
             CASE WHEN knowpilot.source_is_grounded(s.id, s.current_revision) THEN 'ready' ELSE 'review' END
@@ -108,7 +114,7 @@ export async function homeLibrary(db: Db, userId: string): Promise<HomeLibrarySu
       LEFT JOIN index_outbox ix ON ix.generation = s.pending_generation
       LEFT JOIN documents d ON r.target = 'document' AND d.id = r.id
       LEFT JOIN document_ingest_jobs j ON j.document_id = d.id
-      ORDER BY r.updated_at DESC, r.id`, [userId]);
+      ORDER BY r.added_at DESC, r.id`, [userId]);
   } else {
     // The legacy library shares documents directly and supports keyword search.
     rows = db.prepare(`
@@ -117,7 +123,7 @@ export async function homeLibrary(db: Db, userId: string): Promise<HomeLibrarySu
         WHERE NOT EXISTS (SELECT 1 FROM document_deletion_requests r WHERE r.document_id = d.id)
         ORDER BY d.created_at DESC, d.id LIMIT 3
       )
-      SELECT d.total, d.id, d.title, 'document' AS target,
+      SELECT d.total, d.id, d.title, d.created_at AS "ingestedAt", 'document' AS target,
         CASE WHEN d.status = 'ready' AND EXISTS (SELECT 1 FROM doc_chunks c WHERE c.doc_id = d.id) THEN 'ready'
           WHEN j.status IN ('QUEUED','PROCESSING','INDEXING') THEN 'processing'
           WHEN j.status = 'FAILED' OR d.status = 'failed' THEN 'failed'
@@ -129,8 +135,8 @@ export async function homeLibrary(db: Db, userId: string): Promise<HomeLibrarySu
   return {
     total: rows[0]?.total ?? 0,
     collection: db instanceof PgDatabase ? 'sources' : 'documents',
-    recent: rows.map(({id, title, target, status, failureReason}) => ({
-      id, title, target, status, failureReason: status === 'failed' ? failureReason : null,
+    recent: rows.map(({id, title, target, status, ingestedAt, failureReason}) => ({
+      id, title, target, status, ingestedAt, failureReason: status === 'failed' ? failureReason : null,
     })),
   };
 }

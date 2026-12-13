@@ -1,13 +1,18 @@
+import {historyDependenciesReadable} from '../retrieval/history-dependencies.ts';
 import {createHash,randomUUID} from 'node:crypto';
 import {Value} from 'typebox/value';
-import {AppError,sourceRefKey,hasPermission,KnowledgeAnswerSchema,ResolveChatSchema,ImportQuickChatSchema,type ResolveChat,type ChatTurnResult,type ChatHistoryItem,type AuthUser,RECORD_TYPES,type AskResponse,type TraceCitationRef,type Citation,type KnowledgeAnswer} from '@knowpilot/shared';
+import {AppError,sourceRefKey,searchTerms,hasPermission,KnowledgeAnswerSchema,ResolveChatSchema,ImportQuickChatSchema,type ResolveChat,type ChatTurnResult,type ChatHistoryItem,type AuthUser,RECORD_TYPES,type AskResponse,type TraceCitationRef,type Citation,type KnowledgeAnswer} from '@knowpilot/shared';
 import { researchInputsCurrent } from '../research/provenance.ts';
 import type { ResearchRun } from '../research/repo.ts';
 import type { Db } from '../db/index.ts';
 import {PgDatabase} from '../db/pg-database.ts';
 import {withWriteTransaction} from '../db/index.ts';
 import type {AppConfig} from '../config.ts';
-import {answerKnowledge} from '../knowledge/faq.ts';
+import {answerKnowledge} from '../knowledge/answer.ts';
+import {answerCatalog,asksForCatalog} from '../knowledge/catalog-answer.ts';
+import {trackUnanswered} from './question-watches.ts';
+import {QuickChatProgress} from './progress.ts';
+import type {QuickChatStreamEvent} from '@knowpilot/shared';
 import {readSourceRef} from '../retrieval/unified.ts';
 import {runFor,responseOf} from '../research/repo.ts';
 import {sourceValid} from '../research/sources.ts';
@@ -22,43 +27,106 @@ import {resolveEvidenceV3} from '../retrieval/resolve-evidence.ts';
 
 const digest=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const changed:KnowledgeAnswer={version:2,mode:'evidence_only',text:'这条历史回答的部分依据已变化或不可访问。原记录已保留，请重新查找后核对。',citations:[],diagnostics:['source_changed']};
-type Turn={id:string;thread_id:string;question:string;source_ids:string[]|null;conditions:string[];answer:unknown;status:string;request_key:string;job_id:string|null;job_result:unknown;job_status:string|null};
+type Turn={id:string;thread_id:string;parent_turn_id?:string|null;question:string;source_ids:string[]|null;conditions:string[];answer:unknown;status:string;request_key:string;job_id:string|null;job_result:unknown;job_status:string|null};
 
-/** History may read an authorized old version, but every registered dependency must remain readable. */
-async function historyDependenciesReadable(db:PgDatabase,sourceId:string,revision:string,seen=new Set<string>()):Promise<boolean>{
- const key=sourceId+':'+revision;if(seen.has(key)||seen.size>1000)return false;const next=new Set(seen).add(key);
- const version=(await db.postgres.query<{metadata:{dependencyCount?:number}}>('SELECT metadata FROM source_versions WHERE source_id=$1 AND revision=$2',[sourceId,Number(revision)]))[0];if(!version)return false;
- const deps=await db.postgres.query<{id:string;revision:string}>('SELECT dependency_id AS id,dependency_revision::text AS revision FROM source_dependencies WHERE source_id=$1 AND revision=$2',[sourceId,Number(revision)]);
- if(deps.length!==(version.metadata.dependencyCount??0))return false;
- for(const dep of deps)if(!await historyDependenciesReadable(db,dep.id,dep.revision,next))return false;return true;
-}
-export async function readableAnswer(db:PgDatabase,value:unknown,history=false):Promise<KnowledgeAnswer>{
- if(!Value.Check(KnowledgeAnswerSchema,value))return {...changed,text:'任务尚未产生可阅读的回答。'};
+export async function readableAnswer(db:PgDatabase,value:unknown,history=false,viewer?:AuthUser):Promise<KnowledgeAnswer>{
+ if(value==null)return {...changed,text:'任务尚未产生可阅读的回答。'};
+ if(!Value.Check(KnowledgeAnswerSchema,value))return changed;
+ // Catalog entries describe the visible library and can change without a new document revision.
+ if(value.catalog)return {...await answerCatalog(db),...(value.timing && {timing:value.timing})};
  try{const citations:KnowledgeAnswer['citations']=[];let historical=false;
-  for(const citation of value.citations){const source=await readSourceRef(db,citation.source,!history);if(!source.body.includes(citation.excerpt))return changed;
-   if(history){if(!await historyDependenciesReadable(db,source.source.sourceId,source.source.revision))return changed;const state=(await db.postgres.query<{current_revision:number;state:string}>('SELECT current_revision,state FROM platform_sources WHERE id=$1',[source.source.sourceId]))[0];historical ||= String(state?.current_revision)!==source.source.revision||state?.state!=='published';}
+  for(const citation of value.citations){const source=await readSourceRef(db,citation.source,!history,viewer);if(!source.body.includes(citation.excerpt))return changed;
+   if(history && source.source.kind!=='record'){const state=(await db.postgres.query<{current_revision:number;state:string}>('SELECT current_revision,state FROM platform_sources WHERE id=$1',[source.source.sourceId]))[0];historical ||= String(state?.current_revision)!==source.source.revision||state?.state!=='published'||source.source.kind==='wiki'||source.source.kind==='faq';}
    citations.push({...citation,title:source.title,source:source.source});
   }return {...value,citations,diagnostics:[...value.diagnostics,...(historical?['historical_version']:[])]};
  }catch{return changed;}
 }
 
-export async function resolveChat(db:PgDatabase,cfg:AppConfig,raw:unknown):Promise<ChatTurnResult>{
+const refersToConversation = /^(?:(?:那|再|请)?(?:上一轮|上轮|这一轮|本轮|这些|它|该稿|这[篇份个]|那[篇份个]|刚才|上述|继续|其中|第[一二三四五六七八九十0-9]+[篇份个])|目前到哪|还有哪些|附件呢|模板呢|来源呢)/u;
+
+type FollowUpContext = {query:string; sourceId?:string; clarification?:string};
+
+export async function branchContext(db:PgDatabase,thread:string,parent:string,question:string,viewer?:AuthUser):Promise<FollowUpContext>{
+ const rows=await db.postgres.query<{question:string;answer:unknown}>(`WITH RECURSIVE lineage AS (
+   SELECT t.*,1 AS depth FROM chat_turns t WHERE t.thread_id=$1 AND t.id=$2
+   UNION ALL SELECT t.*,c.depth+1 FROM chat_turns t JOIN lineage c ON t.id=c.parent_turn_id AND t.thread_id=c.thread_id WHERE c.depth<4
+ ) SELECT l.question,coalesce(j.result,l.answer) AS answer FROM lineage l LEFT JOIN platform_jobs j ON j.id=l.job_id ORDER BY l.depth`,[thread,parent]);
+ const ancestors:string[]=[];
+ let referencedId:string|undefined;
+ const documentRef=question.match(/(?:第([一二三四五六七八九十]|[1-9]\d?)[篇份]|(?:那|这)[篇份](?:论文|资料|附件|文件|制度|文档|通知))/u);
+ for(const row of rows){
+   const answer=await readableAnswer(db,row.answer,false,viewer);
+   if(answer.diagnostics.includes('source_changed'))break;
+   const titles=[...new Set(answer.citations.map(c=>c.title))].slice(0,3);
+   if(documentRef&&!referencedId){
+     // Preserve the order the user actually saw, even if the live library catalog has changed.
+     const snapshot=Value.Check(KnowledgeAnswerSchema,row.answer)?row.answer.catalog:undefined;
+     const items=snapshot?snapshot.items.map(item=>answer.catalog?.items.find(live=>live.sourceId===item.sourceId)):
+       [...new Map(answer.citations.filter(c=>c.source.kind==='document').map(c=>[c.source.sourceId,{sourceId:c.source.sourceId,title:c.title}])).values()];
+     if(items.length){
+       const number=documentRef[1];
+       const index=number?(Number(number)||'一二三四五六七八九十'.indexOf(number)+1)-1:0;
+       if(!number&&items.filter(Boolean).length>1)return {query:question,clarification:'你指的是哪份资料？请写出标题：'+items.flatMap(item=>item?[item.title]:[]).slice(0,5).join('、')+'。'};
+       const item=number?items[index]:items.find(Boolean);
+       if(!item)return {query:question,clarification:'请重新指定要查的资料名称。'};
+       referencedId=item.sourceId;
+       titles.unshift(item.title);
+     }
+   }
+   ancestors.unshift(row.question.slice(0,240)+(titles.length?'（'+titles.join('、').slice(0,180)+'）':''));
+ }
+ if(!ancestors.length)return documentRef?{query:question,clarification:'请重新指定要查的资料名称。'}:{query:question};
+ const context=ancestors.join('\n').slice(-Math.max(1,1996-question.length));
+ return {query:(context+'\n追问：'+question).slice(-2000),...(referencedId&&{sourceId:referencedId})};
+}
+
+export async function resolveChat(db:PgDatabase,cfg:AppConfig,raw:unknown,viewer?:AuthUser,
+  stream?:{send:(event:QuickChatStreamEvent)=>void;signal:AbortSignal}):Promise<ChatTurnResult>{
  if(!Value.Check(ResolveChatSchema,raw))throw new AppError('invalid_argument','问题或会话参数无效。');
  const input:ResolveChat=raw,identity=db.postgres.identity()!;
+ const progress=new QuickChatProgress(stream?.send,stream?.signal);
+ progress.stage('context','核对会话与访问权限');
+ if(input.parentTurnId&&!input.threadId)throw new AppError('invalid_argument','从历史续问时需要提供原会话。');
  const turn=await withWriteTransaction(db,async()=>{
-  const prior=(await db.postgres.query<Turn&Record<string,unknown>>('SELECT id,thread_id,question,source_ids,conditions,answer,status,request_key,job_id,NULL AS job_result,NULL AS job_status FROM chat_turns WHERE request_key=$1',[input.requestId]))[0];
-  if(prior){if(digest([prior.question,prior.source_ids,prior.conditions])!==digest([input.query,input.sourceIds??null,input.conditions??[]]))throw new AppError('invalid_argument','请求标识已用于其他问题。',{httpStatus:409});return prior;}
+  await db.postgres.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[JSON.stringify([identity.workspaceId,identity.userId,input.requestId])]);
+  const prior=(await db.postgres.query<Turn&Record<string,unknown>>('SELECT id,thread_id,parent_turn_id,question,source_ids,conditions,answer,status,request_key,job_id,NULL AS job_result,NULL AS job_status FROM chat_turns WHERE request_key=$1',[input.requestId]))[0];
+  if(prior){if((input.threadId&&prior.thread_id!==input.threadId)||(prior.parent_turn_id??null)!==(input.parentTurnId??null)||digest([prior.question,prior.source_ids,prior.conditions])!==digest([input.query,input.sourceIds??null,input.conditions??[]]))throw new AppError('invalid_argument','请求标识已用于其他问题。',{httpStatus:409});return prior;}
   let thread=input.threadId;
   if(thread){if(!(await db.postgres.query('SELECT id FROM chat_threads WHERE id=$1',[thread])).length)throw new AppError('not_found','会话不存在或不可访问。');}
   else{thread=randomUUID();await db.postgres.query('INSERT INTO chat_threads(id,workspace_id,owner_id,title) VALUES($1,$2,$3,$4)',[thread,identity.workspaceId,identity.userId,input.query.slice(0,120)]);}
-  const id=randomUUID();await db.postgres.query('INSERT INTO chat_turns(id,thread_id,workspace_id,owner_id,request_key,question,source_ids,conditions) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb)',[id,thread,identity.workspaceId,identity.userId,input.requestId,input.query,JSON.stringify(input.sourceIds??null),JSON.stringify(input.conditions??[])]);
+  if(input.parentTurnId){
+    const parent=await db.postgres.query(`SELECT t.id FROM chat_turns t LEFT JOIN platform_jobs j ON j.id=t.job_id
+      WHERE t.thread_id=$1 AND t.id=$2 AND coalesce(j.status,t.status)='completed'`,[thread,input.parentTurnId]);
+    if(!parent.length)throw new AppError('not_found','该轮记录未完成或不可用于此会话。');
+  }
+  const id=randomUUID();
+  await db.postgres.query('INSERT INTO chat_turns(id,thread_id,workspace_id,owner_id,request_key,question,source_ids,conditions,parent_turn_id) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9)',
+    [id,thread,identity.workspaceId,identity.userId,input.requestId,input.query,JSON.stringify(input.sourceIds??null),JSON.stringify(input.conditions??[]),input.parentTurnId??null]);
   return {id,thread_id:thread,status:'new',answer:null};
  });
- if(turn.status==='completed')return {version:2,turnId:turn.id,threadId:turn.thread_id,answer:await readableAnswer(db,turn.answer,true)};
+ if(turn.status==='completed')return {version:2,turnId:turn.id,threadId:turn.thread_id,answer:await readableAnswer(db,turn.answer,true,viewer)};
  if(turn.status!=='new')throw new AppError('invalid_argument','该问题已在处理或已失败，请使用新请求重试。',{httpStatus:409});
  try{
-  const answer=await answerKnowledge(db,cfg,input.query,input.sourceIds,input.conditions);
-  await withWriteTransaction(db,async()=>{await db.postgres.query("UPDATE chat_turns SET answer=$2::jsonb,status='completed',updated_at=now() WHERE id=$1",[turn.id,JSON.stringify(answer)]);await db.postgres.query('UPDATE chat_threads SET updated_at=now() WHERE id=$1',[turn.thread_id]);});
+  let context:FollowUpContext={query:input.query};
+  if(input.threadId && refersToConversation.test(input.query.trim())){
+    const anchor=input.parentTurnId??(await db.postgres.query<{id:string}>(
+      "SELECT id FROM chat_turns WHERE thread_id=$1 AND id<>$2 AND status='completed' AND answer IS NOT NULL ORDER BY created_at DESC,id DESC LIMIT 1",
+      [turn.thread_id,turn.id]))[0]?.id;
+    if(anchor)context=await branchContext(db,turn.thread_id,anchor,input.query,viewer);
+  }
+  const isInventory = !input.sourceIds && !input.conditions?.length && asksForCatalog(input.query);
+  if(isInventory) progress.stage('catalog','读取可见资料目录');
+  const answer:KnowledgeAnswer = context.clarification ? {version:2,mode:'evidence_only',text:context.clarification,citations:[],diagnostics:[]}
+    : isInventory ? await answerCatalog(db)
+    : await answerKnowledge(db,cfg,context.query,input.sourceIds??(context.sourceId?[context.sourceId]:undefined),input.conditions,{
+      currentQuestion:input.query,progress,...(stream && {signal:stream.signal}),
+    },viewer);
+  answer.timing=progress.finish(answer.text);
+  await withWriteTransaction(db,async()=>{
+    await db.postgres.query("UPDATE chat_turns SET answer=$2::jsonb,status='completed',updated_at=now() WHERE id=$1",[turn.id,JSON.stringify(answer)]);
+    await db.postgres.query('UPDATE chat_threads SET updated_at=now() WHERE id=$1',[turn.thread_id]);
+    if(!context.clarification)await trackUnanswered(db,viewer,turn.id,input.query,answer,input.sourceIds??(context.sourceId?[context.sourceId]:undefined));
+  });
   return {version:2,turnId:turn.id,threadId:turn.thread_id,answer};
  }catch(error){await db.postgres.query("UPDATE chat_turns SET status='failed',error_code=$2,updated_at=now() WHERE id=$1",[turn.id,error instanceof AppError?error.code:'retrieval_failed']);throw error;}
 }
@@ -70,7 +138,7 @@ export async function linkChatGeneration(db:PgDatabase,turnId:string,jobId:strin
   if(!turn||!job)throw new AppError('not_found','回答或模型任务不可访问。');
   const prior=(await db.postgres.query<{id:string;thread_id:string}>('SELECT id,thread_id FROM chat_turns WHERE job_id=$1',[jobId]))[0];if(prior)return {turnId:prior.id,threadId:prior.thread_id};
   const actor=db.postgres.identity()!,id=randomUUID();
-  await db.postgres.query(`INSERT INTO chat_turns(id,thread_id,workspace_id,owner_id,request_key,question,source_ids,status,job_id) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,'running',$8)`,[id,turn.thread_id,actor.workspaceId,actor.userId,'generation:'+jobId,job.input.question,JSON.stringify(job.input.sourceIds),jobId]);return {turnId:id,threadId:turn.thread_id};
+  await db.postgres.query(`INSERT INTO chat_turns(id,thread_id,workspace_id,owner_id,request_key,question,source_ids,status,job_id,parent_turn_id) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,'running',$8,$9)`,[id,turn.thread_id,actor.workspaceId,actor.userId,'generation:'+jobId,job.input.question,JSON.stringify(job.input.sourceIds),jobId,turnId]);return {turnId:id,threadId:turn.thread_id};
  });
 }
 
@@ -90,20 +158,22 @@ const historyRows=`
    WHERE NOT EXISTS(SELECT 1 FROM ask_records a WHERE a.run_id=b.legacy_run_id) AND NOT EXISTS(SELECT 1 FROM research_runs r WHERE r.id=b.legacy_run_id)
  `;
 const groupKey=`coalesce('thread:'||"threadId",'topic:'||"topicId",id)`;
-export async function listChatHistory(db:PgDatabase,limit:number,offset:number,query:string,group:string|null=null){
+export async function listChatHistory(db:PgDatabase,limit:number,offset:number,query:string,group:string|null=null,from:string|null=null,until:string|null=null){
  const items=await db.postgres.query<ChatHistoryItem&Record<string,unknown>>(`SELECT h.*,CASE WHEN h.kind='analysis' THEN (SELECT t.answer->>'runId' FROM chat_turns t WHERE t.id=h."originalId") END AS "runId" FROM (${historyRows}) h
     WHERE ($1='' OR position(lower($1) in lower(h.question))>0) AND ($4::text IS NULL OR ${groupKey}=$4)
-    ORDER BY "createdAt" DESC,id DESC LIMIT $2 OFFSET $3`,[query,limit+1,offset,group]);
+    AND ($5::timestamptz IS NULL OR "createdAt">=$5) AND ($6::timestamptz IS NULL OR "createdAt"<$6)
+    ORDER BY "createdAt" DESC,id DESC LIMIT $2 OFFSET $3`,[query,limit+1,offset,group,from,until]);
  return {version:2 as const,items:items.slice(0,limit),hasMore:items.length>limit};
 }
-export async function listHistoryGroups(db:PgDatabase,limit:number,offset:number,query:string){
-  const items=await db.postgres.query(`WITH entries AS (SELECT *,${groupKey} AS group_id FROM (${historyRows}) h),
+export async function listHistoryGroups(db:PgDatabase,limit:number,offset:number,query:string,from:string|null=null,until:string|null=null){
+  const items=await db.postgres.query(`WITH entries AS (SELECT *,${groupKey} AS group_id FROM (${historyRows}) h
+    WHERE ($4::timestamptz IS NULL OR "createdAt">=$4) AND ($5::timestamptz IS NULL OR "createdAt"<$5)),
     ranked AS (SELECT *,row_number() OVER (PARTITION BY group_id ORDER BY "createdAt" DESC,id DESC) AS rn,
       first_value(question) OVER (PARTITION BY group_id ORDER BY "createdAt",id) AS first_question,
       count(*) OVER (PARTITION BY group_id)::int AS count,
       bool_or($1='' OR position(lower($1) in lower(question))>0) OVER (PARTITION BY group_id) AS matched FROM entries)
     SELECT group_id AS id,first_question AS title,count,"createdAt" AS "latestAt",id AS "latestId",kind
-    FROM ranked WHERE rn=1 AND matched ORDER BY "createdAt" DESC,id DESC LIMIT $2 OFFSET $3`,[query,limit+1,offset]);
+    FROM ranked WHERE rn=1 AND matched ORDER BY "createdAt" DESC,id DESC LIMIT $2 OFFSET $3`,[query,limit+1,offset,from,until]);
   return {version:2 as const,items:items.slice(0,limit),hasMore:items.length>limit};
 }
 
@@ -162,6 +232,27 @@ async function legacySummaryReadable(db:PgDatabase,cfg:AppConfig,user:AuthUser,i
  }catch{return false;}
 }
 
+/** Delete this private retrieval turn; its watch cascades, while surviving branches retain their own turns. */
+export async function deleteQuickHistory(db:PgDatabase,key:string) {
+ const match=/^quick:([a-zA-Z0-9._:-]{1,128})$/.exec(key);
+ if(!match)throw new AppError('invalid_argument','请选择一条知识检索提问。');
+ const id=match[1]!;
+ return withWriteTransaction(db,async()=>{
+   const thread=(await db.postgres.query<{id:string}>(`SELECT h.id FROM chat_threads h JOIN chat_turns t ON t.thread_id=h.id
+     WHERE t.id=$1 FOR UPDATE OF h`,[id]))[0];
+   if(!thread)throw new AppError('not_found','历史记录不存在。');
+   const turn=(await db.postgres.query<{job_id:string|null;status:string;format:string|null}>(
+     "SELECT job_id,status,answer->>'format' AS format FROM chat_turns WHERE id=$1 FOR UPDATE",[id]))[0];
+   if(!turn)throw new AppError('not_found','历史记录不存在。');
+   if(turn.job_id||turn.format||turn.status==='running')throw new AppError('invalid_argument','只能删除已经结束的普通检索提问。',{httpStatus:409});
+   await db.postgres.query('UPDATE chat_turns SET parent_turn_id=NULL WHERE parent_turn_id=$1',[id]);
+   await db.postgres.query('DELETE FROM chat_turns WHERE id=$1',[id]);
+   const first=(await db.postgres.query<{question:string}>('SELECT question FROM chat_turns WHERE thread_id=$1 ORDER BY created_at,id LIMIT 1',[thread.id]))[0];
+   if(first)await db.postgres.query('UPDATE chat_threads SET title=$2,updated_at=now() WHERE id=$1',[thread.id,first.question.slice(0,120)]);
+   else await db.postgres.query('DELETE FROM chat_threads WHERE id=$1',[thread.id]);
+ });
+}
+
 export async function readChatHistory(db:PgDatabase,cfg:AppConfig,user:AuthUser,key:string){
  const [kind,...rest]=key.split(':'),id=rest.join(':');
  if(!id||id.length>128)throw new AppError('invalid_argument','历史记录标识无效。');
@@ -176,10 +267,10 @@ export async function readChatHistory(db:PgDatabase,cfg:AppConfig,user:AuthUser,
  }
  if(kind==='quick'){
   const t=(await db.postgres.query<Turn&Record<string,unknown>>('SELECT t.id,t.thread_id,t.question,t.source_ids,t.conditions,t.answer,t.status,t.request_key,t.job_id,j.result AS job_result,j.status AS job_status FROM chat_turns t LEFT JOIN platform_jobs j ON j.id=t.job_id WHERE t.id=$1',[id]))[0];
-  if(!t)throw new AppError('not_found','历史记录不存在。');return {version:2,kind,question:t.question,status:t.job_status??t.status,threadId:t.thread_id,turnId:t.id,jobId:t.job_id,answer:await readableAnswer(db,t.job_id?t.job_result:t.answer,true),sourceIds:t.source_ids,conditions:t.conditions};
+  if(!t)throw new AppError('not_found','历史记录不存在。');return {version:2,kind,question:t.question,status:t.job_status??t.status,threadId:t.thread_id,turnId:t.id,jobId:t.job_id,answer:await readableAnswer(db,t.job_id?t.job_result:t.answer,true,user),sourceIds:t.source_ids,conditions:t.conditions};
  }
  if(kind==='generation'){
-  const job=(await db.postgres.query<{input:{question:string};result:unknown;status:string}>("SELECT input,result,status FROM platform_jobs WHERE id=$1 AND kind='answer'",[id]))[0];if(!job)throw new AppError('not_found','历史任务不存在。');return {version:2,kind,question:job.input.question,status:job.status,answer:await readableAnswer(db,job.result,true)};
+  const job=(await db.postgres.query<{input:{question:string};result:unknown;status:string}>("SELECT input,result,status FROM platform_jobs WHERE id=$1 AND kind='answer'",[id]))[0];if(!job)throw new AppError('not_found','历史任务不存在。');return {version:2,kind,question:job.input.question,status:job.status,answer:await readableAnswer(db,job.result,true,user)};
  }
  if(kind==='research'){
   const run=await runFor(db,user.id,id),stored=responseOf(run),response=await publicResearchResponse(db,cfg,user,run);
@@ -202,6 +293,80 @@ export async function readChatHistory(db:PgDatabase,cfg:AppConfig,user:AuthUser,
   const b=(await db.postgres.query<{question:string;payload:AskResponse}>('SELECT question,payload FROM chat_browser_archives WHERE id=$1',[id]))[0];if(!b)throw new AppError('not_found','本机归档不存在。');const response=await legacyResponse(db,cfg,user,b.payload);return {version:2,kind,question:b.question,response,text:response?.answer.answer??changed.text,notice:'本机导入快照，结论需人工复核。'};
  }
  throw new AppError('not_found','历史类型不存在。');
+}
+
+type AuthorizedDetail=Awaited<ReturnType<typeof readChatHistory>>;
+
+function detailReferences(detail:AuthorizedDetail) {
+ const sources=new Map<string,{id:string;title:string;kind:string}>();
+ const add=(kind:string,id:string,title:string)=>sources.set(JSON.stringify([kind,id]),{id,title,kind});
+ if('answer' in detail){
+   for(const {source,title} of detail.answer?.citations??[])add(source.kind==='record'?source.locator.recordType:source.kind,source.sourceId,title);
+ }
+ if('response' in detail){
+   for(const c of detail.response?.answer.citations??[]){
+     if(c.sourceType==='document')add('document',c.documentId,c.documentTitle);
+     else if(c.sourceType==='knowledge')add(c.source.kind==='record'?c.source.locator.recordType:c.source.kind,c.source.sourceId,c.title);
+     else add(c.recordType,c.recordId,c.recordTitle);
+   }
+ }
+ return sources;
+}
+
+export async function relatedChatHistory(db:PgDatabase,cfg:AppConfig,user:AuthUser,id:string){
+ const anchor=await readChatHistory(db,cfg,user,id);
+ const references=detailReferences(anchor),terms=searchTerms(anchor.question);
+ const materials=[...references.values()].filter(source=>['document','wiki','faq'].includes(source.kind));
+ if(materials.length){
+   const active=new Set((await db.postgres.query<{id:string}>(`SELECT id FROM platform_sources
+     WHERE id=ANY($1::text[]) AND state='published' AND knowpilot.can_read_source(id)`,[materials.map(item=>item.id)])).map(row=>row.id));
+   for(const material of materials)if(!active.has(material.id))references.delete(JSON.stringify([material.kind,material.id]));
+ }
+ const candidates=await db.postgres.query<ChatHistoryItem&{terms:string[];possible:boolean}>(`WITH payloads AS (
+  SELECT h.*,CASE h.kind
+    WHEN 'quick' THEN coalesce(tj.result,t.answer)
+    WHEN 'analysis' THEN t.answer->'response'
+    WHEN 'research' THEN r.response_json::jsonb
+    WHEN 'generation' THEN j.result
+    WHEN 'browser' THEN b.payload END AS payload
+  FROM (${historyRows}) h
+  LEFT JOIN chat_turns t ON h.kind IN ('quick','analysis') AND t.id=h."originalId"
+  LEFT JOIN platform_jobs tj ON tj.id=t.job_id
+  LEFT JOIN research_runs r ON h.kind='research' AND r.id=h."originalId"
+  LEFT JOIN platform_jobs j ON h.kind='generation' AND j.id=h."originalId"
+  LEFT JOIN chat_browser_archives b ON h.kind='browser' AND b.id=h."originalId"
+  WHERE h.id<>$1
+ ), matches AS (
+  SELECT id,question,"createdAt",
+    ARRAY(SELECT term FROM unnest($2::text[]) term WHERE position(lower(term) in lower(question))>0) AS terms,
+    CASE WHEN cardinality($3::text[])>0 THEN EXISTS (
+      SELECT 1 FROM jsonb_array_elements(CASE
+        WHEN jsonb_typeof(payload->'citations')='array' THEN payload->'citations'
+        WHEN jsonb_typeof(payload->'answer'->'citations')='array' THEN payload->'answer'->'citations'
+        ELSE '[]'::jsonb END) c
+      WHERE coalesce(c->'source'->>'sourceId',c->>'documentId',c->>'recordId')=ANY($3::text[])
+    ) ELSE false END AS possible FROM payloads
+ ) SELECT * FROM matches WHERE possible OR cardinality(terms)>0
+ ORDER BY possible DESC,cardinality(terms) DESC,"createdAt" DESC,id DESC LIMIT 24`,[id,terms,[...references.values()].map(ref=>ref.id)]);
+ const matches=[];
+ for(const row of candidates){
+   let title:string|undefined;
+   if(row.possible){
+     try{
+       const allowed=detailReferences(await readChatHistory(db,cfg,user,row.id));
+       title=[...allowed].find(([key])=>references.has(key))?.[1].title;
+     }catch(e){
+       if(e instanceof AppError&&['not_found','permission_denied'].includes(e.code))continue;
+       throw e;
+     }
+   }
+   if(!title&&!row.terms.length)continue;
+   matches.push({id:row.id,question:row.question,createdAt:row.createdAt,matchedSource:!!title,words:row.terms.length,
+     reason:title?'同一来源 · '+title:'问题包含 · '+row.terms.slice(0,3).join('、')});
+ }
+ matches.sort((a,b)=>Number(b.matchedSource)-Number(a.matchedSource)||b.words-a.words||
+   new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime()||b.id.localeCompare(a.id));
+ return {items:matches.slice(0,3).map(({id,question,createdAt,reason})=>({id,question,createdAt,reason}))};
 }
 
 export async function importBrowserHistory(db:PgDatabase,raw:unknown){

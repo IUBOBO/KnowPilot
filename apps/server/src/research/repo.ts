@@ -49,13 +49,13 @@ export async function topicFor(db: Db, owner: string, id: string): Promise<Topic
   const row = (await db
     .prepare("SELECT * FROM research_topics WHERE id=? AND owner_id=?")
     .get(id, owner)) as unknown as Topic | undefined;
-  if (!row) throw new AppError("not_found", "科研主题不存在。");
+  if (!row) throw new AppError("not_found", "研究会话不存在。");
   return row;
 }
 export async function listTopics(db: Db, owner: string, offset = 0) {
   return (await db
     .prepare(
-      "SELECT id,title,engine_version,revision,created_at,updated_at FROM research_topics WHERE owner_id=? ORDER BY updated_at DESC,id LIMIT 30 OFFSET ?",
+      "SELECT id,title,engine_version,revision,created_at,updated_at FROM research_topics WHERE owner_id=? AND id NOT LIKE 'session-%' ORDER BY updated_at DESC,id LIMIT 30 OFFSET ?",
     )
     .all(owner, offset));
 }
@@ -73,6 +73,18 @@ export async function runFor(db: Db, owner: string, id: string): Promise<Researc
     .get(id, owner)) as unknown as ResearchRun | undefined;
   if (!row) throw new AppError("not_found", "科研任务不存在。");
   return row;
+}
+/** One durable partition per personal conversation, independent of the question text. */
+export function privateSessionPartition(db:Db,owner:string,thread:string):string {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(thread))
+    throw new AppError('invalid_argument','会话标识无效。');
+  const identity=db instanceof PgDatabase?db.postgres.identity():undefined;
+  if(db instanceof PgDatabase&&identity?.userId!==owner)throw new AppError('permission_denied','会话身份无效。');
+  return 'session-'+hash([identity?.workspaceId??'local',owner,thread]);
+}
+export function requireDurableExecution() {
+  if (process.env['PI_RESEARCH_ENABLED'] === '0')
+    throw new AppError('invalid_argument','深入研究任务已停用，仍可查看历史记录。',{httpStatus:409});
 }
 export async function admitRun(
   db: Db,
@@ -94,11 +106,20 @@ export async function admitRun(
       "invalid_argument",
       "问题须为 1–8000 字，请求标识须为 1–128 字。",
     );
-  (await topicFor(db, user.id, topicId));
+  const privateSession=topicId.startsWith('session-');
+  if(privateSession && (!thread || topicId!==privateSessionPartition(db,user.id,thread)))
+    throw new AppError('invalid_argument','会话与任务不匹配。');
+  if(!privateSession)await topicFor(db,user.id,topicId);
     const originalHash = consent.knowledgeProtocolVersion===3?hash([question,scope??null,consent]):hash([question,scope??null]);
     const requestHash=thread?hash([originalHash,thread]):originalHash;
   const ragState=await admitRagState(db,question,consent);
   return (await withWriteTransaction(db, async () => {
+    if(privateSession) {
+      const at=now();
+      await db.prepare('INSERT INTO research_topics(id,owner_id,title,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING')
+        .run(topicId,user.id,question.trim().slice(0,120),at,at);
+      await topicFor(db,user.id,topicId);
+    }
     if (db instanceof PgDatabase) await db.postgres.query(
       'SELECT id FROM research_topics WHERE id=$1 AND owner_id=$2 FOR UPDATE', [topicId, user.id],
     );
@@ -114,6 +135,7 @@ export async function admitRun(
         });
       return { run: prior, existing: true };
     }
+    requireDurableExecution();
     if (
       (await db
         .prepare(
@@ -123,7 +145,7 @@ export async function admitRun(
     )
       throw new AppError(
         "invalid_argument",
-        "主题中已有未结束任务，请继续或取消后再提问。",
+        "当前会话已有未结束的任务，继续或取消后可再次提问。",
         { httpStatus: 409 },
       );
     const id = randomUUID(),

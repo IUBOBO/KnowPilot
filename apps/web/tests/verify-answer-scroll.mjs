@@ -33,7 +33,7 @@ try{
   await context.addInitScript(({response})=>{if(!sessionStorage.getItem('knowpilot.ask.tab.v1'))sessionStorage.setItem('knowpilot.ask.tab.v1',JSON.stringify({scope:'scroll-admin:admin',turns:[{question:response.question,response}]}));localStorage.setItem('knowpilot.ask.consent.v3','1');},{response});
   page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
   for(const [width,height] of [[1724,928],[1280,720],[360,740],[768,900],[1920,1080],[1280,480]]){
-    await page.setViewportSize({width,height});await page.goto('http://127.0.0.1:4366/workbench');await page.getByRole('article',{name:'回答',exact:true}).waitFor();
+    await page.setViewportSize({width,height});await page.goto('http://127.0.0.1:4366/workbench?mode=deep');await page.getByRole('article',{name:'回答',exact:true}).waitFor();
     await page.screenshot({path:resolve(output,'top-'+width+'.png')});
     const before=await metrics();await scrollToEnd();
     const toolbar=page.getByRole('group',{name:'回答工具'}),bounds=await toolbar.boundingBox();
@@ -44,7 +44,7 @@ try{
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
     checks.push(width+'×'+height+'px鼠标滚轮可到回答末尾及三个操作');
   }
-  await page.setViewportSize({width:1600,height:900});await page.goto('http://127.0.0.1:4366/workbench');await page.getByRole('article',{name:'回答',exact:true}).waitFor();
+  await page.setViewportSize({width:1600,height:900});await page.goto('http://127.0.0.1:4366/workbench?mode=deep');await page.getByRole('article',{name:'回答',exact:true}).waitFor();
   const mainScroll=page.locator('.research-content');await mainScroll.focus();await page.keyboard.press('End');
   await page.waitForFunction(()=>{const e=document.querySelector('[aria-label="回答工具"]');return e&&e.getBoundingClientRect().bottom<=innerHeight+2;},null,{timeout:3000});
   let bottom=await page.getByRole('group',{name:'回答工具'}).boundingBox();assert(bottom&&bottom.y>=0&&bottom.y+bottom.height<=900,'Keyboard End cannot reach answer toolbar');checks.push('键盘End可读到回答末尾');

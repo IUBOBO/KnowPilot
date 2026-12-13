@@ -18,6 +18,12 @@ export type Role = 'admin' | 'mentor' | 'member';
 
 export const ROLES: readonly Role[] = ['admin', 'mentor', 'member'] as const;
 
+export const ROLE_LABELS: Readonly<Record<Role, string>> = {
+  admin: '管理员',
+  mentor: '导师',
+  member: '学生',
+};
+
 /**
  * 权限点全集。
  *
@@ -25,8 +31,6 @@ export const ROLES: readonly Role[] = ['admin', 'mentor', 'member'] as const;
  * （见下方各自的注释）。
  */
 export const PERMISSIONS = [
-  'meeting.access',
-  'meeting.configure',
   'chat.use',
   'knowledge.read',
   'knowledge.submit',
@@ -142,7 +146,6 @@ export type Permission = (typeof PERMISSIONS)[number];
 const ADMIN_FULL: readonly Permission[] = PERMISSIONS;
 
 const MENTOR_GROUP: readonly Permission[] = [
-  'meeting.access',
   'chat.use',
   'knowledge.read',
   'knowledge.submit',
@@ -175,7 +178,6 @@ const MENTOR_GROUP: readonly Permission[] = [
 ];
 
 const MEMBER_BASIC: readonly Permission[] = [
-  'meeting.access',
   'chat.use',
   'knowledge.read',
   'knowledge.submit',
@@ -247,6 +249,8 @@ export interface LoginResponse {
 }
 
 export interface MeResponse {
+  /** Stable default library for source references. Older servers omit this field. */
+  workspaceId?: string | null;
   user: AuthUser;
   /**
    * 这个角色实际持有的权限点。

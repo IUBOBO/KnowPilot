@@ -10,8 +10,24 @@ import type {
   Material,
 } from '@knowpilot/shared';
 import type { Db } from '../db/index.ts';
+import {PgDatabase} from '../db/pg-database.ts';
+import {distinctDocumentRows} from '../knowledge/distinct-file-sources.ts';
+import {historyDependenciesReadable} from '../retrieval/history-dependencies.ts';
+
+/** A legacy chunk can be a projection of a version that quotes another user's document. */
+export async function chunkSourceReadable(db:Db,id:string,archived?:{id:string;text:string}):Promise<boolean>{
+  if(!(db instanceof PgDatabase))return true;
+  const versions=await db.postgres.query<{revision:string}>(`SELECT v.revision::text AS revision FROM source_versions v
+    JOIN platform_sources s ON s.id=v.source_id WHERE s.id=$1 AND coalesce((v.metadata->>'dependencyCount')::integer,0)>0
+    AND (CASE WHEN $2::text IS NULL THEN v.revision=s.current_revision ELSE EXISTS(
+      SELECT 1 FROM source_parts p WHERE p.source_id=v.source_id AND p.revision=v.revision AND p.id=$2 AND p.body=$3) END)`,
+    [id,archived?.id??null,archived?.text??null]);
+  for(const version of versions)if(!await historyDependenciesReadable(db,id,version.revision))return false;
+  return true;
+}
 
 export interface DocRow {
+  in_management_scope?: boolean;
   id: string;
   material: string;
   title: string;
@@ -57,6 +73,7 @@ export function toSummary(row: DocRow): DocumentSummary {
     id: row.id,
     material: row.material as Material,
     title: row.title,
+    ...(row.in_management_scope !== undefined && {inManagementScope: row.in_management_scope}),
     fileName: row.file_name,
     byteSize: row.byte_size,
     contentHash: row.content_hash,
@@ -72,9 +89,15 @@ export function toSummary(row: DocRow): DocumentSummary {
   };
 }
 
+function summaryColumns(db: Db): string {
+  return db instanceof PgDatabase
+    ? COLUMNS + ', d.workspace_id=knowpilot.current_workspace_id() AS in_management_scope'
+    : COLUMNS;
+}
+
 export async function getDocumentSummary(db: Db, id: string, model: string): Promise<DocumentSummary | null> {
   const row = (await db
-    .prepare(`SELECT ${COLUMNS} FROM documents d WHERE d.id = ?`)
+    .prepare(`SELECT ${summaryColumns(db)} FROM documents d WHERE d.id = ?`)
     .get(model, id)) as unknown as DocRow | undefined;
   return row === undefined ? null : toSummary(row);
 }
@@ -95,8 +118,10 @@ export async function listDocuments(
   // 参数顺序 = SQL 里占位符出现的顺序：SELECT 里的 model → WHERE 的 material → LIMIT
   const params: (string | number)[] =
     material !== undefined ? [model, material, limit] : [model, limit];
+  const matching = `SELECT d.* FROM documents d ${where}`;
+  const available = db instanceof PgDatabase ? distinctDocumentRows(matching) : matching;
   const rows = (await db
-    .prepare(`SELECT ${COLUMNS} FROM documents d ${where} ORDER BY d.created_at DESC,d.id LIMIT ? OFFSET ?`)
+    .prepare(`SELECT ${summaryColumns(db)} FROM (${available}) d ORDER BY d.created_at DESC,d.id LIMIT ? OFFSET ?`)
     .all(...params, offset)) as unknown as DocRow[];
   return rows.map(toSummary);
 }
@@ -134,12 +159,13 @@ export async function searchDocumentTitles(
     documentId === undefined ? '' : 'AND d.id = ?',
   ].join(' ');
   const params = [material, documentId].filter((value) => value !== undefined);
+  const matching = `SELECT d.* FROM documents d WHERE (d.title LIKE ? ESCAPE '\\' OR d.file_name LIKE ? ESCAPE '\\') ${filters}`;
+  const available = db instanceof PgDatabase ? distinctDocumentRows(matching) : matching;
   const rows = (await db
     .prepare(
       `SELECT d.id, d.material, d.title,
         (SELECT c.id FROM doc_chunks c WHERE c.doc_id = d.id ORDER BY c.ordinal LIMIT 1) AS first_chunk_id
-        FROM documents d
-        WHERE (d.title LIKE ? ESCAPE '\\' OR d.file_name LIKE ? ESCAPE '\\') ${filters}
+        FROM (${available}) d
         ORDER BY d.created_at DESC LIMIT ?`,
     )
     .all(like, like, ...params, limit)) as unknown as {
@@ -180,8 +206,18 @@ export async function listDocumentsByUploader(
 }
 
 export async function findByContentHash(db: Db, hash: string, model: string): Promise<DocRow | undefined> {
+  // Shared/granted files can be readable here even when the caller cannot maintain them.
+  const ownerScope = db instanceof PgDatabase ? `AND d.workspace_id=knowpilot.current_workspace_id()
+    AND d.uploaded_by=knowpilot.current_user_id()
+    AND (NOT knowpilot.can_edit_source(d.id) OR EXISTS (
+      SELECT 1 FROM platform_sources s WHERE s.id=d.id AND s.state IN ('draft','published')
+    ))
+    AND (d.source_path IS NOT NULL OR d.status<>'ready' OR NOT EXISTS (
+      SELECT 1 FROM source_versions v WHERE v.source_id=d.id AND v.metadata->>'origin' IN ('saved-method','converted-knowledge')
+    ))` : '';
   return (await db
-    .prepare(`SELECT ${COLUMNS} FROM documents d WHERE d.content_hash = ? LIMIT 1`)
+    .prepare(`SELECT ${COLUMNS} FROM documents d WHERE d.content_hash = ? ${ownerScope}
+      ORDER BY CASE d.status WHEN 'ready' THEN 0 WHEN 'uploaded' THEN 1 ELSE 2 END, d.created_at, d.id LIMIT 1`)
     .get(model, hash)) as unknown as DocRow | undefined;
 }
 
@@ -229,7 +265,10 @@ export async function loadChunkEvidenceRows(db: Db, ids: readonly string[]): Pro
     index_version: number;
   }[];
   const out = new Map<string, ChunkEvidenceRow>();
+  const access=new Map<string,boolean>();
   for (const row of rows) {
+    if(!access.has(row.doc_id))access.set(row.doc_id,await chunkSourceReadable(db,row.doc_id));
+    if(!access.get(row.doc_id))continue;
     out.set(row.chunk_id, {
       chunkId: row.chunk_id,
       documentId: row.doc_id,
@@ -309,7 +348,7 @@ export async function getChunkContext(db: Db, chunkId: string): Promise<ChunkCon
       ).get(chunkId)) as ChunkContextRow | undefined
     : undefined;
   const row = current ?? archive;
-  if (row === undefined) return null;
+  if (row === undefined || !await chunkSourceReadable(db,row.doc_id,archive)) return null;
 
   const toView = (r: SiblingRow | ChunkContextRow): ChunkView => ({
     id: r.id,

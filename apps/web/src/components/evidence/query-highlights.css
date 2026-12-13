@@ -1,0 +1,7 @@
+mark.query-match,
+.source-full-text mark.query-match {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-radius: 2px;
+  padding: 0;
+}

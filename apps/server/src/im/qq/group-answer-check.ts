@@ -24,12 +24,8 @@ const weak = await shortGroupAnswer(source, '飞机订票规则');
 assert.deepEqual(weak.citations, []);
 assert.match(weak.text, /补充/u);
 
-const faq: KnowledgeAnswer = {...source, mode: 'faq_direct', text: fact, citations: [source.citations[0]!]};
 let failures = 0;
 const blockedFetch: typeof fetch = async () => {failures++; throw new Error('fixture model offline');};
-assert.match((await shortGroupAnswer(faq, query, 'local', 8000, blockedFetch)).text, /提前两天预约。/u);
-assert.equal(failures, 0);
-assert.match((await shortGroupAnswer({...faq, text: fact.repeat(100)}, query)).text, /节选：.*…\n依据/u);
 const longLine = '无关'.repeat(180) + '，显微镜须提前两天预约，' + '其他'.repeat(120);
 const markdown = '- 填写预约人\n- 显微镜须提前两天预约\n- 收好钥匙';
 for (const body of [longLine, markdown, longLine.replaceAll('，', ' ')]) {
@@ -67,4 +63,4 @@ assert.deepEqual(await shortGroupAnswer(source, query, 'local', 8000, blockedFet
 assert.equal(failures, 1);
 assert.deepEqual(await shortGroupAnswer(source, query, 'local', -10, mock('[]')), regular);
 assert.equal(calls, 7);
-console.log('PASS: short sourced QQ group replies, FAQ, bounded long passages, weak evidence, local-only selection, abstention and fallback.');
+console.log('PASS: short sourced QQ group replies, bounded long passages, weak evidence, local-only selection, abstention and fallback.');

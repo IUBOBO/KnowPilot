@@ -39,39 +39,39 @@
   color-scheme: light;
 
   /* 页面、内容、辅助和表单表面。导航保留品牌底色。 */
-  --bg: #f3f5f6;
-  --bg-sunk: #e8edef;
-  --surface: #ffffff;
-  --surface-2: #f6f8f9;
-  --sidebar: #ebf3f2;
-  --field: #ffffff;
-  --line: #dbe2e7;
-  --line-strong: #b9c6cc;
-  --line-soft: #e9eef1;
-  --ui-control-line: #798b96;
+  --bg: #faf8f2;
+  --bg-sunk: #efece3;
+  --surface: #fffefa;
+  --surface-2: #f5f2eb;
+  --sidebar: #f1eee6;
+  --field: #fffefa;
+  --line: #dedbd1;
+  --line-strong: #c5bfb3;
+  --line-soft: #ebe7dd;
+  --ui-control-line: #8e887e;
 
   /* 标题、正文、说明、小标签。重点、引用和真实命中各有独立用途。 */
-  --ink: #16252d;
-  --ink-2: #344550;
-  --ink-3: #506370;
-  --ink-4: #586b78;
-  --emphasis-ink: #163e70;
-  --emphasis-soft: #eaf1fa;
-  --citation-ink: #1f4d7a;
-  --citation-line: #aec2db;
+  --ink: #24252e;
+  --ink-2: #45444d;
+  --ink-3: #64616b;
+  --ink-4: #696471;
+  --emphasis-ink: #4a407e;
+  --emphasis-soft: #eeebf7;
+  --citation-ink: #514381;
+  --citation-line: #c8bfde;
   --mark-bg: #f6e4b2;
   --mark-ink: #5c3f0c;
   --reading-size: 1.0625rem;
   --reading-leading: 1.8;
   --reading-measure: 46em;
 
-  --accent: #07767c;
-  --accent-ink: #05585d;
-  --accent-hover: #055f64;
-  --accent-soft: #07767c1a;
-  --accent-softer: #07767c0e;
-  --accent-contrast: #ffffff;
-  --selection: #176b7529;
+  --accent: #433781;
+  --accent-ink: #463881;
+  --accent-hover: #382c72;
+  --accent-soft: #4337811a;
+  --accent-softer: #4337810e;
+  --accent-contrast: #fffefa;
+  --selection: #5742982b;
 
   --ok: #247653;
   --ok-ink: #226b4c;
@@ -109,35 +109,35 @@
 [data-theme="dark"] {
   color-scheme: dark;
 
-  --bg: #10161c;
-  --bg-sunk: #151d25;
-  --surface: #19222b;
-  --surface-2: #212c37;
-  --sidebar: #132225;
-  --field: #1e2833;
-  --line: #324250;
-  --line-strong: #465a6b;
-  --line-soft: #283542;
-  --ui-control-line: #6c8292;
+  --bg: #18171f;
+  --bg-sunk: #201f29;
+  --surface: #24232d;
+  --surface-2: #302e3a;
+  --sidebar: #1f1d28;
+  --field: #282631;
+  --line: #413e4f;
+  --line-strong: #595568;
+  --line-soft: #373440;
+  --ui-control-line: #878294;
 
-  --ink: #ebf1f7;
-  --ink-2: #cbd5e0;
-  --ink-3: #a4b4c5;
-  --ink-4: #9bafbd;
-  --emphasis-ink: #b7d4fa;
-  --emphasis-soft: #25364d;
-  --citation-ink: #c0daff;
-  --citation-line: #627fa5;
+  --ink: #f1edf8;
+  --ink-2: #dad5e5;
+  --ink-3: #bcb4c9;
+  --ink-4: #b6afc3;
+  --emphasis-ink: #d1c5ff;
+  --emphasis-soft: #363043;
+  --citation-ink: #d2c6ff;
+  --citation-line: #71688c;
   --mark-bg: #e9cc87;
   --mark-ink: #382707;
 
-  --accent: #52c6ca;
-  --accent-ink: #7ee0e0;
-  --accent-hover: #7ee0e0;
-  --accent-soft: #52c6ca29;
-  --accent-softer: #52c6ca17;
-  --accent-contrast: #0d2c2f;
-  --selection: #12ccd838;
+  --accent: #c7b8ff;
+  --accent-ink: #d2c6ff;
+  --accent-hover: #d2c6ff;
+  --accent-soft: #c7b8ff29;
+  --accent-softer: #c7b8ff17;
+  --accent-contrast: #272136;
+  --selection: #b9a7ea40;
 
   --ok: #73d5a7;
   --ok-ink: #a6e5bf;
@@ -1131,6 +1131,14 @@ button[type="submit"]:disabled:hover {
 /* 展开之后，明细里的 `.notice` 不再各带一圈外框的间距 —— 它们已经在折叠区里了，
    再叠一层就显得像"框里还有框"。 */
 .answer-notes[open] > summary { margin-bottom: 10px; }
+.answer-detail-disclosure > summary {
+  display: list-item;
+  width: fit-content;
+  padding: 3px 1px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+}
 .answer-notes .notice { margin: 0 0 8px; }
 
 /* 「来源」按钮 / 无引用说明，放在回答正文与反馈条之间。 */
@@ -1390,9 +1398,6 @@ button[type="submit"]:disabled:hover {
 .notice.warn { border-color: var(--warn-soft); border-left-color: var(--warn); background: var(--warn-soft); }
 .notice.err { border-color: var(--err-soft); border-left-color: var(--err); background: var(--err-soft); }
 .notice-title { margin: 0 0 6px; font-weight: 600; }
-.ask-warning-summary details { margin-top: 8px; }
-.ask-warning-summary summary { cursor: pointer; font-weight: 600; }
-.ask-warning-summary summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .notice-body { margin: 0 0 6px; overflow-wrap: anywhere; }
 .notice-foot { margin: 0; font-size: 0.75rem; color: var(--ink-3); }
 .notice-list { margin: 6px 0 0; padding-left: 20px; color: var(--ink-2); font-size: 0.8125rem; }
@@ -1664,22 +1669,29 @@ a.workbench-item:hover { background: var(--surface-2); }
   max-inline-size: var(--reading-measure);
 }
 
-/* 引用用描边编号，和强调文字、真实命中区分。 */
-.cite-mark {
+/* 单条和成组引用共用行内脚注样式。 */
+.cite-mark, .main button.cite-mark {
   display: inline-block;
-  padding: 0 .3em;
-  border: 1px solid var(--citation-line);
-  border-radius: 4px;
+  margin: 0 .12em;
+  padding: 0 .15em;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  font: inherit;
   color: var(--citation-ink);
-  font-weight: 650;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  /* 与正文同档：可点的东西不得比正文小（见文件头的可读性底线）。 */
-  font-size: inherit;
-  line-height: 1.5;
+  font-size: .82em;
+  vertical-align: .12em;
+  white-space: nowrap;
+  line-height: 1.6;
   text-decoration: none;
   cursor: pointer;
 }
-.cite-mark:hover { background: var(--emphasis-soft); color: var(--citation-ink); }
+.cite-menu { max-inline-size: min(24rem, calc(100vw - 24px)); }
+.cite-menu .ui-menu-item { align-items: baseline; overflow-wrap: anywhere; }
+.cite-menu .ui-menu-item > span:first-child { color: var(--citation-ink); }
+.cite-mark:hover, .main button.cite-mark:hover { background: var(--emphasis-soft); color: var(--citation-ink); }
 .cite-mark:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;

@@ -34,6 +34,7 @@ export async function previewDocumentChunks(db:PgDatabase,cfg:AppConfig,id:strin
  const ids=new Map<string,string[]>();for(const p of old){const key=JSON.stringify([p.body,p.locator['page']??null,p.locator['sectionPath']??[]]);const list=ids.get(key)??[];list.push(p.id);ids.set(key,list);}
  const chunks=parts.map(p=>({...p,id:ids.get(JSON.stringify([p.text,p.page,p.sectionPath]))?.shift()??randomUUID()}));
  const fresh=await editable(db,id);if(fresh.current_revision!==source.current_revision)throw new AppError('invalid_argument','文档版本已变化，请重新预览。',{httpStatus:409});
+ await original.recheck();
  const actor=db.postgres.identity()!;
  await db.postgres.query(`INSERT INTO document_chunk_previews(id,workspace_id,owner_id,source_id,expected_revision,original_hash,config,chunks,warnings) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9::jsonb)`,[previewId,actor.workspaceId,actor.userId,id,source.current_revision,hash,JSON.stringify(input),JSON.stringify(chunks),JSON.stringify(parsed.warnings)]);
  return {version:2,previewId,expectedRevision:source.current_revision,oldChunkCount:old.length,chunkCount:chunks.length,unchangedCount:chunks.filter(c=>old.some(p=>p.id===c.id)).length,chunks,warnings:parsed.warnings,expiresInMinutes:30};

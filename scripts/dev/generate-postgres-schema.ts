@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { migrate } from '../../apps/server/src/db/index.ts';
 
 // Schema-only generator: never reads an installation's research data.
-const db=new DatabaseSync(':memory:'); migrate(db);
+const db=new DatabaseSync(':memory:'); migrate(db, 61);
 const objects=db.prepare("SELECT type,name,tbl_name,sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid").all() as unknown as {type:string;name:string;tbl_name:string;sql:string}[];
 const globals=new Set(['schema_migrations','users','auth_sessions','system_config','user_quotas','journals','journal_rankings','journal_impact_factors']);
 const tables=objects.filter(o=>o.type==='table'&&!o.name.includes('_fts'));

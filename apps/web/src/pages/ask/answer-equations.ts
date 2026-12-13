@@ -35,13 +35,10 @@ export function answerEquations(text: string, prefix: string): ReadonlyMap<strin
   const duplicates = new Set<string>();
   for (let i = 0; i < lines.length;) {
     const fence = readAnswerCodeFence(lines, i);
-    if (fence !== null) {
-      i = fence.end;
-      continue;
-    }
-    const formula = readAnswerDisplayMath(lines, i);
+    const formula = fence === null ? readAnswerDisplayMath(lines, i)
+      : fence.isMath ? { source: fence.code, end: fence.end } : null;
     if (formula === null) {
-      i += 1;
+      i = fence?.end ?? i + 1;
       continue;
     }
     const id = 'kp-equation-' + prefix.replace(/[^a-z0-9_-]/giu, '') + '-' + i;

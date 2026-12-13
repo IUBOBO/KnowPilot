@@ -26,7 +26,17 @@ export function IconButton({ label, icon, ...props }: Omit<ButtonProps, 'childre
   return <Hint label={label}><Button {...props} size="icon" aria-label={label}><UiIcon name={icon} /></Button></Hint>;
 }
 export interface MenuAction { label: string; onSelect?: () => void; href?: string; disabled?: boolean; danger?: boolean; icon?: ReactNode }
-export function ActionMenu({ items, label = '更多', ariaLabel, compact = false, className = '', trigger, buttonRef, onOpenChange }: { items: readonly (MenuAction | null)[]; label?: string; ariaLabel?: string; compact?: boolean; className?: string; trigger?: ReactNode; buttonRef?: Ref<HTMLButtonElement>; onOpenChange?: (open: boolean)=>void }) {
+interface ActionMenuProps {
+  items: readonly (MenuAction | null)[];
+  label?: string;
+  ariaLabel?: string;
+  compact?: boolean;
+  className?: string;
+  trigger?: ReactNode;
+  buttonRef?: Ref<HTMLButtonElement>;
+  onOpenChange?: (open: boolean)=>void;
+}
+export function ActionMenu({ items, label = '更多', ariaLabel, compact = false, className = '', trigger, buttonRef, onOpenChange }: ActionMenuProps) {
   return <DropdownMenu.Root modal={false} {...(onOpenChange?{onOpenChange}:{})}><DropdownMenu.Trigger asChild><Button ref={buttonRef} className={className} size={compact ? 'icon' : 'normal'} aria-label={ariaLabel ?? label}>{trigger ?? <>{compact ? <UiIcon name="more" /> : <>{label}<UiIcon name="down" size={14} /></>}</>}</Button></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content data-ui-menu className="ui-action-menu" align="end" sideOffset={7} collisionPadding={12}>
     {items.map((item, index) => item === null ? <DropdownMenu.Separator className="ui-menu-separator" key={`separator-${index}`} /> : <DropdownMenu.Item key={item.label} className={`ui-menu-item${item.danger ? ' is-danger' : ''}`} disabled={item.disabled} onSelect={item.href ? undefined : item.onSelect} asChild={!!item.href && !item.disabled}>{item.href && !item.disabled ? <Link to={item.href}>{item.icon}{item.label}</Link> : <>{item.icon}{item.label}</>}</DropdownMenu.Item>)}
   </DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root>;

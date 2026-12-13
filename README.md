@@ -1,51 +1,62 @@
 # KnowPilot
 
-实验室知识协作平台。React / TypeScript、Hono、Pi Agent、TypeBox；PostgreSQL 管理业务与权限，Qdrant 管理可重建检索索引，Pi Durable 保留独立 SQLite 运行分区。
+KnowPilot 是课题组的知识检索与记录助手。登录后能在首页看到待办和最近入库的资料。在知识检索中用自己的话提问，就能找到论文、制度、操作方法或台账记录，并从引用打开原文。读取范围随登录账号和当前课题组确定。
 
-## 当前本地验收
+## 从哪里开始
 
-活动目录 `E:/Agent/project3/new`，服务入口 **http://127.0.0.1:3000**。沿用原账号登录；左侧「课题组与成员」可切换到「界面验收（合成资料）」体验原文、Wiki、FAQ 的独立样例，或回到原实验室查看已有数据。
+| 入口 | 常用操作 |
+| --- | --- |
+| 首页 | 查看需要自己核对的入库资料和质疑、已有新依据的归档附件问题，打开最近入库的原文。从「最近对话」继续之前的提问。 |
+| 知识检索 | 在左栏输入问题，检索当前课题组中自己有权查看的全部资料和台账。右栏默认展示当前会话的各轮问答，可在「历史记录」里切到「全部历史」逐轮搜索、查看相关问题或从选中的一轮继续提问。「我的跟进」展示等待资料及已有依据的私人问题。点击引用可核对高亮摘录、预览原件。拖动中间的分隔条调整两栏宽度。 |
+| 资料库 | 点击「导入资料」上传文件。同一成员在同一工作区重复上传相同原件时，会复用已有文件和解析任务。可按标题、资料类型、目录或可见范围查找文档。行内「提问」会把资料标题带入问题，编辑后即可检索。在共享文档的阅读器里打开「资料质疑」，可说明需要核对的内容并查看维护人的回复。也可摘录原文保存为个人方法。 |
+| 记录台账 | 查询投稿进度、期刊、专利、人员和学位论文。投稿详情可按轮次关联材料。在知识检索中明确要求修改稿件状态或投稿号时，先核对新旧值，再确认写入。Excel 导入支持预检字段并批量录入记录。 |
 
-知识区已合并为**智能问答、知识库、草稿与审核**，全局搜索和任务中心位于顶部；旧功能、原记录及旧链接接入新入口。见 [三入口交付与验收](docs/development/navigation-consolidation.md)。
+知识检索默认使用深入研究。确认云端处理授权后，可以直接提问，查看流式回答、用时与引用。桌面问答与右侧历史默认按 7∶3 分栏，拖动可以改宽，双击分隔条恢复默认。生成、索引、解析和文件上传的进度可在任务中心查看。
 
-- [界面验收步骤](docs/development/ui-acceptance.md)：工作台、选源检索、提案审核、版本回滚、分块预览、处理任务与 QQ 配置。
-- [本轮实现与45项验收状态](docs/development/implementation-report.md)：已验证、模拟验证和未执行项分别登记。
-- [启动、备份、恢复与回退](docs/development/operations.md)：路径、命令和演练结果。
-- [执行PRD](docs/product/execution-prd.md)、[Issue依赖与DAG](docs/issues/README.md)、[目录边界](docs/architecture/layout.md)。
+## 历史与私人跟进
 
-本轮合入范围、各 Issue 的验收依据和剩余条件见 [GitHub 交付核对表](docs/development/release-20261208.md)。真实 QQ 沙箱投递、外部生成模型质量和生产容器运行分别记录。
+问“我上周问过哪些投稿问题？”可按时间和关键词找回自己的提问。从第五轮继续时，新问题接在第五轮之后，原来的后续轮次仍可回看。在历史搜索下可以保存默认时间范围（全部、最近 7 天或最近 30 天）。深入研究在个人会话内保存可恢复的运行。
 
-## 本地运行
+例如询问“2026 年硕士学位归档需要哪些附件？”，若当前引用缺少清单，系统可记住这次提问。之后发布的有效规范列明附件，首页便出现带原文依据的个人待办。只写截止日的通知会让问题继续等待。首版自动跟进学位归档附件，台账补件列为后续扩展。[实现、评测与后续计划](docs/plans/SINGLE-LAB-KNOWLEDGE-SEARCH.md)
 
-Windows PowerShell，在本目录执行：
+## 本机运行
 
-```powershell
-. .\scripts\dev\use-workspace.ps1
-npm run services:status
+使用 Node.js 22.19 或更新版本。在项目根目录安装依赖并准备本地配置。已配置的工作区沿用现有 `.env`、上传目录和数据库。全新部署需要 PostgreSQL、Qdrant、业务数据初始化以及应用运行账号。环境变量见 [.env.example](.env.example)，容器编排见 [deploy/compose.yaml](deploy/compose.yaml)。
+
+```sh
+npm ci
 npm run migrate
 npm run build -w @knowpilot/web
-npm run start:local
+SERVE_WEB=1 HOST=127.0.0.1 PORT=3000 npm run start -w @knowpilot/server
 ```
 
-停止应用用 `npm run stop:local`；它先收拢请求和任务，数据库服务继续运行。查看状态用 `npm run status:local`。原生 PostgreSQL/Qdrant 已在 E 盘安装，本次没有更新 Windows 或安装 Docker。
+本机界面在 `http://127.0.0.1:3000`，就绪检查在 `/health/ready`。分开开发可使用 `npm run dev:server` 与 `npm run dev:web`。Windows 已配置环境可使用 `npm run start:local`。PostgreSQL 结构升级前会在 `tmp/backups/migrations` 保存组件备份。需要指定 PostgreSQL 工具目录时设置 `KNOWPILOT_PG_BIN`。
 
-开发使用 `npm run dev:server` 和 `npm run dev:web`，接口与页面均使用既有工作区脚本。检查命令以 package.json 为准，根目录没有 `build` 脚本。
+## QQ 群聊与私聊
 
-## QQ 本地单群问答
+1. 在「QQ 机器人」登记官方机器人的 AppID 和 AppSecret。群聊与私聊共用同一机器人时，选择 Webhook，在 QQ 开放平台登记公网 HTTPS 回调 `/api/qq/<渠道ID>/events`。页面显示本渠道的实际路径。
+2. 为目标群登记群标识，选择允许全群成员阅读的已共享文档，启用该群问答以及机器人回复。群成员直接 @ 提问，每次投递前会重新核对授权。
+3. 要查个人记录，成员在登录后的绑定区取得指令，用自己的 QQ 私聊该机器人发起绑定，并回网页确认。随后可在私聊中询问有权访问的投稿记录或继续追问，也可以问“我上周问过哪些投稿问题”，查找站内和当前绑定私聊中的个人提问。
+4. 只需本机单群时也可选 WebSocket，先通过群内 @ 发现目标群，再配置该群的可读文档。
 
-1. 用手机 QQ 把官方机器人加入目标群，群权限选择「仅获取 @ 机器人消息」。在 QQ 开放平台为该机器人选择 WebSocket 接收事件。
-2. 在 KnowPilot「QQ 机器人」页用工作区管理员账号保存 AppID 和 AppSecret，启用消息接收并保存。刷新查看连接状态。本机服务需要持续运行并能访问腾讯。
-3. 在目标群 @ 一次机器人。首次消息用于识别群。在设置页刷新，选择对应群 OpenID，勾选允许该群所有成员阅读的正式资料，启用群问答并保存；在连接设置勾选「允许机器人回复提问」。
-4. 群成员再次 @ 机器人并输入问题。命中标准 FAQ 时直接给答案，否则返回至多两条带出处的相关原文；证据不足时提示补充问题。群成员无需注册或绑定 KnowPilot。
+## Electron 客户端
 
-可选本机模型可帮助挑选与问题相关的原句。将一个兼容 OpenAI Chat Completions 的本机模型服务运行在 `http://127.0.0.1:8080`，在本地 `.env` 设置 `KNOWPILOT_QQ_LOCAL_MODEL` 为该服务已加载的模型名并重启后端。默认使用程序选句。服务器核对模型返回的原句编号，超时或格式错误时使用默认选句方式。
+桌面端连接同一台 KnowPilot 服务，与网页共用课题组、权限和数据。首次打开先填写服务器地址，开发机可填 `http://127.0.0.1:3000`，跨设备使用课题组的 HTTPS 地址。
 
-## 数据与模型
+```sh
+npm run dev -w @knowpilot/desktop
+npm run dist:mac -w @knowpilot/desktop
+npm run dist:win -w @knowpilot/desktop
+```
 
-PG 是当前唯一业务写入源；原 `data/knowpilot.db` 保留作为旧数据锚点。研究分区登记在 PG，运行事件仍存独立 Durable SQLite。原件、业务数据库和检索数据在 `data`；本机秘密在 `.env` 与 `data/services`；共享模型、工具和缓存在 `E:/tool`。全部被 Git 忽略。临时过程、截图、主线快照、测试库和备份在 `tmp`。
+桌面实现位于 [apps/desktop](apps/desktop)。打包文件位于 `tmp/desktop-releases`。
 
-FAQ 仅在人工维护的标准问/相似问精确命中、条件已确认且答案唯一时直接回答；其他问题共同检索文档、Wiki、FAQ。外部模型生成须在界面确认资料、供应商和预算，候选先保存为私人草稿。未经审核的草稿不进入团队索引。
+## 验证
 
-## 协作
+```sh
+npm run typecheck
+npm run verify-qq-gateway -w @knowpilot/server
+npm run lab:eval
+```
 
-按 Issue 依赖推进，遵守 [AGENTS.md](AGENTS.md) 和 [最少验收规则](docs/development/acceptance.md)。本地单份 main，修改前保存远程 main 时间快照；用户确认后才提交、推送或结项。父目录原仓库、原始资料与旧分支保留。
+`lab:eval` 创建独立临时 PostgreSQL 数据库和 Qdrant 集合，用合成材料比较同一批问题的文档检索与跨源查询，逐项检查字段、引用和权限。结果保存在 `tmp/eval`。使用流程和人工验收项目见 [界面验收](docs/development/ui-acceptance.md)。

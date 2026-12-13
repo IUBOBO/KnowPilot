@@ -871,7 +871,7 @@ export async function runAsk(
   // 注入，问"样品怎么保存"时不必为分区规则付 token。日期在一次 run 内固定，
   // 所以只拼一次：既喂给 Agent，也用来算 `RunTraceFacts.promptHash`
   // （两者必须是**同一段字符串**，否则哈希对不上提示词）。
-  const systemPrompt = (ragState.profile==='rag-v2'?'本轮工具为retrieve_evidence、read_section、read_document。联合查找FAQ/Wiki/文档，必要时按章节或cursor补读；服从宿主coverage，partial不可称全文已读。整文阅读须已获宿主授权。\n':'')+buildSystemPrompt({
+  const systemPrompt = (ragState.profile==='rag-v2'?'本轮工具为retrieve_evidence、read_section、read_document。查找授权文档，必要时按章节或cursor补读；服从宿主coverage，partial不可称全文已读。整文阅读须已获宿主授权。\n':'')+buildSystemPrompt({
     rag:ragState.profile==='rag-v2',
     today: new Date(startedAt).toISOString().slice(0, 10),
     route,

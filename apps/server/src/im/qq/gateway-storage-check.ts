@@ -8,7 +8,7 @@ import {asWorkspaceUser} from '../../db/application.ts';
 import type {PgDatabase} from '../../db/pg-database.ts';
 import {qqManagement} from './routes.ts';
 
-export async function checkQqGatewayStorage(db:PgDatabase, owner:Client, cfg:AppConfig, admin:AuthUser, workspace:string, faqId:string) {
+export async function checkQqGatewayStorage(db:PgDatabase, owner:Client, cfg:AppConfig, admin:AuthUser, workspace:string, documentId:string) {
   const app=new Hono<{Variables:{user:AuthUser|null}}>();
   app.use('*',async(c,next)=>{ c.set('user',admin); await next(); });
   app.onError(error=>new Response(error.message,{status:error instanceof AppError?error.httpStatus:500}));
@@ -40,7 +40,7 @@ export async function checkQqGatewayStorage(db:PgDatabase, owner:Client, cfg:App
   const member={...admin,id:'check-member',username:'check-member',role:'member' as const};
   assert.equal((await asWorkspaceUser(db,member,workspace,()=>db.postgres.query('SELECT * FROM qq_group_candidates'))).length,0);
   assert.equal((await owner.query('SELECT 1 FROM qq_inbox WHERE channel_id=$1',[id])).rowCount,0);
-  const group=(groupOpenId:string,enabled=true,expectedRevision=0)=>({groupOpenId,sourceIds:[faqId],enabled,expectedRevision});
+  const group=(groupOpenId:string,enabled=true,expectedRevision=0)=>({groupOpenId,sourceIds:[documentId],enabled,expectedRevision});
   const groups=['group-alpha','group-beta'];
   assert.equal((await request(path+'/groups','PUT',{...group(groups[0]!),sourceIds:[]})).status,400);
   const [first,second]=await Promise.all(groups.map(g=>request(path+'/groups','PUT',group(g))));

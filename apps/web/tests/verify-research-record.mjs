@@ -20,7 +20,7 @@ const api=createServer(async(req,res)=>{try{
  const parts=[];for await(const p of req)parts.push(p);const data=parts.length?JSON.parse(Buffer.concat(parts).toString()):{};
  const url=new URL(req.url,'http://127.0.0.1:4375'),path=url.pathname,workspace=req.headers['x-knowpilot-workspace']??'record-lab-a';
  if(req.method==='GET')reads.push(path);else if(!path.endsWith('/read'))writes.push({path,data});
- if(path==='/api/v2/workspaces')return json(res,{version:2,legacyWorkspaceId:'record-lab-a',workspaces:['a','b'].map(s=>({id:'record-lab-'+s,name:s==='a'?'本实验室':'另一课题组',role:'admin',status:'active',revision:1}))});
+ if(path==='/api/v2/workspaces')return json(res,{version:2,legacyWorkspaceId:'record-lab-a',workspaces:[{id:'record-lab-a',name:'KnowPilot',status:'active',revision:1}]});
  if(path==='/api/v1/auth/me')return json(res,{user:{id:'record-admin',username:'record-admin',displayName:'合成验收',role:'admin',groupId:null},permissions:permissionsOf('admin')});
  if(path==='/api/v1/research-notes'&&req.method==='POST'){
    const id='new-note-'+nextId++,item={...data,id,revision:1,createdAt:time,updatedAt:time,runs:(data.runs??[]).map(run=>({...run,question:'合成问答',sources:[]}))};
@@ -50,9 +50,9 @@ async function openRecord(){if(await pane().count()===0)await page.getByRole('bu
 async function saved(){await pane().getByRole('status').filter({hasText:'研究记录已保存'}).waitFor();await pane().getByRole('textbox',{name:'研究记录正文',exact:true}).waitFor();}
 try{
  api.listen(4375,'127.0.0.1');await once(api,'listening');web=await preview({configFile:false,root:resolve('apps/web'),preview:{host:'127.0.0.1',port:4374,strictPort:true,proxy:{'/api':'http://127.0.0.1:4375'}}});
- browser=await chromium.launch({headless:true});const context=await browser.newContext({viewport:{width:1724,height:1000}});await context.addInitScript(({response})=>{if(!sessionStorage.getItem('knowpilot.ask.tab.v1'))sessionStorage.setItem('knowpilot.ask.tab.v1',JSON.stringify({scope:'record-admin:admin',turns:[{question:response.question,response}]}));localStorage.setItem('knowpilot.ask.consent.v3','1');},{response});
+ browser=await chromium.launch({headless:true,executablePath:process.env.KP_UI_BROWSER});const context=await browser.newContext({viewport:{width:1724,height:1000}});await context.addInitScript(({response})=>{if(!sessionStorage.getItem('knowpilot.ask.tab.v1'))sessionStorage.setItem('knowpilot.ask.tab.v1',JSON.stringify({scope:'record-admin:admin',turns:[{question:response.question,response}]}));localStorage.setItem('knowpilot.ask.consent.v3','1');},{response});
  page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>{dialogs.push(d.type());return d.accept();});
- await page.goto('http://127.0.0.1:4374/workbench');await page.getByRole('article',{name:'回答',exact:true}).waitFor();await page.getByRole('button',{name:'当前会话',exact:true}).waitFor();assert.equal(await page.getByRole('textbox',{name:'研究记录正文',exact:true}).count(),0);assert.equal(reads.filter(p=>p.includes('/research-notes')).length,0);assert.equal(writes.length,0);checks.push('普通回答不自动铺目录、空记录或调用模型');
+ await page.goto('http://127.0.0.1:4374/workbench?mode=deep');await page.getByRole('article',{name:'回答',exact:true}).waitFor();await page.getByRole('button',{name:'当前会话',exact:true}).waitFor();assert.equal(await page.getByRole('textbox',{name:'研究记录正文',exact:true}).count(),0);assert.equal(reads.filter(p=>p.includes('/research-notes')).length,0);assert.equal(writes.length,0);checks.push('普通回答不自动铺目录、空记录或调用模型');
  await openRecord();assert.equal(writes.length,0);const title=pane().getByRole('textbox',{name:'研究记录标题',exact:true}),body=pane().getByRole('textbox',{name:'研究记录正文',exact:true});
  await title.fill('当前课题研究记录');await body.fill('本地草稿：待核实实验条件。');assert.equal(writes.length,0);
  await pane().getByRole('button',{name:'返回历史',exact:true}).click();await openRecord();assert.equal(await body.inputValue(),'本地草稿：待核实实验条件。');
@@ -62,7 +62,7 @@ try{
  await pane().getByRole('button',{name:'研究记录更多操作'}).click();await page.getByRole('menuitem',{name:'选择已有记录',exact:true}).click();await page.getByRole('dialog',{name:'选择研究记录'}).getByRole('button',{name:'已有研究记录',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[aria-label="研究记录正文"]')?.value==='保留原始段落。');
  await pane().getByRole('button',{name:'返回历史',exact:true}).click();await openRecord();assert.equal(await title.inputValue(),'已有研究记录');checks.push('已有记录选择可恢复，标签与历史关联保留');
  await page.locator('.ask-note-content .answer-body').first().evaluate(el=>{const range=document.createRange();range.selectNodeContents(el);const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);});
- const beforeAppend=writes.length;await page.getByRole('button',{name:'保存笔记',exact:true}).click();await page.getByRole('menuitem',{name:'选段加入研究记录',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[aria-label="研究记录正文"]')?.value.includes('[第 2 轮 · E1]'));
+ const beforeAppend=writes.length;await page.getByRole('button',{name:'回答更多操作',exact:true}).click();await page.getByRole('menuitem',{name:'选段加入研究记录',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[aria-label="研究记录正文"]')?.value.includes('[第 2 轮 · E1]'));
  assert.equal(writes.length,beforeAppend);assert.match(await body.inputValue(),/^保留原始段落。/);await pane().getByRole('button',{name:'保存记录',exact:true}).click();await saved();
  const lastPatch=writes.filter(w=>w.path.endsWith('/existing-note')).at(-1);assert.deepEqual(lastPatch.data.tags,['实验']);assert.deepEqual(lastPatch.data.appendRuns,[{runId:'record-run',mode:'selection'}]);assert.deepEqual(notes.get(old.id).runs.map(r=>r.runId),['old-run','record-run']);const afterAppend=await body.inputValue();
  await pane().getByRole('button',{name:'返回历史',exact:true}).click();await openRecord();assert.equal(await body.inputValue(),afterAppend);checks.push('选段先入草稿，保存时带正确引用轮次，重新打开不重复追加');
@@ -70,7 +70,8 @@ try{
  await pane().getByRole('button',{name:'另存为新记录',exact:true}).click();await saved();assert.equal(notes.get(old.id).body,untouched);assert.deepEqual(notes.get('new-note-2').runs.map(r=>r.runId),['old-run','record-run']);checks.push('版本冲突不覆盖服务器内容，可保留全部来源另存');
  await page.screenshot({path:resolve(output,'record-1724.png')});
  await body.fill('仅本实验室的未保存草稿。');const writesBeforeReading=writes.length;await page.locator('.cite-mark').click();const evidence=page.getByRole('complementary',{name:'会话与资料'});await evidence.locator('.source-full-text').waitFor();await evidence.getByRole('button',{name:'← 返回研究记录',exact:true}).click();await body.waitFor();assert.equal(await body.inputValue(),'仅本实验室的未保存草稿。');assert.equal(writes.length,writesBeforeReading);checks.push('原文阅读替换记录侧栏，返回后未保存编辑仍在');
- const dialogsBeforeWorkspace=dialogs.length;await page.getByRole('combobox',{name:'切换课题组',exact:true}).selectOption('record-lab-b');await page.getByRole('combobox',{name:'切换课题组',exact:true}).locator('option[value="record-lab-b"]').waitFor({state:'attached'});await page.getByRole('article',{name:'回答',exact:true}).waitFor();await openRecord();assert.equal(await body.inputValue(),'');assert.equal(await page.getByText('仅本实验室的未保存草稿。',{exact:true}).count(),0);assert.equal(dialogs.length,dialogsBeforeWorkspace,'Persisted drafts must not interrupt the atomic workspace transition');checks.push('课题组隔离，草稿切组安全保留且不打断切换');
+ assert.equal(await page.getByRole('combobox',{name:'切换课题组',exact:true}).count(),0);
+ checks.push('单工作区研究记录不提供切组入口');
  for(const width of [360,768,1280]){
    await pane().getByRole('button',{name:'返回历史',exact:true}).click();await page.setViewportSize({width,height:900});await openRecord();
    await page.evaluate(()=>Promise.all(document.getAnimations().filter(a=>a.effect?.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))));
@@ -78,12 +79,12 @@ try{
    if(width===360){
      await title.fill('窄屏研究记录');await body.fill('手机端可继续整理研究结果。');
      const submit=pane().getByRole('button',{name:'保存记录',exact:true});await submit.scrollIntoViewIfNeeded();const bounds=await submit.boundingBox();assert(bounds&&bounds.y>=0&&bounds.y+bounds.height<=900);
-     await submit.click();await saved();assert.equal(notes.get('new-note-3').body,'手机端可继续整理研究结果。');
+     await submit.click();await saved();assert.equal(notes.get('new-note-2').body,'手机端可继续整理研究结果。');
    }
    await page.evaluate(()=>Promise.all(document.getAnimations().filter(a=>a.effect?.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))));
    await page.screenshot({path:resolve(output,'record-'+width+'.png')});
  }checks.push('窄屏可编辑并实际保存，控件可达且无横向溢出');
- await pane().getByRole('button',{name:'返回历史',exact:true}).click();await page.setViewportSize({width:1724,height:1000});await page.getByRole('combobox',{name:'切换课题组',exact:true}).selectOption('record-lab-a');await page.getByRole('article',{name:'回答',exact:true}).waitFor();await openRecord();assert.match(await body.inputValue(),/仅本实验室/);
+ await pane().getByRole('button',{name:'返回历史',exact:true}).click();await page.setViewportSize({width:1724,height:1000});await openRecord();assert.equal(await body.inputValue(),'手机端可继续整理研究结果。');
  denied=true;await page.reload();await page.getByRole('heading',{name:'智能问答',exact:true}).waitFor();await page.getByRole('button',{name:'研究记录',exact:true}).click();await pane().getByText('无权读取这份研究记录',{exact:true}).waitFor();assert.equal(await pane().getByRole('textbox',{name:'研究记录正文',exact:true}).count(),0);checks.push('撤权重读不以缓存正文回退');
  assert.deepEqual(errors,[]);assert.equal(writes.some(w=>!w.path.startsWith('/api/v1/research-notes')),false);const result={status:'PASS',checks,errors,realBusinessWrites:0,externalModelCalls:0,fixtureWrites:writes.map(w=>({path:w.path,keys:Object.keys(w.data)}))};await writeFile(resolve(output,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
 }catch(e){await writeFile(resolve(output,'failed.json'),JSON.stringify({message:e.message,checks,errors},null,2));if(page)await page.screenshot({path:resolve(output,'failure.png')});throw e;}
