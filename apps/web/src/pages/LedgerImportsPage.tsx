@@ -21,13 +21,12 @@ import {
   type UploadLedgerBatchResponse,
 } from '@knowpilot/shared';
 import {
-  ApiError as ApiClientError,
+  apiDownload,
   apiGet,
   apiPatch,
   apiPost,
   apiPostForm,
   isAbort,
-  isApiErrorBody,
   toApiError,
   type ApiError,
 } from '../api.ts';
@@ -187,7 +186,7 @@ export function LedgerImportsPage() {
     setExporting(true);
     setError(null);
     try {
-      const res = await fetch('/api/v1/ledger-exports/data', {
+      await apiDownload('/api/v1/ledger-exports/data', 'KnowPilot台账导出.xlsx', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -195,22 +194,6 @@ export function LedgerImportsPage() {
           targets,
         }),
       });
-      if (!res.ok) {
-        const body: unknown = await res.json().catch(() => null);
-        throw isApiErrorBody(body)
-          ? new ApiClientError(body)
-          : toApiError(new Error(`导出失败：HTTP ${res.status}`));
-      }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'KnowPilot台账导出.xlsx';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      // 与反馈导出同一处理：过早 revoke 会打断落盘。
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
       setNotice('已生成导出文件。导出人、范围、条件与行数已写入审计。');
     } catch (err) {
       setError(toApiError(err));

@@ -16,16 +16,16 @@ export async function authorizedSourceGroups(db:PgDatabase,input:RetrievalReques
  const add=(sql:string,value:unknown)=>{params.push(value);clauses.push(sql.replaceAll('?',`$${params.length}`));};
  if(selected)add('s.id=ANY(?::text[])',selected);if(options.authorizedSourceIds)add('s.id=ANY(?::text[])',options.authorizedSourceIds);
  if(options.excludedSourceIds?.length)add('NOT(s.id=ANY(?::text[]))',options.excludedSourceIds);if(options.publicOnly)clauses.push('knowpilot.source_group_readable(s.id)');
- if(options.scopeAfter)add('s.id>?',options.scopeAfter);
  let partSelect='NULL::text[] AS allowed_part_ids';
  if(options.partIds){params.push([...options.partIds]);const parameter=`$${params.length}`;const partWhere=`p.source_id=s.id AND p.revision=s.current_revision AND p.record_kind<>'document_compat' AND (p.id=ANY(${parameter}::text[]) OR coalesce(p.locator->'compatIds','[]'::jsonb) ?| ${parameter}::text[])`;
   partSelect=`ARRAY(SELECT p.id FROM source_parts p WHERE ${partWhere}) AS allowed_part_ids`;clauses.push(`EXISTS(SELECT 1 FROM source_parts p WHERE ${partWhere})`);
  }
+ const missingIndex=(await db.postgres.query(`SELECT s.id FROM platform_sources s WHERE ${clauses.join(' AND ')} AND NOT EXISTS(SELECT 1 FROM index_outbox o WHERE o.generation=s.active_generation AND o.revision=s.current_revision AND o.status='completed') LIMIT 1`,params)).length>0;
+ if(options.scopeAfter)add('s.id>?',options.scopeAfter);
  const rows=await db.postgres.query<AuthorizedSource>(`SELECT s.id AS source_id,s.workspace_id,s.current_revision AS revision,s.active_generation AS generation,s.kind,
  o.model_key,o.collection_name,o.diagnostics,o.dense_count,o.point_count,(s.pending_generation IS NOT NULL) AS index_stale,${partSelect}
  FROM platform_sources s JOIN index_outbox o ON o.generation=s.active_generation AND o.revision=s.current_revision AND o.status='completed'
  WHERE ${clauses.join(' AND ')} ORDER BY s.id LIMIT ${RAG_V2_DEFAULTS.maxAuthorizedSources+1}`,params);
- const missingIndex=(await db.postgres.query(`SELECT s.id FROM platform_sources s WHERE ${clauses.join(' AND ')} AND NOT EXISTS(SELECT 1 FROM index_outbox o WHERE o.generation=s.active_generation AND o.revision=s.current_revision AND o.status='completed') LIMIT 1`,params)).length>0;
  return {sources:rows.slice(0,RAG_V2_DEFAULTS.maxAuthorizedSources),missingIndex,partial:missingIndex||rows.length>RAG_V2_DEFAULTS.maxAuthorizedSources,...(rows.length>RAG_V2_DEFAULTS.maxAuthorizedSources?{cursor:rows[RAG_V2_DEFAULTS.maxAuthorizedSources-1]!.source_id}:{})};
 }
 

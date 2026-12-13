@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ApiError, isApiErrorBody, toApiError } from '../../api.ts';
+import { apiFile, saveBlob, toApiError, type ApiError } from '../../api.ts';
 import { ErrorNotice } from '../../components/ErrorNotice.tsx';
 
 type ExportFormat = 'md' | 'pdf';
@@ -29,28 +29,16 @@ export function NoteExportActions({ noteId, disabled }: { noteId: string; disabl
     setError(null);
     setNotice('');
     try {
-      const response = await fetch('/api/v1/research-notes/' + encodeURIComponent(noteId) + '/export/' + kind, {
-        credentials: 'include', cache: 'no-store', signal: request.signal,
+      const response = await apiFile('/api/v1/research-notes/' + encodeURIComponent(noteId) + '/export/' + kind, {
+        signal: request.signal,
       });
-      if (!response.ok) {
-        const payload: unknown = await response.json().catch(() => null);
-        if (isApiErrorBody(payload)) throw new ApiError(payload);
-        throw new Error('笔记导出失败，请稍后再试。');
-      }
       const expected = kind === 'md' ? 'text/markdown' : 'application/pdf';
       if (response.headers.get('Content-Type')?.split(';')[0] !== expected) {
         throw new Error('服务返回的文件格式不匹配，请重试。');
       }
       const blob = await response.blob();
       if (request.signal.aborted) return;
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filenameFrom(response, kind);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      saveBlob(blob, filenameFrom(response, kind));
       setNotice(response.headers.get('X-KnowPilot-Export-Restricted') === 'true'
         ? '部分来源已失效、变更、缺失或无权访问，文件仅包含来源状态。'
         : '已下载当前保存的笔记。');

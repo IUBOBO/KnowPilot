@@ -1,7 +1,6 @@
 import { useId, useLayoutEffect, type FormEvent, type ReactNode, type RefObject } from 'react';
-import { ASK_HISTORY_LIMIT } from '@knowpilot/shared';
-import type { AskTabTurn } from '../../ask-session.ts';
 import { submitOnEnter } from './submit-on-enter.ts';
+import { UiIcon } from '../../components/ui/controls.tsx';
 
 interface AskComposerProps {
   question: string;
@@ -35,7 +34,7 @@ export function AskComposer({
     <div className={'card research-question-composer'+(isFollowUp?' is-follow-up':'')}>
       <form className="ask-form" onSubmit={onSubmit}>
         <label className="field">
-          <span>{isFollowUp ? '继续分析' : '你想查找或分析什么？'}</span>
+          <span className="composer-prompt">{isFollowUp ? '继续分析' : '你想查找或分析什么？'}</span>
           <textarea
             ref={questionInputRef}
             rows={isFollowUp?1:3}
@@ -97,41 +96,12 @@ export function AskComposer({
                   questionInputRef.current?.focus();
                 }}
               >
-                {q}
+                <span>{q}</span><UiIcon name="right" size={14} />
               </button>
             ))}
           </div>
         </div>
       )}
     </div>
-  );
-}
-
-export function AskHistory({ turns, selectedRunId, loading, onSelect, onClear }: {
-  turns: readonly AskTabTurn[];
-  selectedRunId: string | undefined;
-  loading: boolean;
-  onSelect: (turn: AskTabTurn) => void;
-  onClear: () => void;
-}) {
-  if (turns.length === 0) return <p className="kp-empty">当前会话还没有保存的问答。已保存的研究记录可在“全部历史”中查看。</p>;
-  return (
-    <section className="current-conversation-history">
-      <p className="dim">当前会话 · {turns.length}/{ASK_HISTORY_LIMIT} 轮</p>
-      <ul className="ask-recent-turns">
-        {turns.toReversed().map((turn) => (
-          <li key={turn.response.runId}>
-            <button type="button" className="link-btn" disabled={loading}
-              aria-current={selectedRunId === turn.response.runId ? 'true' : undefined}
-              onClick={() => onSelect(turn)}>
-              {turn.question}
-            </button>
-          </li>
-        ))}
-      </ul>
-      <button type="button" className="link-btn" disabled={loading} onClick={onClear}>
-        清除追问上下文
-      </button>
-    </section>
   );
 }

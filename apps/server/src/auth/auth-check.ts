@@ -37,6 +37,7 @@ import type {
   ListSubmissionsResponse,
   ListUsersResponse,
   LoginResponse,
+  HomeOverviewResponse,
   MeOverviewResponse,
   MeResponse,
   MeUsageResponse,
@@ -742,7 +743,7 @@ async function main(): Promise<void> {
 
     check(
       '没有身份的范围看不到任何人的提问，只看得到公共记录',
-      ['run-a', 'run-b'].every((id) => !askRecordScope(null).canReadAll) &&
+      !askRecordScope(null).canReadAll &&
         askRecordScope(null).userId === '',
     );
   }
@@ -805,6 +806,10 @@ async function main(): Promise<void> {
     (await usage('ev-nobody', null, 42));
 
     const mine = await bodyOf<MeOverviewResponse>(await api('/api/v1/me/overview', {}, memberCookie));
+    const home = await bodyOf<HomeOverviewResponse>(await api('/api/v1/me/overview?view=home', {}, mentorCookie));
+    check('首页总数覆盖旧库的共享文档', home.library !== null && home.library.total === mine.knowledge?.documents);
+    check('首页能打开组员上传的资料', home.library?.recent.some(item =>
+      item.id === mine.documents[0]?.id && item.target === 'document') === true);
     const mineSubs = mine.submissions.map((s) => s.id);
     check('我登记的那条投稿在里面', mineSubs.includes(subA));
     check(

@@ -19,7 +19,11 @@ import { resolveRecordEvidence } from "../agent/evidence-restore.ts";
 import type { Evidence } from "../agent/evidence.ts";
 import type { CheckpointRecordRef } from "../agent/task-store.ts";
 import { readResearchSource } from '../agent/knowledge-sources.ts';
+import { restoreRagBundle } from '../agent/rag-knowledge.ts';
+import { snapshotBundle } from '../retrieval/run-state.ts';
+import type { AppConfig } from '../config.ts';
 export type SourceDependency =
+  | { kind: 'memory'; topicId: string; memoryId: string; revision: number }
   | { kind: 'knowledge'; source: SourceRefV2; sourceVersion: string }
   | {
       kind: "document";
@@ -72,6 +76,11 @@ export async function sourceValid(
   dep: SourceDependency,
   codeRoots: readonly string[] = [],
 ): Promise<boolean> {
+  if (dep.kind === 'memory') {
+    return !!await db.prepare(
+      'SELECT 1 FROM research_memories WHERE id=? AND topic_id=? AND owner_id=? AND revision=? AND disabled=0',
+    ).get(dep.memoryId, dep.topicId, user.id, dep.revision);
+  }
   if (dep.kind === 'knowledge') {
     if (!(db instanceof PgDatabase) || !hasPermission(user.role, 'knowledge.read') || dep.sourceVersion !== dep.source.revision) return false;
     try { await readResearchSource(db, dep.source); return true; } catch { return false; }
@@ -106,8 +115,9 @@ export async function validEvidence(
   user: AuthUser,
   entries: readonly Evidence[],
   scope?: AskDocumentScopeV1,
-  codeRoots: readonly string[] = [],
+  config?: AppConfig,
 ): Promise<Evidence[]> {
+  const codeRoots=config?.codeRoots??[];
   const allowed = scope ? (await requireAskScopeDocuments(db, user, scope)) : undefined;
   return (await Promise.all((await filterAsync(entries, async (e) =>
         sourceInDocumentScope(dependencyOf(e), allowed) &&
@@ -116,6 +126,11 @@ export async function validEvidence(
     .map(async (e) => {
       // Read source again rather than trusting retained tool output or a checkpoint's text.
       if (e.kind === 'knowledge' && db instanceof PgDatabase) {
+        if (e.bundle) {
+          if (!config) throw new Error('Missing configuration for restoring evidence ranges');
+          const bundle=await restoreRagBundle({db,config},snapshotBundle(e.bundle));
+          return {...e,bundle,title:bundle.title,text:bundle.text,originalChars:bundle.text.length};
+        }
         const read = await readResearchSource(db, e.source);
         const { material: _oldMaterial, ...stored } = e;
         return { ...stored, title: read.title, text: read.text, originalChars: read.text.length, ...(read.material ? { material: read.material } : {}) };
@@ -137,6 +152,6 @@ export async function validEvidence(
 }
 
 export function sourceInDocumentScope(dep: SourceDependency, allowed: ReadonlySet<string> | undefined): boolean {
-  return allowed === undefined || (dep.kind === 'document' ? allowed.has(dep.documentId)
+  return allowed === undefined || dep.kind === 'memory' || (dep.kind === 'document' ? allowed.has(dep.documentId)
     : dep.kind === 'knowledge' && dep.source.kind === 'document' && allowed.has(dep.source.sourceId));
 }

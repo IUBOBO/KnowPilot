@@ -30,8 +30,7 @@ const restored=new DatabaseSync(copy,{readOnly:true});assert.deepEqual((await re
 const deps={db,config:{...loadConfig(),dbPath:file,repoRoot:root,deepseekApiKey:'fixture',modelBaseUrl:'https://fixture.invalid'},models:createLabModels()};
 const app=(await createApp({...deps,schemaVersion:migration.toVersion,startedAt:Date.now()}));
 const cookies=new Map<string,string>();
-for(const [id,role] of [['admin','admin'],['mentor-a','mentor'],['student-a','member'],['peer-a','member']] as const){
-
+for(const id of ['admin','mentor-a','student-a','peer-a']){
   cookies.set(id,SESSION_COOKIE+'='+(await createSession(db,{userId:id,now:new Date(),idleDays:1,maxDays:1,ip:null,userAgent:null})).token);
 }
 for(const id of ['reference','outside']){

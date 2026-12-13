@@ -1,6 +1,8 @@
 import type { DocumentSummary, IngestReport } from '@knowpilot/shared';
 import type { ApiError } from './api.ts';
 
+export const DOCUMENT_FILE_ACCEPT = '.pdf,.doc,.docx,.ppt,.pptx,.md,.txt';
+
 export interface DocumentParsing {
   status: string;
   tone: 'ok' | 'warn' | 'err';

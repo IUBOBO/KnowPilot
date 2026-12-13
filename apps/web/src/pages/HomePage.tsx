@@ -1,50 +1,27 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  MATERIAL_LABELS,
-  type AskRecord,
-  type DocumentSummary,
-  type MeKnowledgeSummary,
-  type MeOverviewResponse,
-  type MePendingSummary,
-} from '@knowpilot/shared';
+import type { AskRecord, HomeLibraryItem, HomeLibrarySummary, HomeOverviewResponse, MePendingSummary } from '@knowpilot/shared';
 import { apiGet, isAbort, toApiError, type ApiError } from '../api.ts';
 import { EmptyState } from '../components/EmptyState.tsx';
+import { PageTitle } from '../components/PageTitle.tsx';
 import { ErrorNotice } from '../components/ErrorNotice.tsx';
 import { SkeletonList } from '../components/Skeleton.tsx';
 import { SystemHealth } from '../components/SystemHealth.tsx';
-import { fmtDate, fmtDateTime, fmtDuration } from '../format.ts';
+import { useAuth } from '../auth.tsx';
+import { useDocumentUploads } from '../components/DocumentUploads.tsx';
+import { Button } from '../components/ui/controls.tsx';
+import { DOCUMENT_FILE_ACCEPT } from '../document-parsing.ts';
+import { fmtDateTime, fmtDuration } from '../format.ts';
 
-/**
- * 首页 = 今日工作台（O14）。
- *
- * 【三块回答三个不同的问题】
- *   · 待我处理：现在有没有事要我做？—— 超期投稿、待确认草案、未完成上传。
- *   · 最近问答：我刚才问过什么？—— 严格 `user_id = 我`。
- *   · 知识库概况：这个库现在有多少东西？—— 全库共享的统计。
- *
- * 【为什么不把三份列表都平铺出来】旧首页是"最近提交记录 + 我的动态"，
- *   一屏里塞的都是"我做过什么"，但真正需要动作的事情反而要点进各自的页面才看得到。
- *   工作台先回答"有没有事"，点进去才看是哪几件。
- *
- * 【为什么走一个专用接口】现成的列表回答的是"我能看到什么"——文档是全库共享的、
- *   投稿台账按可见范围过滤、问答记录对导师是全部。把它们拼起来当"我的"，
- *   会把公共历史数据算进某一个名字下面。概览问的是"我做过什么"，
- *   严格按 `user_id = 我`，两个问题不能共用一个查询。
- *
- * 【为什么不缓存】单实验室量级、几条 LIMIT 5 的查询是瞬时的；
- *   缓存只是引入"什么时候该失效"这个新问题。
- */
+const DocumentsPage = lazy(() => import('./DocumentsPage.tsx').then(m => ({ default: m.DocumentsPage })));
+
 export function HomePage() {
   return (
     <>
-      <div className="home-intro">
-        <span className="home-intro-mark" aria-hidden="true">✳</span>
-        <div>
-          <h1>今天的工作台</h1>
-          <p className="lead">从问题到知识，从阅读到写作，查看今天需要处理的事。</p>
-        </div>
-      </div>
+      <header className="kp-page-heading"><div>
+        <PageTitle icon="home">工作概览</PageTitle>
+        <p>查看待办、最近问答和知识库收录情况。</p>
+      </div></header>
 
       <MyOverview />
       <SystemHealth />
@@ -54,27 +31,31 @@ export function HomePage() {
 
 type OverviewState =
   | { kind: 'loading' }
-  | { kind: 'ok'; data: MeOverviewResponse }
+  | { kind: 'ok'; data: HomeOverviewResponse }
   | { kind: 'error'; error: ApiError };
 
 function MyOverview() {
   const [state, setState] = useState<OverviewState>({ kind: 'loading' });
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const data = await apiGet<MeOverviewResponse>('/api/v1/me/overview', signal);
-      setState({ kind: 'ok', data });
-    } catch (err) {
-      if (isAbort(err)) return;
-      setState({ kind: 'error', error: toApiError(err) });
-    }
-  }, []);
+  const [attempt, setAttempt] = useState(0);
+  const { documentListRevision } = useDocumentUploads();
 
   useEffect(() => {
     const ac = new AbortController();
-    void load(ac.signal);
-    return () => ac.abort();
-  }, [load]);
+    let timer: ReturnType<typeof setTimeout>;
+    async function load() {
+      try {
+        const data = await apiGet<HomeOverviewResponse>('/api/v1/me/overview?view=home', ac.signal);
+        if (ac.signal.aborted) return;
+        setState({ kind: 'ok', data });
+        if (data.library?.recent.some(item => item.status === 'processing')) timer = setTimeout(load, 5000);
+      } catch (err) {
+        if (!isAbort(err) && !ac.signal.aborted) setState({ kind: 'error', error: toApiError(err) });
+      }
+    }
+    void load();
+    return () => { ac.abort(); clearTimeout(timer); };
+  }, [attempt, documentListRevision]);
 
   if (state.kind === 'loading') {
     // 骨架照着**最终页面的样子**搭：三张卡，标题照常显示，只把数据区换成骨架。
@@ -91,7 +72,7 @@ function MyOverview() {
           <SkeletonList rows={3} />
         </div>
         <div className="card home-knowledge">
-          <h2>知识库概况</h2>
+          <h2>知识库</h2>
           <SkeletonList rows={3} />
         </div>
       </div>
@@ -101,18 +82,18 @@ function MyOverview() {
   if (state.kind === 'error') {
     return (
       <div className="card">
-        <ErrorNotice error={state.error} onRetry={() => void load()} />
+        <ErrorNotice error={state.error} onRetry={() => setAttempt(n => n + 1)} />
       </div>
     );
   }
 
-  const { documents, askRecords, pending, knowledge } = state.data;
+  const { askRecords, pending, library } = state.data;
 
   return (
     <div className="home-overview">
       <WorkbenchCard pending={pending} />
       <RecentAsksCard records={askRecords} />
-      <KnowledgeCard documents={documents} knowledge={knowledge} />
+      <KnowledgeCard library={library} />
     </div>
   );
 }
@@ -179,7 +160,7 @@ function WorkbenchCard({ pending }: { pending: MePendingSummary }) {
             return (
               <li key={item.key}>
                 {item.count !== null && item.count > 0 ? (
-                  <Link className="workbench-item" to={item.to}>
+                  <Link className="workbench-item" data-kind={item.key} to={item.to}>
                     {main}
                     {tail}
                   </Link>
@@ -228,113 +209,77 @@ function RecentAsksCard({ records }: { records: readonly AskRecord[] }) {
   );
 }
 
-function KnowledgeCard({
-  documents,
-  knowledge,
-}: {
-  documents: readonly DocumentSummary[];
-  knowledge: MeKnowledgeSummary | null;
-}) {
-  const coverage =
-    knowledge === null || knowledge.chunks === 0
-      ? null
-      : Math.round((knowledge.embedded / knowledge.chunks) * 100);
+const statusLabels: Record<HomeLibraryItem['status'], string> = {
+  ready: '可提问', processing: '处理中', failed: '处理失败',
+  review: '待核对', withdrawn: '已撤回', unavailable: '暂不可提问',
+};
+
+function KnowledgeCard({ library }: { library: HomeLibrarySummary | null }) {
+  const { can } = useAuth();
+  const picker = useRef<HTMLInputElement>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const canImport = library !== null && can('material.upload');
+  const empty = library?.recent.length === 0;
+  const importButton = canImport ? (
+    <Button variant={empty ? 'primary' : 'secondary'} size="small"
+      onClick={() => picker.current?.click()}>
+      {empty ? '导入第一份资料' : '导入资料'}
+    </Button>
+  ) : null;
 
   return (
-    <div className="card home-knowledge">
-      <h2>
-        知识库概况
-        <span className="card-actions">
-          <Link className="link-btn" to="/docs">知识库</Link>
-        </span>
-      </h2>
-
-      {knowledge === null ? (
-        <p className="dim" style={{ margin: 0 }}>
-          当前账号没有查看知识库的权限。
-        </p>
+    <section className="card home-knowledge" aria-labelledby="home-library-heading">
+      <header className="home-library-header">
+        <h2 id="home-library-heading">知识库</h2>
+        {library !== null && !empty && (
+          <span className="card-actions">
+            <Link className="link-btn" to={library.collection === 'documents' || library.total === 0 ? '/library?view=tools' : '/library'}>查看全部</Link>
+          </span>
+        )}
+      </header>
+      {library === null ? (
+        <p className="dim">当前账号没有查看知识库的权限。</p>
+      ) : empty ? (
+        <EmptyState icon="docs" action={importButton}>知识库还没有资料</EmptyState>
       ) : (
         <>
-          <div className="stat-grid">
-            <div className="stat-cell">
-              <div className="stat-label">材料</div>
-              <div className="stat-value">
-                {knowledge.documents}
-                <span className="stat-unit">份</span>
-              </div>
-            </div>
-            <div className="stat-cell">
-              <div className="stat-label">可检索块</div>
-              <div className="stat-value">
-                {knowledge.chunks}
-                <span className="stat-unit">块</span>
-              </div>
-            </div>
-            <div className="stat-cell">
-              <div className="stat-label">向量覆盖</div>
-              <div className="stat-value">
-                {coverage ?? 0}
-                <span className="stat-unit">%</span>
-              </div>
-            </div>
-          </div>
-          {knowledge.chunks > knowledge.embedded && (
-            <p className="dim" style={{ margin: '8px 0 0', fontSize: '0.75rem' }}>
-              还有 {knowledge.chunks - knowledge.embedded} 个块没有算出向量，语义检索会缺这一部分。
-            </p>
-          )}
+          {library.total > 0 && <p className="home-library-total">已收录 <strong>{library.total.toLocaleString('zh-CN')}</strong> 份资料</p>}
+          <h3 className="home-sub">最近资料</h3>
+          <ul className="home-library-list">
+            {library.recent.map(item => {
+              const id = encodeURIComponent(item.id);
+              const url = item.target === 'source' ? '/library?read=' + id : '/library?view=tools&focus=' + id;
+              return (
+                <li key={item.id}>
+                  <Link className="home-library-title" to={url}>{item.title}</Link>
+                  {item.status === 'failed' ? (
+                    <details className="home-library-failure">
+                      <summary aria-label={item.title + '，处理失败，查看原因'}>处理失败 · 查看原因</summary>
+                      <p>{item.failureReason || '未记录具体原因。'}</p>
+                    </details>
+                  ) : (
+                    <span className="home-library-status" data-status={item.status}>{statusLabels[item.status]}</span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {importButton}
         </>
       )}
-
-      <h3 className="home-sub">我最近上传</h3>
-      {documents.length === 0 ? (
-        <EmptyState
-          icon="docs"
-          action={<Link className="link-btn" to="/docs">去知识库上传</Link>}
-        >
-          你还没有上传过资料。上传入口在「知识库」页的「上传文档」里。
-        </EmptyState>
-      ) : (
-        <ul className="sub-list">
-          {documents.map((doc) => (
-            <li key={doc.id} className="sub-item">
-              <DocLine doc={doc} />
-            </li>
-          ))}
-        </ul>
+      {canImport && (
+        <input ref={picker} type="file" hidden multiple accept={DOCUMENT_FILE_ACCEPT} onChange={event => {
+          const selected = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = '';
+          if (selected.length) setFiles(selected);
+        }} />
       )}
-
-      <p className="dim" style={{ fontSize: '0.75rem', margin: '14px 0 0' }}>
-        概况统计的是<b>全库共享</b>的知识库；「我最近上传」只列你自己的资料。
-      </p>
-    </div>
-  );
-}
-
-function DocLine({ doc }: { doc: DocumentSummary }) {
-  const meta = (
-    <>
-      <span className="rail-material">{MATERIAL_LABELS[doc.material]}</span>
-      {' · '}
-      {fmtDate(doc.createdAt)}
-      {doc.chunkCount === 0 && <span className="sub-unverified"> · 没有可检索的内容</span>}
-    </>
-  );
-
-  // 首个块 id 为空 = 解析没产出内容（扫描件之类）。做成不可点而不是跳空页面。
-  if (doc.firstChunkId === null) {
-    return (
-      <>
-        <p className="sub-meta" style={{ margin: '0 0 4px' }}>{meta}</p>
-        <span className="sub-title">{doc.title}</span>
-      </>
-    );
-  }
-  return (
-    <>
-      <p className="sub-meta" style={{ margin: '0 0 4px' }}>{meta}</p>
-      <Link className="sub-title" to={`/chunk/${doc.firstChunkId}`}>{doc.title}</Link>
-    </>
+      {canImport && files.length > 0 && (
+        <Suspense fallback={<p role="status">正在打开导入窗口…</p>}>
+          <DocumentsPage embedded uploadOnly initialFiles={files} onUploadClose={() => setFiles([])} />
+        </Suspense>
+      )}
+    </section>
   );
 }
 

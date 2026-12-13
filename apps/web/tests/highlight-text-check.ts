@@ -8,4 +8,9 @@ assert.equal(exactQuoteRange('样品浓度为20mL，需核对。','样品浓度�
 assert.equal(exactQuoteRange('不要加热，先进行复核。','要加热，先复核。'),null,'Negation is never normalized');
 const unicode='开始。🧪校准\n完成。结束';const u=exactQuoteRange(unicode,'🧪校准完成。');assert.ok(u);assert.equal(unicode.slice(...u),'🧪校准\n完成。');
 assert.equal(exactQuoteRange(text,' \n '),null);assert.equal(exactQuoteRange(text,undefined),null);
+assert.equal(exactQuoteRange('a a a a', 'aaa'), null, 'Overlapping whitespace-normalized occurrences are ambiguous');
+const fallback = '前文：a b a b a b c。';
+const expected = 'a b a b c';
+assert.deepEqual(exactQuoteRange(fallback, 'ababc'), [fallback.indexOf(expected), fallback.indexOf(expected) + expected.length], 'Failed prefix retains overlapping suffix and original offsets');
+assert.deepEqual(exactQuoteRange(' 🧪\u3000校\n验\t', '🧪校验'), [1, 7], 'Leading and trailing whitespace are excluded; interior whitespace and surrogate pairs retain source offsets');
 console.log('PASS: original-offset whitespace matching, duplicate refusal, punctuation/numbers/negation preserved, UTF-16 positions, empty input.');

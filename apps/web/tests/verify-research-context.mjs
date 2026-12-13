@@ -8,7 +8,7 @@ import {preview} from 'vite';
 import {permissionsOf} from '@knowpilot/shared';
 
 const {chromium}=await import(pathToFileURL(resolve(process.env.KP_UI_PLAYWRIGHT)).href);
-const output=resolve('tmp/topic-ui-fix');await mkdir(output,{recursive:true});
+const output=resolve(process.env.KP_UI_ARTIFACTS??'tmp/topic-ui-fix');await mkdir(output,{recursive:true});
 const topics={a:{id:'topic-a',title:'本实验室研究课题',revision:1},b:{id:'topic-b',title:'另一课题组研究课题',revision:1}};
 const writes=[],wrongReads=[],errors=[],checks=[];
 const memorySource={kind:'wiki',sourceId:'memory-source',workspaceId:'lab-a',revision:'1',contentHash:'a'.repeat(64),locator:{sectionId:'memory-section'}};
@@ -36,6 +36,7 @@ const api=createServer(async(req,res)=>{try{
     if(match[2]==='memories'&&req.method==='PATCH'){
       const m=memories.find(m=>m.id===match[3]);assert.equal(data.revision,m.revision);
       if(data.disabled!==undefined)m.disabled=Number(data.disabled);if(data.text)m.body.text=data.text;
+      if(data.conditions)m.body.conditions=data.conditions;
       m.revision++;return json(res,m);
     }
     if(match[2]==='memories')return json(res,{items:memories,nextOffset:null});
@@ -48,7 +49,7 @@ async function ready(p,workspace){await p.waitForFunction(w=>document.querySelec
 try{
   api.listen(4363,'127.0.0.1');await once(api,'listening');
   web=await preview({configFile:false,root:resolve('apps/web'),preview:{host:'127.0.0.1',port:4362,strictPort:true,proxy:{'/api':'http://127.0.0.1:4363'}}});
-  browser=await chromium.launch({headless:true});const context=await browser.newContext({viewport:{width:1600,height:1000}});
+  browser=await chromium.launch({headless:true, executablePath:process.env.KP_UI_CHROME});const context=await browser.newContext({viewport:{width:1600,height:1000}});
   page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
   await page.goto('http://127.0.0.1:4362/workbench');await ready(page,'lab-a');
   await page.evaluate(()=>sessionStorage.setItem('knowpilot.research-topic.v1:context-admin','topic-b'));
@@ -69,10 +70,18 @@ try{
   await enabled.click();await page.waitForFunction(()=>{const e=document.querySelector('.research-memory-item input');return e&&e.checked&&!e.disabled;});assert.equal(claim.disabled,0);
   await dialog.getByText('自动摘要（1）',{exact:true}).click();assert.equal(await dialog.getByText('sourceRunId',{exact:false}).count(),0);await dialog.getByText('样品应在低温条件下保存。',{exact:true}).first().waitFor();
   await page.screenshot({path:resolve(output,'context-1600.png')});checks.push('可勾选记忆、候选语义保留、自动摘要无原始JSON、菜单不写入');
+  await dialog.getByRole('button',{name:'记忆操作：研究结论'}).click();await page.getByRole('menuitem',{name:'修改说明'}).click();
+  const conditions=dialog.getByRole('textbox',{name:'适用条件（每行一条）'});
+  assert.equal(await conditions.inputValue(),'日常实验');
+  await conditions.fill('仅适用于批次 B\n保持 4 ℃');
+  await dialog.getByRole('button',{name:'保存修改',exact:true}).click();
+  await dialog.getByText('适用条件：仅适用于批次 B；保持 4 ℃',{exact:true}).waitFor();
+  assert.deepEqual(writes.at(-1).data.conditions,['仅适用于批次 B','保持 4 ℃']);
+  checks.push('编辑结构化适用条件并重读提交后的版本');
   await dialog.getByRole('button',{name:'记忆操作：研究结论'}).click();await page.getByRole('menuitem',{name:'查看来源与版本'}).click();
   await dialog.getByRole('button',{name:'来源 1 · 第 1 版',exact:true}).click();
   await dialog.waitFor({state:'hidden'});await page.locator('.source-full-text').getByText('完整记忆来源：样品应在低温条件下保存。',{exact:true}).waitFor();
-  await page.getByRole('button',{name:'关闭阅读器',exact:true}).click();checks.push('从记忆打开来源后，关闭上下文不会丢失原文阅读器');
+  await page.getByRole('complementary',{name:'会话与资料'}).getByRole('button',{name:/^← 返回/u}).click();checks.push('从记忆打开来源后，关闭上下文不会丢失原文阅读器');
   await page.getByRole('combobox',{name:'切换课题组',exact:true}).selectOption('lab-b');await ready(page,'lab-b');assert.equal(await topic.inputValue(),'');
   await topic.selectOption('topic-b');
   await page.getByRole('combobox',{name:'切换课题组',exact:true}).selectOption('lab-a');await ready(page,'lab-a');assert.equal(await topic.inputValue(),'topic-a');

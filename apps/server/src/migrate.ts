@@ -8,7 +8,6 @@ import { openApplicationDb } from './db/application.ts';
  *   · 也方便在 CI 里对迁移脚本做验证。
  */
 import { loadConfig } from './config.ts';
-import { openDb } from './db/index.ts';
 
 const cfg = loadConfig();
 if(cfg.databaseConfigFile){await import('../../../scripts/dev/migrate-platform.ts');process.exit(0);}

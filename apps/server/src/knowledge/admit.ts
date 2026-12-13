@@ -12,7 +12,6 @@ import { withWriteTransaction } from '../db/index.ts';
  *   表现是"知识确认了但搜不到"，最难查。复用之后，确认进来的文档与用户上传的
  *   文档走**同一条**流水线，索引行为天然一致。
  */
-import { createHash } from 'node:crypto';
 import { embeddingModelKey, type AppConfig } from '../config.ts';
 import type { Db } from '../db/index.ts';
 import { findByContentHash, findById as findDocument } from '../documents/repo.ts';
@@ -137,9 +136,4 @@ async function isDocumentReady(db: Db, cfg: AppConfig, documentId: string): Prom
     .prepare('SELECT COUNT(*) AS n FROM doc_chunks WHERE doc_id = ?')
     .get(documentId)) as unknown as { n: number };
   return counted.n > 0;
-}
-
-/** 内容哈希，与 `upload.ts` 用同一个算法。留作核对入口（脚本里断言去重行为用）。 */
-export function contentHashOf(markdown: string): string {
-  return createHash('sha256').update(Buffer.from(markdown, 'utf8')).digest('hex');
 }

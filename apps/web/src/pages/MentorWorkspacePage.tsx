@@ -5,6 +5,7 @@ import { apiGet, isAbort, toApiError } from '../api.ts';
 import { useAuth } from '../auth.tsx';
 import { ResearchHistoryPanel } from './ResearchGrowthPage.tsx';
 import './mentor-workspace.css';
+import {PageTitle} from '../components/PageTitle.tsx';
 
 const workspace = '/mentor-workspace';
 const api = '/api/v1' + workspace;
@@ -68,7 +69,7 @@ function Overview() {
   }
 
   return <>
-    <div className="page-head"><h1>导师工作台</h1></div>
+    <header className="page-head"><PageTitle icon="users">导师工作台</PageTitle></header>
     {!data && <ReadStatus error={error} retry={retry} />}
     {data?.members.length === 0 && <p className="card">暂无授权指导的成员。</p>}
     {[...groups.values()].map(members => {
@@ -95,8 +96,9 @@ function Overview() {
 function MemberProfile({ path }: { path: string }) {
   const { data, error, retry } = useWorkspaceData<MentorMemberProfile>(api + path);
   return <>
-    <div className="page-head"><h1>{data ? data.subject.name + ' 的成员档案' : '成员科研档案'}</h1></div>
-    <Link to={workspace}>返回导师工作台</Link>
+    <header className="page-head"><PageTitle icon="users">{data ? data.subject.name + ' 的成员档案' : '成员科研档案'}</PageTitle>
+      <Link className="btn" to={workspace}>返回导师工作台</Link>
+    </header>
     {!data && <ReadStatus error={error} retry={retry} />}
     {data && <MemberDetail profile={data} />}
   </>;

@@ -11,13 +11,12 @@
  *   还是夹具坏了。
  */
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type {
   ApiErrorBody,
   ConfirmKnowledgeGroupResponse,
-  CreateKnowledgeDraftsResponse,
   DocumentSummary,
   KnowledgeEntry,
   KnowledgeReviewQueueResponse,

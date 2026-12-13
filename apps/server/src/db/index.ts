@@ -17,24 +17,35 @@ import { PgDatabase } from './pg-database.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 export type Db = DatabaseSync | PgDatabase;
-const sqliteWriter = new AsyncLocalStorage<DatabaseSync>();
-const sqliteQueues = new WeakMap<DatabaseSync,Promise<void>>();
+const sqliteWriter = new AsyncLocalStorage<{ db: DatabaseSync; key: string | DatabaseSync; active: boolean }>();
+// Two handles to the same SQLite file share its write lock. Yield before BEGIN so
+// another handle in this process can complete an async transaction.
+const sqliteQueues = new Map<string | DatabaseSync,Promise<void>>();
 
 export async function withWriteTransaction<T>(db: Db, operation: () => T | Promise<T>): Promise<T> {
   if (db instanceof PgDatabase) return db.transaction(async () => operation());
-  if(sqliteWriter.getStore()===db)return operation();
-  const previous=sqliteQueues.get(db)??Promise.resolve();
+  const outer=sqliteWriter.getStore();
+  if(outer?.active && outer.db===db)return operation();
+  const key=db.location()??db;
+  if(outer?.active && outer.key===key)throw new Error('Use the active SQLite handle inside its write transaction');
+  const previous=sqliteQueues.get(key)??Promise.resolve();
   let release!:()=>void;
-  sqliteQueues.set(db,new Promise<void>(resolve=>{release=resolve;}));
+  const turn=new Promise<void>(resolve=>{release=resolve;});
+  sqliteQueues.set(key,turn);
   await previous;
+  const writer={db,key,active:true};
   try {
     db.exec('BEGIN IMMEDIATE');
     try {
-      const result = await sqliteWriter.run(db,operation);
+      const result = await sqliteWriter.run(writer,operation);
       db.exec('COMMIT');
       return result;
     } catch (error) {db.exec('ROLLBACK');throw error;}
-  } finally {release();}
+  } finally {
+    writer.active=false;
+    release();
+    if(sqliteQueues.get(key)===turn)sqliteQueues.delete(key);
+  }
 }
 
 export interface MigrateResult {

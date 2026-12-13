@@ -301,8 +301,9 @@ function EditCard({
 }) {
   const [form, setForm] = useState<FormState>(() => formFrom(state));
   const [busy, setBusy] = useState(false);
-  const [testing, setTesting] = useState(false);
   const [test, setTest] = useState<TestState>({ kind: 'idle' });
+  const testing = test.kind === 'running';
+  const pending = busy || testing;
   const [formError, setFormError] = useState<string | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -379,6 +380,7 @@ function EditCard({
   }
 
   async function onTest() {
+    if (pending) return;
     setFormError(null);
     setError(null);
     setNotice(null);
@@ -397,6 +399,7 @@ function EditCard({
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending) return;
     const patch = buildPatch();
     if (typeof patch === 'string') {
       setFormError(patch);
@@ -443,6 +446,7 @@ function EditCard({
           <input
             type="text"
             className="mono"
+            disabled={pending}
             value={form.baseUrl}
             placeholder={state.model.baseUrl}
             onChange={(e) => set('baseUrl', e.target.value)}
@@ -458,6 +462,7 @@ function EditCard({
             type="text"
             className="mono"
             list="model-catalog"
+            disabled={pending}
             value={form.chat}
             placeholder={state.model.chatModel}
             onChange={(e) => set('chat', e.target.value)}
@@ -470,6 +475,7 @@ function EditCard({
             type="text"
             className="mono"
             list="model-catalog"
+            disabled={pending}
             value={form.reasoner}
             placeholder={state.model.reasonerModel}
             onChange={(e) => set('reasoner', e.target.value)}
@@ -491,18 +497,18 @@ function EditCard({
             value={form.apiKey}
             placeholder={state.model.apiKeySource === 'none' ? '留空 = 不修改' : '已设置。留空 = 不修改'}
             autoComplete="off"
-            disabled={form.clearKey}
+            disabled={pending || form.clearKey}
             onChange={(e) => set('apiKey', e.target.value)}
           />
         </label>
 
-        <button type="submit" disabled={busy || testing || !dirty}>
+        <button type="submit" disabled={pending || !dirty}>
           {busy ? '保存中…' : '保存'}
         </button>
         <button
           type="button"
           className="btn-secondary"
-          disabled={busy || testing}
+          disabled={pending}
           onClick={() => void onTest()}
         >
           {testing ? '测试中…' : '测试连接'}
@@ -513,6 +519,7 @@ function EditCard({
         <label className="dim" style={{ display: 'block', fontSize: '0.8125rem', margin: '8px 0 0' }}>
           <input
             type="checkbox"
+            disabled={pending}
             checked={form.clearKey}
             onChange={(e) => set('clearKey', e.target.checked)}
           />{' '}

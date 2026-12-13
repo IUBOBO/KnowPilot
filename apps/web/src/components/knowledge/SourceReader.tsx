@@ -2,7 +2,7 @@ import {ActionMenu,Button,IconButton} from '../ui/controls.tsx';
 import {SourceFullText} from './SourceFullText.tsx';
 import {exactQuoteRange} from '../evidence/highlight-text.tsx';
 import {DocumentParsePanel} from './DocumentParsePanel.tsx';
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import {Link} from 'react-router-dom';
 import type {SourceRefV2,EvidenceReferenceV3,DocumentIR} from '@knowpilot/shared';
 import {apiGet,apiPost,isAbort} from '../../api.ts';
@@ -33,11 +33,12 @@ export function SourceReader({selection,docked,onClose,onOpen,embedded=false,con
   };void load().catch(e=>{if(!isAbort(e))setError(e.message);});return()=>ctrl.abort();
  },[selection]);
  useEffect(()=>{if(!selection||!docked||contentOnly||fullscreen||chunkPreview)return;const key=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!e.defaultPrevented)close();};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);},[selection,docked,contentOnly,onClose,fullscreen,chunkPreview]);
- if(!selection)return null;
  const faqList=(key:string)=>Array.isArray(source?.metadata[key])?(source!.metadata[key] as unknown[]).filter((x):x is string=>typeof x==='string').join('；'):'';
  const readingText=source?.kind==='faq'?[`标准问题：${String(source.metadata['question']??source.title)}`,`适用条件：${faqList('conditions')||'未登记额外条件'}`,`反例（以下情形不适用）：${faqList('counterexamples')||'未登记'}`,`标准答案：${source.body}`].join('\n'):source?.body??'';
 
- const quoteLocated=resolved?.reference.quoteMatch!=='ambiguous'&&exactQuoteRange(readingText,selection.excerpt)!==null;
+ const quote=resolved?.reference.quoteMatch==='ambiguous'?undefined:selection?.excerpt;
+ const quoteRange=useMemo(()=>exactQuoteRange(readingText,quote),[readingText,quote]);
+ if(!selection)return null;
  const content=<div className="source-reader-body" ref={readingRoot}>
   {error&&<p role="alert" className="kp-error">{error} 请重新检索或联系资料维护者。</p>}{!source&&!error&&<p role="status">正在核对来源和访问权限…</p>}
   {source&&<>
@@ -51,14 +52,14 @@ export function SourceReader({selection,docked,onClose,onOpen,embedded=false,con
     <button aria-pressed={tab==='text'} className={tab==='text'?'active':''} onClick={()=>setTab('text')}>全文</button>
     {source.kind==='document'&&<button aria-pressed={tab==='original'} className={tab==='original'?'active':''} onClick={()=>setTab('original')}>原件</button>}
    </div><ActionMenu compact ariaLabel="资料阅读选项" items={[
-    {label:'定位引用',disabled:!quoteLocated||tab!=='text'||formatted,onSelect:()=>readingRoot.current?.querySelector('mark')?.scrollIntoView({block:'center',behavior:window.matchMedia('(prefers-reduced-motion:reduce)').matches?'instant':'smooth'})},
+    {label:'定位引用',disabled:quoteRange===null||tab!=='text'||formatted,onSelect:()=>readingRoot.current?.querySelector('mark')?.scrollIntoView({block:'center',behavior:window.matchMedia('(prefers-reduced-motion:reduce)').matches?'instant':'smooth'})},
     {label:'版本记录',onSelect:()=>setTab('versions')},
     {label:'资料详情与来源',onSelect:()=>setTab('details')},
     {label:formatted?'使用原文定位':'使用排版阅读',onSelect:()=>{setFormatted(v=>!v);setTab('text');}},
     {label:'管理此资料',href:'/library?kind='+source.kind+'&focus='+encodeURIComponent(source.id)},
     ...(source.kind==='document'&&source.canEdit&&source.revision===source.currentRevision?[null,{label:'文档解析与分块',onSelect:()=>setChunkPreview(true)}]:[]),
    ]}/></div>
-   {tab==='text'&&(formatted?<FinalAnswerBody text={readingText} byId={new Map()}/>:<SourceFullText text={readingText} quote={resolved?.reference.quoteMatch==='ambiguous'?undefined:selection.excerpt}/>)}
+   {tab==='text'&&(formatted?<FinalAnswerBody text={readingText} byId={new Map()}/>:<SourceFullText text={readingText} quote={quote} quoteRange={quoteRange}/>)}
    {tab==='details'&&<section className="source-dependencies"><h3>资料详情</h3><p>版本 {source.revision} · {source.kind==='document'?'上传原件':'维护者确认的知识'}</p>{dependencies.length>0&&<><h3>派生来源</h3>{dependencies.map(d=><button key={d.sourceId} onClick={()=>onOpen({sourceId:d.sourceId,revision:d.revision})}>{d.title}<small>版本 {d.revision}{d.grounded?'':' · 需复核'}</small></button>)}</>}<Link className="btn" onClick={onClose} to={'/library?kind='+source.kind+'&focus='+encodeURIComponent(source.id)}>管理目录与共享</Link></section>}
    {tab==='original'&&resolved&&<p className="source-reading-note">{resolved.message}</p>}
    {tab==='original'&&<OriginalDocument key={source.id+':'+source.revision}
@@ -69,7 +70,7 @@ export function SourceReader({selection,docked,onClose,onOpen,embedded=false,con
   </>}
  </div>;
  const preview=chunkPreview&&<DocumentParsePanel sourceId={selection.sourceId} onClose={()=>setChunkPreview(false)} onConfirmed={()=>setNotice('重建已排队，可在任务中心查看。旧正式版本继续可用。')}/>;
- if(fullscreen)return <><Modal open title="原文阅读" className="kp-reader-fullscreen" onClose={()=>setFullscreen(false)} wide footer={<Button onClick={()=>setFullscreen(false)}>返回侧栏</Button>}>{content}</Modal>{preview}</>;
+ if(fullscreen)return <><Modal open={!chunkPreview} title="原文阅读" className="kp-reader-fullscreen" onClose={()=>setFullscreen(false)} wide footer={<Button onClick={()=>setFullscreen(false)}>返回侧栏</Button>}>{content}</Modal>{preview}</>;
  if(contentOnly)return <>{content}{preview}</>;
- return docked?<><aside className={'source-reader'+(embedded?' source-reader-embedded':'')} aria-label="来源阅读器"><header><strong>原文阅读</strong><div><IconButton icon="expand" label="全屏阅读来源" onClick={()=>setFullscreen(true)}/><IconButton icon="close" label="关闭来源阅读器" onClick={close}/></div></header>{content}</aside>{preview}</>:<><Modal open title="原文阅读" variant="drawer" className="source-reader-drawer" onClose={close} wide footer={<Button onClick={close}>关闭阅读器</Button>}>{content}</Modal>{preview}</>;
+ return docked?<><aside className={'source-reader'+(embedded?' source-reader-embedded':'')} aria-label="来源阅读器"><header><strong>原文阅读</strong><div><IconButton icon="expand" label="全屏阅读来源" onClick={()=>setFullscreen(true)}/><IconButton icon="close" label="关闭来源阅读器" onClick={close}/></div></header>{content}</aside>{preview}</>:<><Modal open={!chunkPreview} title="原文阅读" variant="drawer" className="source-reader-drawer" onClose={close} wide footer={<Button onClick={close}>关闭阅读器</Button>}>{content}</Modal>{preview}</>;
 }

@@ -5,7 +5,6 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { loadConfig } from '../config.ts';
-import { openDb } from '../db/index.ts';
 
 const sourceArg = process.argv.find((arg) => arg.endsWith('.db'));
 if (sourceArg === undefined) throw new Error('请提供备份数据库路径。');

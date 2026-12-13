@@ -11,7 +11,7 @@ import {KnowledgeVectorIndex} from '../../../apps/server/src/indexing/qdrant.ts'
 /** Explicit restored database + separate Qdrant only; never accepts the active .env database. */
 export async function isolatedRagEnvironment(label:string){
  if(!/^[a-z0-9_-]{1,40}$/.test(label))throw Error('Invalid fixture label');
- const root=resolve('tmp/rag-refactor'),restore=resolve('tmp/restores/rag-20261206-1852');
+ const root=resolve('tmp/rag-refactor'),restore=resolve(process.env['KNOWPILOT_RAG_TEST_RESTORE']??'tmp/restores/rag-20261206-1852');
  const app=JSON.parse(await readFile(join(restore,'data/services/postgres-app.json'),'utf8'));
  if(!String(app.database).startsWith('knowpilot_restore_rag_'))throw Error('Refusing a non-isolated database');
  const credentials=JSON.parse(await readFile('data/services/postgres.json','utf8'));

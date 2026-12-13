@@ -1,162 +1,124 @@
-/**
- * 会话状态与路由守卫（阶段 4B）。
- *
- * 【为什么不引状态库】全应用只有这一处共享状态，一个 Context 就是它的全部。
- *   上 Zustand / Redux 要额外解释"什么该放全局、什么该留在页面里"，
- *   而这里答案很明确：只有"当前是谁"是全局的。
- *
- * 【为什么状态是三档而不是 `user: AuthUser | null`】
- *   `null` 同时要表示"还没问出来"和"问了，没登录"两件事，而这两件事
- *   在界面上的处理完全相反：前者要等（什么都不能决定），后者要跳登录页。
- *   塌成一个 null，未登录的人打开首页时守卫会在探测还没回来时就抢先跳转，
- *   而那正是本该发生的一次跳转 —— 看起来没问题，直到某天网络慢一点，
- *   已经登录的人也被弹一次登录页。
- */
-import type {
-  AuthUser,
-  LoginResponse,
-  LogoutResponse,
-  MeResponse,
-  Permission,
-  Role,
-} from '@knowpilot/shared';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import type { AuthUser, ListWorkspacesResponse, MeResponse, Permission, Role } from '@knowpilot/shared';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { apiGet, apiPost, isAbort } from './api.ts';
-import { forgetAskSession } from './ask-session.ts';
-import {selectedWorkspace,rememberWorkspace} from './workspace-selection.ts';
-import type {ListWorkspacesResponse} from '@knowpilot/shared';
-async function prepareWorkspace(signal?:AbortSignal){
-  try{const data=await apiGet<ListWorkspacesResponse>('/api/v2/workspaces',signal,{noAuthRedirect:true});
-    const selected=selectedWorkspace();rememberWorkspace(data.workspaces.some(w=>w.id===selected)?selected:(data.workspaces.find(w=>w.id===data.legacyWorkspaceId)?.id??data.workspaces[0]?.id));
-  }catch(e){if(isAbort(e))throw e;rememberWorkspace(undefined);}
-}
+import { ApiError, apiGet, apiPost, isAbort, toApiError } from './api.ts';
+import { forgetAskSession } from './ask-storage.ts';
+import { ErrorNotice } from './components/ErrorNotice.tsx';
 import { ForbiddenPage } from './pages/ForbiddenPage.tsx';
+import { rememberWorkspace, selectedWorkspace } from './workspace-selection.ts';
 
-export type AuthStatus = 'loading' | 'authenticated' | 'anonymous';
+export type AuthStatus = 'loading' | 'authenticated' | 'anonymous' | 'unavailable';
 
 interface AuthState {
   status: AuthStatus;
   user: AuthUser | null;
   permissions: readonly Permission[];
+  workspaces: ListWorkspacesResponse['workspaces'] | null;
+  startupError?: ApiError;
 }
 
 interface AuthContextValue extends AuthState {
-  /** 当前角色有没有这个权限点。未登录 / 还在探测时一律 false。 */
   can: (permission: Permission) => boolean;
-  /** 登录。失败时抛 ApiError（用户名不存在与密码错是同一个错误，见服务端）。 */
   login: (username: string, password: string) => Promise<void>;
-  /** 登出。**只有服务端确认删掉了会话才清空本地状态**，见实现里的说明。 */
   logout: () => Promise<void>;
-  /**
-   * 重新问一次"我是谁"。
-   *
-   * 【为什么需要它】管理员在 `/admin/users` 里改了自己的显示名之后，
-   *   侧栏还显示旧名字 —— 那份数据是应用启动时问来的，一直缓存着。
-   *   这不是"等刷新就好"的小毛病：改完名字一看没变，人的第一反应是
-   *   "没保存成功"，然后再改一次。
-   *
-   * 【为什么失败时不改成未登录】这是一次显示名刷新，不是重新登录。
-   *   请求失败就把人踢成未登录，会让正在编辑的管理员莫名其妙掉线。
-   */
   refresh: () => Promise<void>;
 }
 
-const ANONYMOUS: AuthState = { status: 'anonymous', user: null, permissions: [] };
-
+const ANONYMOUS: AuthState = { status: 'anonymous', user: null, permissions: [], workspaces: null };
 const AuthContext = createContext<AuthContextValue | null>(null);
+const probe = { noAuthRedirect: true };
+
+async function readSession(signal: AbortSignal): Promise<AuthState> {
+  let workspaces: AuthState['workspaces'] = null;
+  try {
+    const data = await apiGet<ListWorkspacesResponse>('/api/v2/workspaces', signal, probe);
+    signal.throwIfAborted();
+    const previous = selectedWorkspace();
+    const current = data.workspaces.find(w => w.id === previous)
+      ?? data.workspaces.find(w => w.id === data.legacyWorkspaceId)
+      ?? data.workspaces[0];
+    rememberWorkspace(current?.id);
+    workspaces = data.workspaces;
+  } catch (error) {
+    if (isAbort(error) || (error instanceof ApiError && error.status === 401)) throw error;
+    // Keep the selected workspace on transient failures; v1-only installations still support /me.
+  }
+
+  const me = await apiGet<MeResponse>('/api/v1/auth/me', signal, probe);
+  signal.throwIfAborted();
+  return { status: 'authenticated', user: me.user, permissions: me.permissions, workspaces };
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<AuthState>({ status: 'loading', user: null, permissions: [] });
-
-  useEffect(() => {
+  const [state, setState] = useState<AuthState>({ ...ANONYMOUS, status: 'loading' });
+  const activeRead = useRef<AbortController | null>(null);
+  const beginRead = useCallback(() => {
+    activeRead.current?.abort();
     const controller = new AbortController();
-    void (async () => {
-      try {
-        // noAuthRedirect：这里的 401 是"尚未登录"，由 RequireAuth 决定要不要
-        // 跳转；让 api 层在这里抢先跳，会把"登录页 → 首页 → 又被弹回登录页"
-        // 变成一个自激的循环。
-        await prepareWorkspace(controller.signal);
-        const me = await apiGet<MeResponse>('/api/v1/auth/me', controller.signal, {
-          noAuthRedirect: true,
-        });
-        setState({ status: 'authenticated', user: me.user, permissions: me.permissions });
-      } catch (err) {
-        if (isAbort(err)) return;
-        // 401 与"后端没起来"都落到这里。**不能停留在 loading**：
-        // 那会是一个永远转圈、也永远不告诉用户哪里错了的应用。
-        // 统一按未登录处理，把"后端可能没起"的解释交给登录页去显示
-        // （用户在那里提交时会拿到真正的错误）。
-        setState(ANONYMOUS);
-      }
-    })();
-    return () => controller.abort();
+    activeRead.current = controller;
+    return controller.signal;
   }, []);
-
-  const login = useCallback(async (username: string, password: string) => {
-    // 登录响应只带回 user，不回权限列表 —— 权限的唯一事实来源是服务端的
-    // 权限模板，前端再算一份就有了第二处会漂移的实现。所以紧接着问一次 /me。
-    await apiPost<LoginResponse>('/api/v1/auth/login', { username, password });
-    await prepareWorkspace();
-    const me = await apiGet<MeResponse>('/api/v1/auth/me', undefined, { noAuthRedirect: true });
-    setState({ status: 'authenticated', user: me.user, permissions: me.permissions });
-  }, []);
-
-  const logout = useCallback(async () => {
-    // 清空本地状态放在请求**成功之后**：请求失败时服务端的会话还在，
-    // 本地却显示"已登出"，下一次整页刷新会把人变回登录态 ——
-    // 那种"登出了又自己登回来"的表现比直接报一句错难懂得多。
-    // 抛出去让调用方显示错误，是这一层唯一诚实的做法。
-    await apiPost<LogoutResponse>('/api/v1/auth/logout', {});
+  const clearSession = useCallback(() => {
+    activeRead.current?.abort();
     forgetAskSession();
     rememberWorkspace(undefined);
     setState(ANONYMOUS);
   }, []);
 
+  useEffect(() => {
+    const signal = beginRead();
+    void readSession(signal).then(session => {
+      if (!signal.aborted) setState(session);
+    }).catch(error => {
+      if (signal.aborted) return;
+      if (error instanceof ApiError && error.status === 401) clearSession();
+      else setState({ ...ANONYMOUS, status: 'unavailable', startupError: toApiError(error) });
+    });
+    return () => activeRead.current?.abort();
+  }, [beginRead, clearSession]);
+
+  const login = useCallback(async (username: string, password: string) => {
+    const signal = beginRead();
+    await apiPost('/api/v1/auth/login', { username, password }, signal);
+    const session = await readSession(signal);
+    signal.throwIfAborted();
+    setState(session);
+  }, [beginRead]);
+
+  const logout = useCallback(async () => {
+    await apiPost('/api/v1/auth/logout', {});
+    clearSession();
+  }, [clearSession]);
+
   const refresh = useCallback(async () => {
+    const signal = beginRead();
     try {
-      const me = await apiGet<MeResponse>('/api/v1/auth/me', undefined, { noAuthRedirect: true });
-      setState({ status: 'authenticated', user: me.user, permissions: me.permissions });
-    } catch {
-      // 拉不到就保持现状（见接口注释）：这是一次显示名刷新，不是重新登录。
-      // 这里**刻意不吞掉 401 之外的判断**：真掉线了，下一次普通请求的
-      // 401 分支会把人送去登录页，那是正确的地方。
+      const me = await apiGet<MeResponse>('/api/v1/auth/me', signal, probe);
+      if (signal.aborted) return;
+      if (me.user.id !== state.user?.id) {
+        // A different tab changed the account cookie. Discard this page's previous account state.
+        clearSession();
+        window.location.replace('/');
+        return;
+      }
+      setState(current => ({ ...current, user: me.user, permissions: me.permissions }));
+    } catch (error) {
+      if (!signal.aborted && error instanceof ApiError && error.status === 401) clearSession();
     }
-  }, []);
+  }, [beginRead, clearSession, state.user?.id]);
 
-  const value = useMemo<AuthContextValue>(
-    () => ({
-      ...state,
-      can: (permission) => state.permissions.includes(permission),
-      login,
-      logout,
-      refresh,
-    }),
-    [state, login, logout, refresh],
-  );
-
+  const value = useMemo<AuthContextValue>(() => ({
+    ...state, can: permission => state.permissions.includes(permission), login, logout, refresh,
+  }), [state, login, logout, refresh]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth(): AuthContextValue {
   const ctx = useContext(AuthContext);
-  if (ctx === null) {
-    throw new Error('useAuth 必须在 <AuthProvider> 之内使用（见 main.tsx）。');
-  }
+  if (ctx === null) throw new Error('useAuth 必须在 <AuthProvider> 之内使用（见 main.tsx）。');
   return ctx;
 }
 
-/**
- * 「管理端」的准入条件：持有其中任意一个，就算管理侧的人。
- *
- * 【为什么是"任意一个"而不是某一个】这四个权限点对应管理端四件互不相干的事，
- *   而侧栏的「管理端」分组与 `/admin` 概览页对四种人都该出现。
- *   挑其中一个当门槛（比如 system.config）会变成假依赖：将来加了第五种
- *   管理能力，概览页的准入却被写死在一个与它无关的权限点上。
- *
- * ⚠️ 侧栏用它、路由守卫也用它 —— 必须是**同一个**列表。两处各写一份的话，
- *   会出现"菜单里看得见、点进去 403"（或者反过来，更糟：菜单看不见但地址能进）。
- */
 export const ADMIN_ENTRY_PERMISSIONS: readonly Permission[] = [
   'users.manage',
   'usage.read.all',
@@ -185,6 +147,15 @@ function CheckingSession() {
   );
 }
 
+export function SessionUnavailable() {
+  const { startupError } = useAuth();
+  return <main className="auth-gate"><section className="auth-card" role="alert">
+    <h1 className="auth-heading">暂时无法确认登录状态</h1>
+    {startupError && <ErrorNotice error={startupError} />}
+    <button type="button" className="btn" onClick={() => window.location.reload()}>重新检查</button>
+  </section></main>;
+}
+
 /**
  * 要求已登录。包住整个用户区（Layout）。
  *
@@ -196,8 +167,9 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   const location = useLocation();
 
   if (status === 'loading') return <CheckingSession />;
+  if (status === 'unavailable') return <SessionUnavailable />;
   if (status === 'anonymous') {
-    const next = location.pathname + location.search;
+    const next = location.pathname + location.search + location.hash;
     return <Navigate to={`/login?next=${encodeURIComponent(next)}`} replace />;
   }
   return <>{children}</>;

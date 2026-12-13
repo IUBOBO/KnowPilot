@@ -116,14 +116,6 @@ function toTotals(row: TotalsRow): UsageTotals {
   };
 }
 
-/** 某一次运行（run）的用量合计。对账用：它应当与 ask_records 里那一行完全相等。 */
-export async function sumUsageForRun(db: Db, runId: string): Promise<UsageTotals> {
-  const row = (await db
-    .prepare(`${TOTALS_SELECT} WHERE run_id = ?`)
-    .get(runId)) as unknown as TotalsRow;
-  return toTotals(row);
-}
-
 /** 全库合计。`since`（ISO 时间串）可限定起始时间。 */
 export async function sumUsageTotal(db: Db, since?: string): Promise<UsageTotals> {
   const row =

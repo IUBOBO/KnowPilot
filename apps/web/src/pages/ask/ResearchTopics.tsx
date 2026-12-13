@@ -73,6 +73,7 @@ export function ResearchTopics({
   selected,
   onSelect,
   onResult,
+  onRedacted,
   refresh,
   consent,
   onPending,
@@ -85,6 +86,7 @@ export function ResearchTopics({
   selected: string | null;
   onSelect: (id: string | null) => void;
   onResult: (response: AskResponse) => void;
+  onRedacted: (runId: string) => void;
   refresh: number;
   consent: boolean;
   onPending: (run: Run | null) => void;
@@ -117,6 +119,7 @@ export function ResearchTopics({
     id: string;
     revision: number;
     text: string;
+    conditions: string;
   } | null>(null);
   const memoryCatalog = useMemo<EvidenceReaderSources>(
     () =>
@@ -174,6 +177,12 @@ export function ResearchTopics({
           : page.items,
       );
       setHistoryNext(page.nextOffset);
+      for(const run of page.items){
+        if(run.status==='completed' && !run.response){
+          onRedacted(run.id);
+          setPreview(prev=>prev?.id===run.id?null:prev);
+        }
+      }
       const latest = page.items[0];
       if (
         !at &&
@@ -191,7 +200,7 @@ export function ResearchTopics({
           ) ?? null,
         );
     },
-    [onResult, onPending, onSelect,historyThread],
+    [onResult, onPending, onRedacted, onSelect,historyThread],
   );
   useEffect(() => {
     generation.current++;
@@ -269,10 +278,18 @@ export function ResearchTopics({
   },[selected]);
   useEffect(()=>{
     if(!showContext||!selected)return;
-    const ac=new AbortController();
-    setMemoryLoading(true);
-    void readMemories(0,ac.signal).catch(e=>{if(!isAbort(e))setError(toApiError(e));}).finally(()=>{if(!ac.signal.aborted)setMemoryLoading(false);});
-    return()=>ac.abort();
+    let controller:AbortController;
+    const refreshMemories=()=>{
+      controller?.abort();
+      controller=new AbortController();
+      const {signal}=controller;
+      setMemories([]);setEditing(null);setMemoryNext(null);setMemoryLoading(true);
+      void readMemories(0,signal).catch(e=>{if(!signal.aborted&&!isAbort(e))setError(toApiError(e));})
+        .finally(()=>{if(!signal.aborted)setMemoryLoading(false);});
+    };
+    refreshMemories();
+    window.addEventListener('focus',refreshMemories);
+    return()=>{controller.abort();window.removeEventListener('focus',refreshMemories);};
   },[showContext,selected,readMemories]);
   const pendingStatus = pending && <div className="research-task-status" role="status">
     <strong>{['running','admitted'].includes(pending.status)?'正在运行':pending.status==='paused'?'已暂停':'未完成'}</strong>
@@ -305,15 +322,22 @@ export function ResearchTopics({
           </span>
         </label>
         <ActionMenu compact ariaLabel={'记忆操作：'+(memoryLabels[m.kind]??'研究信息')} items={[
-          m.kind==='summary'?{label:'重新整理摘要',disabled:busy,onSelect:()=>void mutate(async()=>{await apiPost(base+'/'+selected+'/compact',{});await readMemories();})}:{label:'修改说明',disabled:busy,onSelect:()=>setEditing({id:m.id,revision:m.revision,text:m.body.text})},
+          m.kind==='summary'?{label:'重新整理摘要',disabled:busy,onSelect:()=>void mutate(async()=>{await apiPost(base+'/'+selected+'/compact',{});await readMemories();})}:{label:'修改说明',disabled:busy||m.valid===false,onSelect:()=>setEditing({id:m.id,revision:m.revision,text:m.body.text,conditions:(m.body.conditions??[]).join('\n')})},
           {label:'查看来源与版本',onSelect:()=>setDetailMemory(detailMemory===m.id?null:m.id)},
         ]}/>
       </div>
       {editing?.id===m.id&&<form className="research-memory-editor" onSubmit={e=>{e.preventDefault();void mutate(async()=>{
-        await apiPatch(base+'/'+selected+'/memories/'+m.id,{revision:editing.revision,text:editing.text});
+        const originalConditions = (m.body.conditions ?? []).join('\n');
+        await apiPatch(base+'/'+selected+'/memories/'+m.id,{
+          revision:editing.revision,text:editing.text,
+          ...(editing.conditions === originalConditions ? {} : {conditions: editing.conditions.split('\n').map(line=>line.trim()).filter(Boolean)}),
+        });
         setEditing(null);await readMemories();
       });}}>
         <textarea aria-label="修正记忆" value={editing.text} maxLength={8000} onChange={e=>setEditing({...editing,text:e.target.value})}/>
+        <label>适用条件（每行一条）
+          <textarea value={editing.conditions} onChange={e=>setEditing({...editing,conditions:e.target.value})}/>
+        </label>
         <Button type="submit" variant="primary" disabled={busy||!editing.text.trim()}>保存修改</Button>
         <Button onClick={()=>setEditing(null)}>取消</Button>
       </form>}
@@ -397,12 +421,12 @@ export function ResearchTopics({
                     {" "}
                     ·{" "}
                     {r.status === "completed"
-                      ? "已完成"
+                      ? r.response ? "已完成" : "来源已变化，回答已隐藏"
                       : r.status === "cancelled"
                         ? "已取消"
                         : r.status === "paused"
                           ? "已暂停"
-                          : "处理中"}
+                          : r.status === "failed" ? "未完成" : "处理中"}
                   </span>
                 </li>
               ))}

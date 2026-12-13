@@ -30,7 +30,7 @@
  *   底部还有「下载原件」，等于"打开这份文档的开头"，是眼下最接近的落点。
  *   等真做了详情页，把这里的链接换掉就行，接口不用改。
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { MATERIAL_LABELS, type DocumentSummary, type ListDocumentsResponse } from '@knowpilot/shared';
 import { apiGet, isAbort, toApiError } from '../api.ts';
@@ -178,12 +178,10 @@ function Chevron({ open }: { open: boolean }) {
   );
 }
 
-export function RecentRail({ onClose, overlayOpen = false }: { onClose?: () => void; overlayOpen?: boolean }) {
+export function RecentRail({ onClose }: { onClose: () => void }) {
   const { can } = useAuth();
   const { documentListRevision } = useDocumentUploads();
   const showDeletions = can('ledger.deletions.read');
-  const title = showDeletions ? '最近消息' : '最近入库';
-  const closeRef = useRef<HTMLButtonElement>(null);
   const [items, setItems] = useState<readonly DocumentSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -217,10 +215,6 @@ export function RecentRail({ onClose, overlayOpen = false }: { onClose?: () => v
     return () => window.removeEventListener('focus', onFocus);
   }, []);
 
-  useEffect(() => {
-    if (overlayOpen) closeRef.current?.focus();
-  }, [overlayOpen]);
-
   const groups = groupByMonth(items);
   const newestKey = groups[0]?.key ?? null;
   // 用户没选过时：只展开最近那个月。
@@ -237,16 +231,10 @@ export function RecentRail({ onClose, overlayOpen = false }: { onClose?: () => v
   }
 
   return (
-    <aside className="rail" id="recent-rail" aria-label={title} role={overlayOpen ? 'dialog' : undefined} aria-modal={overlayOpen ? true : undefined}>
-      <div className="rail-heading">
-        <h2 className="rail-title">{title}</h2>
-        {onClose && <button ref={closeRef} type="button" className="rail-close" onClick={onClose} aria-label={`关闭${title}`}>×</button>}
-      </div>
-      {/* 滚动只发生在这里面：标题常驻，月份列表在它下面滚 —— 滚轮因此是这一栏
-          自己的，不会把左边的正文一起带走（.rail 本身 overflow: hidden）。 */}
+    <div className="rail" id="recent-rail">
       <div className="rail-scroll">
         {showDeletions && <>
-          <LedgerDeletionActivity canRestore={can('ledger.delete.all')} refreshKey={`${pathname}:${tick}:${overlayOpen}`} />
+          <LedgerDeletionActivity canRestore={can('ledger.delete.all')} refreshKey={`${pathname}:${tick}`} />
           <h3 className="rail-section-title">最近入库</h3>
         </>}
         {error !== null && <p className="rail-empty">{error}</p>}
@@ -295,7 +283,7 @@ export function RecentRail({ onClose, overlayOpen = false }: { onClose?: () => v
           </Link>
         </div>
       )}
-    </aside>
+    </div>
   );
 }
 

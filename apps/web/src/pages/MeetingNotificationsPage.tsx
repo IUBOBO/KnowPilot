@@ -3,9 +3,9 @@ import { Link } from 'react-router-dom';
 import { meetingReminderRanges,type MeetingNotification,type MeetingNotificationInbox,type MeetingReminderPreferences } from '@knowpilot/shared';
 import { apiGet,apiPost,apiPut,isAbort,toApiError } from '../api.ts';
 import { useAuth } from '../auth.tsx';
-import { meetingNotificationApi, refreshNotificationBadge } from '../components/MeetingNotificationBadge.tsx';
 import './meeting-notifications.css';
 
+const meetingNotificationApi='/api/v1/meeting-notifications';
 const preferencesUrl=meetingNotificationApi+'/preferences';
 const labels = {
   record:{title:'确认个人组会记录',body:'会后提交已开放，可整理并确认你的个人记录。', action:'打开会后提交'},
@@ -42,7 +42,7 @@ function Notifications({owner,student}:{owner:string;student:boolean}){
   useEffect(()=>{
     const controller=new AbortController();
     void apiGet<MeetingNotificationInbox>(meetingNotificationApi,controller.signal).then(page=>{
-      if(!controller.signal.aborted){setInbox(page);setInboxError('');refreshNotificationBadge();}
+      if(!controller.signal.aborted){setInbox(page);setInboxError('');}
     }).catch(e=>{if(!isAbort(e)&&!controller.signal.aborted)setInboxError(toApiError(e).message);});
     return ()=>controller.abort();
   },[reloadInbox]);
@@ -67,7 +67,6 @@ function Notifications({owner,student}:{owner:string;student:boolean}){
     void perform(async()=>{
       const {readAt}=await apiPost<{readAt:string}>(meetingNotificationApi+'/'+encodeURIComponent(item.id)+'/read',{});
       setInbox(page=>page?{...page,unread:Math.max(0,page.unread-1),items:page.items.map(old=>old.id===item.id?{...old,readAt}:old)}:page);
-      refreshNotificationBadge();
       setNotice('已标记为已读。');
     });
   }

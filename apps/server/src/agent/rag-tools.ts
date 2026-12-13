@@ -1,6 +1,6 @@
 import type {AgentTool} from '@earendil-works/pi-agent-core';
 import {Value} from 'typebox/value';
-import {Type,type Static} from './tool-schema.ts';
+import {Type} from './tool-schema.ts';
 import {AppError} from '@knowpilot/shared';
 import {createRetrieveTool,type RetrieveToolDeps,type RetrieveDetails} from './tools.ts';
 import {readRagKnowledge} from './rag-knowledge.ts';

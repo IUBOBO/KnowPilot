@@ -1,6 +1,5 @@
 import {ChatHistorySidebar, CurrentAnalysisHistory} from './ask/ChatHistorySidebar.tsx';
 import {SourceReader, type ReaderSelection} from '../components/knowledge/SourceReader.tsx';
-import {Button} from '../components/ui/controls.tsx';
 import { apiPost } from '../api.ts';
 import { ResearchTopics } from './ask/ResearchTopics.tsx';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -29,7 +28,7 @@ import { answerEvidenceSources, type EvidenceReaderSources } from '../components
 import { NavGlyph } from '../nav-icons.tsx';
 import { useAuth } from '../auth.tsx';
 import { selectedWorkspace,isSwitchingWorkspace } from '../workspace-selection.ts';
-import { historyForAsk, readAskSession, writeAskSession, type AskActivity, type AskTabTurn, type SearchContext } from '../ask-session.ts';
+import { historyForAsk, readAskSession, writeAskSession, type AskActivity, type AskTabTurn } from '../ask-session.ts';
 import { AnswerBody } from './ask/AnswerMarkdown.tsx';
 import { AnswerSources, sourceHref } from './ask/AnswerSources.tsx';
 import { AskAnswer } from './ask/AskAnswer.tsx';
@@ -90,6 +89,7 @@ export function AskPage({ active, scope, onActivity, slots,embedded=false,toolba
   const restoreGuard=useRef(0);
   const selectTopic = useCallback((id:string|null) => {restoreGuard.current++;setTopicId(id); setResult(null); setCurrentQuestion('');try{if(id)sessionStorage.setItem(topicStorageKey,id);else sessionStorage.removeItem(topicStorageKey);}catch{/* Selection still works without browser storage. */} }, [topicStorageKey]);
   const showResearchResult = useCallback((response:AskResponse) => {setResult(response);setCurrentQuestion(response.question);setLoading(false);onActivity('answered');}, [onActivity]);
+  const redactResearchResult=useCallback((id:string)=>setResult(prev=>prev?.runId===id?null:prev),[]);
   const receiveResearchPending = useCallback((run:{id:string;status:string;revision:number}|null) => {setPendingResearch(run);}, []);
   const [routeParams,setRouteParams]=useSearchParams();
   const workspace=selectedWorkspace()??'default';
@@ -169,6 +169,7 @@ export function AskPage({ active, scope, onActivity, slots,embedded=false,toolba
   },[result?.runId,result?.answer.answer,result?.answer.evidenceGaps,result?.answer.conflicts,outlineId]);
   /** 抽屉关闭后焦点回这里 —— 不依赖"打开时谁碰巧有焦点"。 */
   const sourceButtonRef = useRef<HTMLButtonElement>(null);
+  const sourcesTabRef = useRef<HTMLButtonElement>(null);
   /** 本次提问的原文；终态事件到达时用它追加一轮历史。`null` = 续跑，不追加。 */
   const questionRef = useRef<string | null>(null);
   const searchContextRef = useRef(restoredTurn?.searchContext);
@@ -528,7 +529,7 @@ export function AskPage({ active, scope, onActivity, slots,embedded=false,toolba
   const closeReader = () => {
     setPanelKind('history');
     setDrawerOpen(false);
-    panelTriggerRef.current?.focus({preventScroll:true});
+    requestAnimationFrame(() => panelTriggerRef.current?.focus({preventScroll:true}));
   };
 
   function retryLastRequest() {
@@ -643,9 +644,10 @@ export function AskPage({ active, scope, onActivity, slots,embedded=false,toolba
     trigger:historyTrigger, onClose:closeDocument,
     onSelect:(index:number)=>setHistoryEvidence(old=>old && old.sources[index]?{...old,index,key:performance.now()}:old),
   } : null;
-  function toggleSources() {
+  function openSources() {
     panelTriggerRef.current=sourceButtonRef.current;
     switchPanel('sources');
+    requestAnimationFrame(() => sourcesTabRef.current?.focus());
   }
   function openPanel(kind:'outline'|'notes', trigger:HTMLButtonElement|null) {
     panelTriggerRef.current=trigger;
@@ -726,7 +728,7 @@ export function AskPage({ active, scope, onActivity, slots,embedded=false,toolba
   const sidebar = <>
     <nav className="research-side-tabs" aria-label="侧栏内容">
       <button type="button" aria-pressed={visiblePanelKind==='history'} onClick={()=>switchPanel('history')}>历史记录</button>
-      <button type="button" aria-pressed={visiblePanelKind==='sources'} onClick={()=>switchPanel('sources')}>源文档</button>
+      <button type="button" ref={sourcesTabRef} aria-pressed={visiblePanelKind==='sources'} onClick={()=>switchPanel('sources')}>源文档</button>
       {(visiblePanelKind==='outline'||visiblePanelKind==='notes')&&<button type="button" className="side-return" onClick={closeReader}>返回历史</button>}
     </nav>
     <div className="research-side-body" hidden={visiblePanelKind!=='history'}>
@@ -764,7 +766,7 @@ export function AskPage({ active, scope, onActivity, slots,embedded=false,toolba
 
       {user && <ResearchTopics key={user.id} owner={user.id} active={active} selected={topicId} onSelect={selectTopic}
         toolbarHost={active?(toolbarHost??null):null} historyHost={topicHistoryHost} historyThread={topicHistoryThread} historyActions={historyActions} onHistorySelected={()=>setDrawerOpen(false)}
-        onMemorySources={setMemorySources} onOpenEvidence={openEvidence} onResult={showResearchResult} onPending={receiveResearchPending} refresh={topicRefresh} consent={consent} />}
+        onMemorySources={setMemorySources} onOpenEvidence={openEvidence} onResult={showResearchResult} onRedacted={redactResearchResult} onPending={receiveResearchPending} refresh={topicRefresh} consent={consent} />}
       {active&&toolbarHost?createPortal(researchTools,toolbarHost):researchTools}
       <div className="research-composer-area">
        {documentSelection.kind !== 'all' && <details className="research-scope-options" open={!documentSelection.ready}><summary>资料范围 · 已选 {documentSelection.selectedIds.length} 份</summary><section className="card ask-scope" aria-label="问答资料范围">
@@ -828,9 +830,8 @@ export function AskPage({ active, scope, onActivity, slots,embedded=false,toolba
             consent={consent}
             reviewActive={active}
             sourceCount={sources.length}
-            readerOpen={visiblePanelKind==='sources'}
             sourceButtonRef={sourceButtonRef}
-            onToggleReader={toggleSources}
+            onOpenSources={openSources}
             onRetry={retryLastRequest}
             documentSearchLink={(id) => searchContextLink(answerSearch, user?.id, id)}
             blocks={slots?.renderAnswerBlocks?.({ response: result, onOpenEvidence: openEvidence })}

@@ -41,6 +41,8 @@ export interface AppConfig {
    */
   modelChat: string | undefined;
   modelReasoner: string | undefined;
+  /** Opt-in local evidence selector for QQ group questions. */
+  qqLocalModel?: string;
   /** 模型接口地址。留空 = 用 pi-ai 目录里的默认（DeepSeek 官方地址）。 */
   modelBaseUrl: string | undefined;
   /** Embedding 模型的本地缓存根目录 */
@@ -314,6 +316,7 @@ export function loadConfig(): AppConfig {
 
   const embedDtype = parseDtype(process.env['EMBED_DTYPE']);
   const documentSourceRoot = trimmed(process.env['DOCUMENT_SOURCE_ROOT']);
+  const qqLocalModel = trimmed(process.env['KNOWPILOT_QQ_LOCAL_MODEL']);
 
   return {
     port,
@@ -329,6 +332,7 @@ export function loadConfig(): AppConfig {
     deepseekApiKey: key !== undefined && key !== '' ? key : undefined,
     modelChat: trimmed(process.env['MODEL_CHAT']),
     modelReasoner: trimmed(process.env['MODEL_REASONER']),
+    ...(qqLocalModel ? {qqLocalModel} : {}),
     modelBaseUrl: trimmed(process.env['MODEL_BASE_URL']),
     hfHome,
     embedModelDir: join(hfHome, 'knowpilot-models'),

@@ -1,3 +1,4 @@
+import { researchInputs, type RunInputs } from './provenance.ts';
 import { cursorColumn } from '../db/dialect.ts';
 import { filterAsync } from '../db/async-collections.ts';
 import { everyAsync } from '../db/async-collections.ts';
@@ -24,6 +25,7 @@ export interface MemoryBody {
   conditions?: string[];
   unresolved?: string[];
   sourceRunId?: string;
+  trackedInputs?: boolean;
   budgetRef?: string;
   corpusVersion?: string;
   outcome?: "found" | "none" | "partial";
@@ -124,7 +126,7 @@ export async function editMemory(
   topic: string,
   id: string,
   revision: number,
-  patch: { text?: string; disabled?: boolean; confirmed?: boolean },
+  patch: { text?: string; conditions?: string[]; disabled?: boolean; confirmed?: boolean },
 ): Promise<MemoryRow> {
   (await topicFor(db, owner, topic));
   return (await withWriteTransaction(db, async () => {
@@ -145,23 +147,28 @@ export async function editMemory(
       (!patch.text.trim() || patch.text.length > 8000)
     )
       throw new AppError("invalid_argument", "记忆文本须为 1–8000 字。");
+    if (row.kind === "summary" && (patch.text !== undefined || patch.conditions !== undefined))
+      throw new AppError("invalid_argument", "请更正原始记忆，再重新压缩。");
     const body = JSON.parse(row.body_json) as MemoryBody;
     if (patch.text !== undefined) body.text = patch.text;
-    (await db.prepare(
-      "UPDATE research_memories SET body_json=?,disabled=?,level=?,revision=revision+1,updated_at=? WHERE id=? AND owner_id=? AND revision=?",
+    if (patch.conditions !== undefined) body.conditions = patch.conditions;
+    const changed = (await db.prepare(
+      "UPDATE research_memories SET body_json=?,disabled=?,level=?,revision=revision+1,updated_at=? WHERE id=? AND owner_id=? AND topic_id=? AND revision=?",
     ).run(
       JSON.stringify(body),
       patch.disabled === undefined ? row.disabled : Number(patch.disabled),
       patch.confirmed
         ? "user_confirmed"
-        : patch.text === undefined
+        : patch.text === undefined && patch.conditions === undefined
           ? row.level
           : "candidate",
       now(),
       id,
       owner,
+      topic,
       revision,
-    ));
+    )).changes;
+    if (!changed) throw new AppError("invalid_argument", "科研记忆已更新，请刷新后重新修改。", { httpStatus: 409 });
     (await db.prepare("INSERT INTO research_memory_events VALUES(?,?,?,?,?,?)").run(
       randomUUID(),
       id,
@@ -192,18 +199,52 @@ export async function editMemory(
     return result;
   }));
 }
-async function visible(
+export async function memorySourcesValid(
   db: Db,
   user: AuthUser,
   row: MemoryRow,
   codeRoots: readonly string[],
 ): Promise<boolean> {
-  return (
-    !row.disabled &&
-    (await everyAsync((JSON.parse(row.dependencies_json) as SourceDependency[]), async (dep) =>
-      (await sourceValid(db, user, dep, codeRoots)),
-    ))
-  );
+  if (row.owner_id !== user.id) return false;
+  const body = JSON.parse(row.body_json) as MemoryBody;
+  if (body.sourceRunId && !body.trackedInputs) {
+    // Keep legacy derived memory only when its retained dependencies account for the original context.
+    const origin = await db.prepare(
+      "SELECT id,owner_id,topic_id,updated_at,projection_json,evidence_json FROM research_runs WHERE id=? AND topic_id=? AND owner_id=?",
+    ).get(body.sourceRunId, row.topic_id, user.id) as RunInputs | undefined;
+    const original = origin && await researchInputs(db, user, origin);
+    const retained = new Set((JSON.parse(row.dependencies_json) as SourceDependency[]).map(dep => JSON.stringify(dep)));
+    if (!original || !original.every(dep => retained.has(JSON.stringify(dep)))) return false;
+  }
+  if (!(await everyAsync(JSON.parse(row.dependencies_json) as SourceDependency[],
+    dep => sourceValid(db, user, dep, codeRoots)))) return false;
+  if (row.kind !== "summary") return true;
+  if (row.disabled) return false;
+  let entries: { id: string; revision: number; body?: MemoryBody }[];
+  try { entries = JSON.parse(body.text); } catch { return false; }
+  if (!Array.isArray(entries) || entries.some(e => !e || !e.id)) return false;
+  for (const entry of entries) {
+    const current = await db.prepare(
+      "SELECT * FROM research_memories WHERE id=? AND owner_id=? AND topic_id=? AND kind<>'summary'",
+    ).get(entry.id, user.id, row.topic_id) as unknown as MemoryRow | undefined;
+    if (!current || current.disabled || current.revision !== entry.revision) return false;
+    if (entry.body?.sourceRunId && !entry.body.trackedInputs &&
+        !await memorySourcesValid(db, user, current, codeRoots)) return false;
+  }
+  return true;
+}
+
+/** Return only the current public projection, including for mutation responses. */
+export async function publicMemory(db: Db, user: AuthUser, row: MemoryRow, codeRoots: readonly string[] = []) {
+  const valid = await memorySourcesValid(db, user, row, codeRoots);
+  const { body_json, dependencies_json, ...metadata } = row;
+  const { trackedInputs: _tracked, ...body } = JSON.parse(body_json) as MemoryBody;
+  return {
+    ...metadata,
+    body: valid ? body : { text: "来源已变化或不可访问，内容已隐藏。" },
+    dependencies: valid ? (JSON.parse(dependencies_json) as SourceDependency[]).filter(dep => dep.kind !== "memory") : [],
+    valid,
+  };
 }
 export async function recall(
   db: Db,
@@ -246,14 +287,14 @@ export async function recall(
     );
   const current = (await filterAsync([
     ...new Map([...stable, ...ranked].map((row) => [row.id, row])).values(),
-  ], async (row) => (await visible(db, user, row, codeRoots))));
+  ], async (row) => !row.disabled && (await memorySourcesValid(db, user, row, codeRoots))));
   const summary = (await db
     .prepare(
       `SELECT * FROM research_memories WHERE owner_id=? AND topic_id=? AND kind='summary' AND disabled=0 ORDER BY updated_at DESC,${cursorColumn(db)} DESC LIMIT 1`,
     )
     .get(user.id, topic)) as unknown as MemoryRow | undefined;
   let result = current;
-  if (summary && (await visible(db, user, summary, codeRoots))) {
+  if (summary && (await memorySourcesValid(db, user, summary, codeRoots))) {
     const entries = JSON.parse(
       (JSON.parse(summary.body_json) as MemoryBody).text,
     ) as { id: string; revision: number }[];
@@ -297,7 +338,7 @@ export async function compactResearch(
         "SELECT * FROM research_memories WHERE owner_id=? AND topic_id=? AND disabled=0 AND kind<>'summary' ORDER BY created_at,id",
       )
       .all(user.id, topic)) as unknown as MemoryRow[]
-  ), async (r) => (await visible(db, user, r, codeRoots))));
+  ), async (r) => !r.disabled && (await memorySourcesValid(db, user, r, codeRoots))));
   const serialized = rows.map((r) => ({
     id: r.id,
     revision: r.revision,

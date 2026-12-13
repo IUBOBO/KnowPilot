@@ -1,4 +1,4 @@
-import {useEffect,useRef} from 'react';
+import {useEffect,useMemo,useRef} from 'react';
 import {exactQuoteRange,HighlightedText} from '../evidence/highlight-text.tsx';
 import '../evidence/document-context.css';
 export function scrollToSourceQuote(root: HTMLElement | null) {
@@ -12,8 +12,9 @@ export function scrollToSourceQuote(root: HTMLElement | null) {
    }
  }
 }
-export function SourceFullText({text,quote}:{text:string;quote:string|undefined}){
- const root=useRef<HTMLParagraphElement>(null),range=exactQuoteRange(text,quote);
+export function SourceFullText({text,quote,quoteRange}:{text:string;quote:string|undefined;quoteRange?:readonly [number, number]|null}){
+ const root=useRef<HTMLParagraphElement>(null);
+ const range=useMemo(()=>quoteRange===undefined?exactQuoteRange(text,quote):quoteRange,[text,quote,quoteRange]);
  useEffect(()=>scrollToSourceQuote(root.current),[text,quote]);
  return <>{quote&&!range&&<p className="source-reading-note" role="status">未能在此版本唯一定位摘录，以下显示完整原文。</p>}<p ref={root} className="source-full-text"><HighlightedText text={text} range={range}/></p></>;
 }

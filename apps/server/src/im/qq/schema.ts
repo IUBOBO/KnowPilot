@@ -83,3 +83,81 @@ BEGIN
 END $$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA knowpilot FROM PUBLIC;
 `;
+
+export const QQ_GATEWAY_SCHEMA = `
+ALTER TABLE qq_channels ADD COLUMN transport text NOT NULL DEFAULT 'webhook' CHECK (transport IN ('webhook','websocket'));
+ALTER TABLE qq_inbox ADD COLUMN transport text NOT NULL DEFAULT 'webhook' CHECK (transport IN ('webhook','websocket'));
+
+-- Cascade the channel mode into scopes so a unique index also guards simultaneous approvals.
+ALTER TABLE qq_channels ADD UNIQUE(id,transport);
+ALTER TABLE qq_group_scopes ADD COLUMN transport text NOT NULL DEFAULT 'webhook';
+ALTER TABLE qq_group_scopes ADD FOREIGN KEY(channel_id,transport)
+ REFERENCES qq_channels(id,transport) ON UPDATE CASCADE;
+CREATE UNIQUE INDEX qq_gateway_one_active_group ON qq_group_scopes(channel_id)
+ WHERE enabled AND transport='websocket';
+
+CREATE TABLE qq_group_candidates (
+ channel_id text NOT NULL REFERENCES qq_channels(id) ON DELETE CASCADE,
+ group_openid text NOT NULL,
+ last_seen_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(channel_id,group_openid)
+);
+ALTER TABLE qq_group_candidates ENABLE ROW LEVEL SECURITY;
+CREATE POLICY qq_candidate_admin_read ON qq_group_candidates FOR SELECT USING (
+ EXISTS (SELECT 1 FROM qq_channels c WHERE c.id=channel_id
+         AND knowpilot.is_member(c.workspace_id) AND knowpilot.member_role(c.workspace_id)='admin')
+);
+
+CREATE FUNCTION knowpilot.qq_gateway_channels() RETURNS TABLE(id text,app_id text,revision integer)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+ SELECT c.id,c.app_id,c.revision FROM public.qq_channels c
+ JOIN public.workspaces w ON w.id=c.workspace_id AND w.status='active'
+ JOIN public.workspace_memberships m ON m.workspace_id=c.workspace_id AND m.user_id=c.service_actor_id AND m.status='active'
+ JOIN public.users u ON u.id=c.service_actor_id AND u.status='active'
+ WHERE c.enabled AND c.transport='websocket'
+$$;
+
+CREATE OR REPLACE FUNCTION knowpilot.qq_ingress_channel(cid text) RETURNS TABLE(id text,app_id text,enabled boolean)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+ SELECT c.id,c.app_id,c.enabled FROM public.qq_channels c WHERE c.id=cid AND c.transport='webhook'
+$$;
+
+CREATE OR REPLACE FUNCTION knowpilot.accept_qq_event(cid text,ev text,mid text,aud text,sender text,target text,body text,occurred timestamptz)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+DECLARE c public.qq_channels%ROWTYPE; jid text; actor text;
+BEGIN
+ SELECT * INTO c FROM public.qq_channels WHERE id=cid AND enabled AND transport='webhook' FOR SHARE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'channel unavailable' USING ERRCODE='42501'; END IF;
+ SELECT b.owner_id INTO actor FROM public.qq_bindings b WHERE b.channel_id=cid AND b.platform_id=sender AND b.active;
+ INSERT INTO public.qq_inbox(id,channel_id,workspace_id,owner_id,event_key,message_id,audience,sender_id,target_id,content,occurred_at)
+ VALUES(gen_random_uuid()::text,cid,c.workspace_id,actor,ev,mid,aud,sender,target,body,occurred)
+ ON CONFLICT DO NOTHING RETURNING id INTO jid;
+ RETURN jid;
+END $$;
+
+CREATE FUNCTION knowpilot.accept_qq_gateway_event(cid text,ev text,mid text,aud text,sender text,target text,body text,occurred timestamptz)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+DECLARE c public.qq_channels%ROWTYPE; approved text; jid text;
+BEGIN
+ IF aud IS DISTINCT FROM 'group' THEN RETURN NULL; END IF;
+ SELECT * INTO c FROM public.qq_channels WHERE id=cid AND enabled AND transport='websocket' FOR UPDATE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ SELECT group_openid INTO approved FROM public.qq_group_scopes WHERE channel_id=cid AND enabled;
+ IF approved IS NULL THEN
+   INSERT INTO public.qq_group_candidates(channel_id,group_openid,last_seen_at) VALUES(cid,target,clock_timestamp())
+   ON CONFLICT(channel_id,group_openid) DO UPDATE SET last_seen_at=EXCLUDED.last_seen_at;
+   DELETE FROM public.qq_group_candidates WHERE channel_id=cid AND group_openid IN (
+     SELECT group_openid FROM public.qq_group_candidates WHERE channel_id=cid ORDER BY last_seen_at DESC,group_openid OFFSET 20
+   );
+   RETURN NULL;
+ END IF;
+ IF approved<>target OR NOT c.outbound_enabled THEN RETURN NULL; END IF;
+ INSERT INTO public.qq_inbox(id,channel_id,workspace_id,event_key,message_id,audience,sender_id,target_id,content,occurred_at,transport)
+ VALUES(gen_random_uuid()::text,cid,c.workspace_id,ev,mid,'group',sender,target,body,occurred,'websocket')
+ ON CONFLICT DO NOTHING RETURNING id INTO jid;
+ RETURN jid;
+END $$;
+
+REVOKE ALL ON FUNCTION knowpilot.qq_gateway_channels() FROM PUBLIC;
+REVOKE ALL ON FUNCTION knowpilot.accept_qq_gateway_event(text,text,text,text,text,text,text,timestamptz) FROM PUBLIC;
+`;

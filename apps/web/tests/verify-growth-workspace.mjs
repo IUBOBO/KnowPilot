@@ -48,7 +48,7 @@ try {
     await page.getByPlaceholder('请输入密码').fill(pw);
     await page.locator('button[type=submit]').click();
     try {
-      await page.getByRole('heading', { name: entry === '/' ? '今天的工作台' : '个人成长档案', exact: true }).waitFor();
+      await page.getByRole('heading', { name: entry === '/' ? '智能问答' : '个人成长档案', exact: true }).waitFor();
     } catch (err) {
       throw Error('登录后未到预期页面 ' + page.url() + '：' + (await page.locator('main, body > #root').last().innerText()).slice(0, 300), { cause: err });
     }
@@ -62,23 +62,21 @@ try {
   }
   async function checkMeetingNavigation(page) {
     const sidebar = page.locator('.sidebar');
-    await sidebar.getByRole('link', { name: '首页', exact: true }).click();
-    await page.getByRole('heading', { name: '今天的工作台' }).waitFor();
+    await sidebar.getByRole('link', { name: '工作概览', exact: true }).click();
+    await page.getByRole('heading', { name: '工作概览', exact: true }).waitFor();
     const shell = await sidebar.elementHandle();
     const headingStyle = () => page.locator('main h1').evaluate((el) => {
       const style = getComputedStyle(el);
       return [style.fontFamily, style.fontSize, style.fontWeight, style.color];
     });
     const siteHeading = await headingStyle();
-    const meeting = sidebar.getByRole('button', { name: '科研指导与成长', exact: true });
+    const meeting = sidebar.getByRole('button', { name: '科研协作', exact: true });
     const menuItems = () => sidebar.getByRole('link').allTextContents();
-    const openItems = await menuItems();
-    await meeting.click();
     const otherItems = await menuItems();
-    assert.deepEqual(openItems.filter((item) => !otherItems.includes(item)), ['个人成长档案', '科研优化建议']);
     await meeting.click();
-    const ledger = sidebar.getByRole('button', { name: '投稿与期刊', exact: true });
-    await ledger.click();
+    const openItems = await menuItems();
+    assert.deepEqual(openItems.filter((item) => !otherItems.includes(item)), ['个人成长档案', '科研优化建议']);
+    const ledger = sidebar.getByRole('button', { name: '成果与投稿', exact: true });
     try {
       for (const label of ['科研优化建议', '个人成长档案']) {
         await sidebar.getByRole('link', { name: label, exact: true }).click();
@@ -88,7 +86,11 @@ try {
         assert(await shell.evaluate((el) => el === document.querySelector('.sidebar')), '应沿用首页的站内导航');
         assert.equal(await ledger.getAttribute('aria-expanded'), 'false', '站内切换保留原侧栏折叠状态');
         assert.deepEqual(await headingStyle(), siteHeading, '组会页面沿用全站标题字体、字号、字重和颜色');
-        assert(await page.locator('#recent-rail').isVisible(), '桌面保留与全站一致的最近动态栏');
+        const recent = page.getByRole('button', {name:/^最近(消息|入库)$/});
+        await recent.click();
+        await page.getByRole('dialog', {name:/^最近(消息|入库)$/}).waitFor();
+        await page.keyboard.press('Escape');
+        assert.ok(await recent.evaluate(el => document.activeElement === el));
         assert.equal(await page.getByText('既有组会记录与工作区', { exact: true }).count(), 0);
         for (const href of ['/meetings', '/student-workspace', '/mentor-workspace', '/research-progress', '/research-tasks', '/meeting-notifications']) {
           assert.equal(await page.locator('a[href="' + href + '"]').count(), 0, '旧组会入口已移除：' + href);
@@ -100,7 +102,7 @@ try {
   }
   async function checkAdminWorkspace(admin, student, teacher) {
     const sidebar = admin.locator('.sidebar');
-    await sidebar.getByRole('button', { name: '科研指导与成长', exact: true }).waitFor();
+    await sidebar.getByRole('button', { name: '科研协作', exact: true }).click();
     await student.locator('.sidebar').getByRole('link', { name: '科研优化建议' }).click();
     await student.getByRole('button', { name: '停止共享给导师' }).click();
     await student.getByRole('button', { name: '共享给导师', exact: true }).waitFor();
@@ -148,7 +150,9 @@ try {
     assert.equal(await admin.getByRole('listbox', {name:'选择学生'}).evaluate(el => getComputedStyle(el).animationName), 'none');
     await fits(admin);
     await shot(admin, '学生筛选-360-暗色');
+    const profile = admin.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/growth/people/chen25');
     await secondChen.click();
+    assert.equal((await profile).status(), 200);
     assert.equal(await studentPicker.inputValue(), '陈宁 · 2025032');
     await admin.setViewportSize({width:1536,height:1024});
     await admin.emulateMedia({colorScheme:'light', reducedMotion:'no-preference'});
@@ -175,9 +179,9 @@ try {
     await dialog.getByRole('button', { name: '保存修订' }).click();
     await dialog.getByText(/管理员复核.*验收管理员/).first().waitFor();
     await shot(admin, '09-管理员意见与回应');
-    const profile = await read(admin, '/api/v1/growth/people/chen25');
-    assert(profile.entries.some((e) => e.versions[0].source === '管理员代录导师意见'));
-    assert(profile.entries.some((e) => e.responses.some((r) => r.by === '验收管理员')));
+    const savedProfile = await read(admin, '/api/v1/growth/people/chen25');
+    assert(savedProfile.entries.some((e) => e.versions[0].source === '管理员代录导师意见'));
+    assert(savedProfile.entries.some((e) => e.responses.some((r) => r.by === '验收管理员')));
     assert.equal((await student.request.get('/api/v1/growth/people/chen25')).status(), 404);
     await dialog.getByRole('button', { name: '关闭', exact: true }).last().click();
     await admin.context().close();
@@ -185,7 +189,7 @@ try {
   const teacher = await login('mentor'),
     student = await login('lin');
   await checkMeetingNavigation(student);
-  console.log('PASS 从原站科研指导与成长切换两项功能，沿用首页侧栏、字号、右栏与登录会话');
+  console.log('PASS 科研协作导航、标题、最近动态抽屉与登录会话');
   await checkAdminWorkspace(await login('admin', '/'), student, teacher);
   console.log('PASS 管理员从原站选人查看私有建议、采纳、代录两侧意见及追加进展，其他学生和导师可见范围保持独立');
   await teacher.getByText(quote, { exact: true }).first().waitFor();
@@ -228,7 +232,9 @@ try {
   await shot(teacher, '03-变化与证据');
   await teacher.keyboard.press('Escape');
   await teacher.getByRole('button', { name: '成果与毕业条件' }).click();
-  assert.equal(await teacher.getByText('未满足', { exact: true }).count(), 2);
+  const unmetConditions = teacher.getByText('未满足', { exact: true });
+  await unmetConditions.first().waitFor();
+  assert.equal(await unmetConditions.count(), 2);
   await shot(teacher, '04-成果条件');
   const ledgerHref = await teacher
     .getByRole('link', { name: '多季节遥感反演的误差表征', exact: true })
@@ -292,7 +298,9 @@ try {
   await modal.getByRole('checkbox').check();
   await modal.getByRole('button', { name: '确认归档' }).click();
   await teacher.getByText('已归档，涉及 2 名学生。').waitFor();
-  await teacher.getByRole('link', { name: '科研优化建议', exact: true }).click();
+  const researchNav = teacher.locator('.sidebar').getByRole('button', {name:'科研协作'});
+  if (await researchNav.getAttribute('aria-expanded') === 'false') await researchNav.click();
+  await teacher.locator('.sidebar').getByRole('link', { name: '科研优化建议', exact: true }).click();
   await teacher.getByText('落实本次意见', { exact: true }).waitFor();
   console.log('PASS 批量文件导入、重名选择、排除未匹配条目、归档后自动生成');
   await student.goto('/research-history?person=lin');

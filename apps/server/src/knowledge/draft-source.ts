@@ -1,3 +1,4 @@
+import { linkedResearchInputsCurrent } from '../research/provenance.ts';
 import { someAsync } from '../db/async-collections.ts';
 import { createHash } from 'node:crypto';
 import {
@@ -84,6 +85,7 @@ async function readAsk(db: Db, user: AuthUser, id: string, excerpt: string) {
     'SELECT asked_at, answer_preview, citation_count FROM ask_records WHERE run_id=? AND user_id=? AND consent_confirmed=1',
   ).get(id, user.id)) as { asked_at: string; answer_preview: string | null; citation_count: number } | undefined;
   if (record === undefined || !hasPermission(user.role, 'chat.use')) return unavailable();
+  if (!await linkedResearchInputsCurrent(db, user, id)) return unavailable();
   const sources = (await readAskNoteSources(db, user.id, id));
   if (sources.length < record.citation_count ||
       (await someAsync(sources, async (source) => (await presentNoteSource(db, user, source)).status !== 'available'))) return unavailable();

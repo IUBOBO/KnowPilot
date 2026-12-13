@@ -63,7 +63,17 @@ async function readPdf(data: Uint8Array, xByText?: Map<string, number>) {
     for (let n = 1; n <= pdf.numPages; n += 1) {
       const page = await pdf.getPage(n);
       const { items } = await page.getTextContent();
-      for (const item of items) if ('str' in item) xByText?.set(item.str, item.transform[4]!);
+      // PDF.js can split a CJK line into individual glyphs depending on the installed font.
+      if (xByText) {
+        const labels = ['嵌套条目', '同层条目', '无边框值乙', '无边框值甲'];
+        const text = items.filter(item => 'str' in item);
+        for (const [index, item] of text.entries()) {
+          if (!item.str.trim()) continue;
+          let span = item.str;
+          for (let j = index + 1; j < text.length && span.length < 8 && text[j]!.transform[5] === item.transform[5]; j++) span += text[j]!.str;
+          for (const label of labels) if (item.str.includes(label[0]!) && span.includes(label)) xByText.set(label, item.transform[4]!);
+        }
+      }
       pages.push(items.map((item) => 'str' in item ? item.str : '').join(''));
     }
     return pages;

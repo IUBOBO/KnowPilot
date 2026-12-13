@@ -40,6 +40,7 @@ const owner = {
   groupId: null,
 };
 const topic = await createTopic(db, owner.id, "持续研究 A");
+await createTopic(db, "other", "其他成员的私人课题");
 const runtime = await researchRuntime(deps);
 for (let i = 1; i <= 32; i++) {
   const { run } = await admitRun(
@@ -76,12 +77,13 @@ const { chromium } = await import(
 );
 const browser = await chromium.launch({
   headless: true,
-  executablePath: process.env.KP_UI_BROWSER,
+  executablePath: process.env.KP_UI_BROWSER ?? process.env.KP_UI_CHROME,
 });
 try {
   const ctx = await browser.newContext({
     baseURL: origin,
     reducedMotion: "reduce",
+    viewport: { width: 1600, height: 1000 },
   });
   const { token } = await createSession(db, {
     userId: owner.id,
@@ -97,50 +99,56 @@ try {
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto("/ask");
-  await page
-    .getByRole("combobox", { name: "科研主题", exact: true })
-    .selectOption(topic.id);
-  await page.getByText(/服务端历史/).click();
-  await page
-    .getByRole("button", { name: "历史问题 32", exact: true })
-    .waitFor();
-  await page.getByRole("button", { name: "加载更早的历史" }).click();
-  await page.getByRole("button", { name: "历史问题 1", exact: true }).waitFor();
-  await page.getByRole("button", { name: "科研记忆", exact: true }).click();
-  await page
-    .getByLabel("补充研究约束")
-    .fill("温度保持在 5 C 以下，尚未验证部署。");
-  await page.getByRole("button", { name: "保存约束", exact: true }).click();
-  await page
-    .getByText("温度保持在 5 C 以下，尚未验证部署。", { exact: true })
-    .waitFor();
-  await page
-    .getByText("温度保持在 5 C 以下，尚未验证部署。", { exact: true })
-    .locator("..")
-    .getByRole("button", { name: "修正", exact: true })
-    .click();
-  await page
-    .getByRole("textbox", { name: "修正记忆" })
-    .fill("温度保持在 8 C 以下，尚未验证部署。");
-  await page.getByRole("button", { name: "保存修正" }).click();
-  await page
-    .getByText("温度保持在 8 C 以下，尚未验证部署。", { exact: true })
-    .waitFor();
+  page.on("response", response => {
+    const path = new URL(response.url()).pathname;
+    if (path.startsWith("/api/") && response.status() >= 400) errors.push(path+" returned "+response.status());
+  });
+  // SQLite serves the actual topic, run, and memory APIs. The surrounding workbench
+  // also asks for workspace navigation and background counters which require PG.
+  await page.route("**/api/v2/workspaces", route => route.fulfill({ json: {
+    version: 2, legacyWorkspaceId: "pi-test",
+    workspaces: [{ id: "pi-test", name: "合成实验室", role: "member", status: "active", revision: 1 }],
+  } }));
+  await page.route("**/api/v2/index-jobs", route =>
+    route.fulfill({ json: { version: 2, jobs: [] } }));
+  await page.route("**/api/v2/knowledge-jobs?view=active-count", route =>
+    route.fulfill({ json: { version: 2, activeCount: 0 } }));
+  await page.route(/\/api\/v2\/chat\/history\?/, route =>
+    route.fulfill({ json: { version: 2, items: [], hasMore: false } }));
+  await page.goto("/workbench?mode=deep");
+  const select = page.getByRole("combobox", { name: "科研主题", exact: true });
+  await select.selectOption(topic.id);
+  assert.equal(await select.getByRole("option", { name: "其他成员的私人课题" }).count(), 0);
+  const sidebar = page.getByRole("complementary", { name: "会话与资料" });
+  await sidebar.getByRole("button", { name: "当前会话", exact: true }).click();
+  const rows = sidebar.getByRole("button", { name: /^历史问题 \d+$/ });
+  await sidebar.getByRole("button", { name: "历史问题 32", exact: true }).waitFor();
+  assert.equal(await rows.count(), 30);
+  await sidebar.getByRole("button", { name: "加载更早的历史" }).click();
+  await sidebar.getByRole("button", { name: "历史问题 1", exact: true }).waitFor();
+  assert.deepEqual(await rows.allTextContents(), Array.from({length:32}, (_,i) => "历史问题 " + (32-i)));
+  await sidebar.getByRole("button", { name: "历史问题 1", exact: true }).click();
+
+  const openMemory = page.getByRole("button", { name: "课题上下文", exact: true });
+  const memory = page.getByRole("dialog", { name: "课题上下文", exact: true });
+  const originalText = "温度保持在 5 C 以下，尚未验证部署。";
+  const correctedText = "温度保持在 8 C 以下，尚未验证部署。";
+  await openMemory.click();
+  await memory.getByText("补充研究要求", { exact: true }).click();
+  await memory.getByLabel("后续分析需要遵守什么？").fill(originalText);
+  await memory.getByRole("button", { name: "保存要求", exact: true }).click();
+  const original = memory.getByRole("listitem").filter({ hasText: originalText });
+  await original.getByRole("button", { name: "记忆操作：研究要求" }).click();
+  await page.getByRole("menuitem", { name: "修改说明", exact: true }).click();
+  await memory.getByRole("textbox", { name: "修正记忆" }).fill(correctedText);
+  await memory.getByRole("button", { name: "保存修改" }).click();
+  await memory.getByText(correctedText, { exact: true }).waitFor();
   await page.reload();
-  await page
-    .getByRole("option", { name: "持续研究 A", exact: true })
-    .waitFor({ state: "attached" });
-  assert.equal(
-    await page
-      .getByRole("combobox", { name: "科研主题", exact: true })
-      .inputValue(),
-    topic.id,
-  );
-  await page.getByRole("button", { name: "科研记忆", exact: true }).click();
-  await page
-    .getByText("温度保持在 8 C 以下，尚未验证部署。", { exact: true })
-    .waitFor();
+  await select.getByRole("option", { name: "持续研究 A" }).waitFor({state: "attached"});
+  assert.equal(await select.inputValue(), topic.id);
+  await openMemory.click();
+  await memory.getByText(correctedText, { exact: true }).waitFor();
+  assert.equal(await memory.getByText(originalText, { exact: true }).count(), 0);
   await page.screenshot({
     path: join(shots, "research-desktop.png"),
     fullPage: true,
@@ -156,14 +164,17 @@ try {
     ),
     "mobile layout has no horizontal overflow",
   );
-  await page.getByLabel("新主题名称").fill("新的研究主题");
-  await page.getByRole("button", { name: "新建主题", exact: true }).click();
+  await memory.getByRole("button", { name: "完成", exact: true }).click();
+  await select.selectOption("action:new");
+  const create = page.getByRole("dialog", { name: "新建研究课题" });
+  await create.getByRole("textbox", { name: "课题名称" }).fill("新的研究主题");
+  await create.getByRole("button", { name: "新建课题", exact: true }).click();
   await page
     .getByRole("option", { name: "新的研究主题" })
     .waitFor({ state: "attached" });
   assert.equal(errors.length, 0, errors.join("\n"));
   console.log(
-    "PI browser passed: server history > 10, pagination, private topic restore, memory correction, desktop/360px layout.",
+    "PI browser passed: 32 server-backed history entries across two pages, member isolation, reload, saved memory correction, desktop/360px layout and topic creation.",
   );
   await ctx.close();
 } finally {

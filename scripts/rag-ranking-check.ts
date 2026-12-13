@@ -31,8 +31,7 @@ try{
  await e.owner.query('COMMIT');await e.vectors.upsert(e.workspace,points);
  const filters:unknown[]=[];const query=e.vectors.client.query.bind(e.vectors.client);e.vectors.client.query=async(name,args)=>{filters.push(args.filter);return query(name,args);};
  const request={version:2,workspaceId:e.workspace,query:'scopebatchprobe',limit:12,requestedStrategy:'hybrid'},options={vectors:e.vectors,embedQuery:async()=>vector,profile:'legacy' as const};
- let diagnostics:RagDiagnostics|undefined;
- const all=await e.under(()=>retrieveUnified(e.db,e.cfg,request,{...options,onDiagnostics:d=>diagnostics=d}));assert.ok(all.hits.length);assert.ok(filters.length>=4,'259 sources require two batches per route');assert.ok(filters.every(f=>!JSON.stringify(f).includes('has_id')));
+ const all=await e.under(()=>retrieveUnified(e.db,e.cfg,request,options));assert.ok(all.hits.length);assert.ok(filters.length>=4,'259 sources require two batches per route');assert.ok(filters.every(f=>!JSON.stringify(f).includes('has_id')));
  for(const filter of filters){const value=filter as {should:{must:{key:string;match:unknown}[]}[]};assert.ok(value.should.length<=256);assert.ok(value.should.every(s=>['source_id','revision','generation','workspace_id'].every(k=>s.must.some(c=>c.key===k))));}
  assert.equal(new Set(all.hits.map(h=>h.source.sourceId)).size,all.hits.length);
  const scoped=await e.under(()=>retrieveUnified(e.db,e.cfg,{...request,sourceIds:[ids[0],faq,wiki]},{...options}));assert.deepEqual(new Set(scoped.hits.map(h=>h.source.kind)),new Set(['document','faq','wiki']));assert.equal(scoped.hits.filter(h=>h.source.kind==='faq').length,1);

@@ -36,8 +36,9 @@ function synthetic(
   message: string,
   retryable: boolean,
   requestId = '-',
+  status?: number,
 ): ApiError {
-  return new ApiError({ error: { code, title, message, retryable, requestId } });
+  return new ApiError({ error: { code, title, message, retryable, requestId } }, status);
 }
 
 /**
@@ -78,32 +79,30 @@ export interface RequestOptions {
  */
 function redirectToLogin(): void {
   if (window.location.pathname === '/login') return;
-  const next = window.location.pathname + window.location.search;
+  const next = window.location.pathname + window.location.search + window.location.hash;
   window.location.assign(`/login?next=${encodeURIComponent(next)}`);
 }
 
-async function request<T>(path: string, init?: RequestInit, opts?: RequestOptions): Promise<T> {
-  let res: Response;
+/** Apply workspace identity and cancellation to all authenticated transports. */
+async function workspaceFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const signal = workspaceSignal(init.signal);
   try {
-    // credentials 必须显式带上：会话是 httpOnly cookie，而 fetch 的默认值
-    // 是 'same-origin' —— 开发期前端在 5173、后端在 3000，走 Vite 代理时
-    // 算同源所以碰巧能过；一旦部署成前后端不同源，默认值就会静默丢掉
-    // Set-Cookie，症状是"登录成功但下一个请求仍然 401"。
-    res = await fetch(path, { credentials: 'include', ...init,...(path.startsWith('/api/v2/')?{cache:'no-store' as const}:{}),headers:{...workspaceHeaders(path),...Object.fromEntries(new Headers(init?.headers))},signal:workspaceSignal(init?.signal) });
-  } catch (err) {
-    // AbortError 是我们自己主动取消的（组件卸载、发起了新请求），不是故障，
-    // 原样抛出交给调用方忽略。把它显示成"无法连接后端"会误导用户。
-    if (err instanceof DOMException && err.name === 'AbortError') throw err;
-    throw synthetic(
-      'upstream_unavailable',
-      '无法连接后端',
-      '请求没能发到后端。确认 npm run dev 已在运行、端口 3000 没有被别的进程占用。',
-      true,
-    );
+    return await fetch(path, {
+      credentials: 'include',
+      ...init,
+      cache: path.startsWith('/api/v2/') ? 'no-store' : init.cache ?? 'default',
+      headers: { ...Object.fromEntries(new Headers(init.headers)), ...workspaceHeaders(path) },
+      signal,
+    });
+  } catch (error) {
+    signal.throwIfAborted();
+    if (isAbort(error)) throw error;
+    throw synthetic('upstream_unavailable', '无法连接后端', '请检查网络连接，并确认服务正在运行。', true);
   }
+}
 
-  // 先读文本再解析：后端正常时总是 JSON，但反向代理/网关出错时会返回 HTML 错误页，
-  // 直接 res.json() 会抛出一个和真实原因毫无关系的 "Unexpected token <"。
+async function request<T>(path: string, init?: RequestInit, opts?: RequestOptions): Promise<T> {
+  const res = await workspaceFetch(path, init);
   return decodeResponse<T>(await res.text(), res.status, res.headers.get('x-request-id'), opts);
 }
 
@@ -112,6 +111,9 @@ function decodeResponse<T>(raw: string, status: number, requestId: string | null
   try {
     parsed = raw === '' ? null : JSON.parse(raw);
   } catch {
+    if (status >= 200 && status < 300) {
+      throw synthetic('internal', '响应格式异常', '服务未返回有效的 JSON 数据，请重试。', true, requestId ?? '-');
+    }
     parsed = null;
   }
 
@@ -127,6 +129,7 @@ function decodeResponse<T>(raw: string, status: number, requestId: string | null
       `HTTP ${status}，响应不是本服务的错误格式。若经过反向代理，请检查代理配置。`,
       false,
       requestId ?? '-',
+      status,
     );
   }
 
@@ -150,8 +153,9 @@ export function apiPostForm<T>(path: string, form: FormData, signal?: AbortSigna
 }
 
 export function apiUploadForm<T>(
-  path: string, form: FormData, signal: AbortSignal, onProgress: (percent: number) => void,
+  path: string, form: FormData, callerSignal: AbortSignal, onProgress: (percent: number) => void,
 ): Promise<T> {
+  const signal = workspaceSignal(callerSignal);
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
       reject(new DOMException('已取消上传', 'AbortError'));
@@ -192,11 +196,26 @@ export function apiPost<T>(path: string, body: unknown, signal?: AbortSignal): P
   });
 }
 
-/** Downloads retain the active workspace and protocol just like JSON requests. */
-export async function apiDownload(path:string,fileName:string):Promise<void>{
- const response=await fetch(path,{credentials:'same-origin',cache:'no-store',headers:workspaceHeaders(path),signal:workspaceSignal()});
- if(!response.ok){await decodeResponse(await response.text(),response.status,response.headers.get('x-request-id'));return;}
- const url=URL.createObjectURL(await response.blob());const link=document.createElement('a');link.href=url;link.download=fileName;link.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+export async function apiFile(path: string, init: RequestInit = {}): Promise<Response> {
+  const res = await workspaceFetch(path, { ...init, cache: 'no-store' });
+  if (!res.ok) decodeResponse(await res.text(), res.status, res.headers.get('x-request-id'));
+  return res;
+}
+
+export function saveBlob(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+export async function apiDownload(path: string, fileName: string, init?: RequestInit): Promise<void> {
+  const res = await apiFile(path, init);
+  saveBlob(await res.blob(), fileName);
 }
 
 /**
@@ -272,49 +291,16 @@ export async function apiPostSse(
   signal?: AbortSignal,
   analysisThreadId?: string,
 ): Promise<void> {
-  let res: Response;
-  try {
-    res = await fetch(path, {
-      method: 'POST',
-      headers: { ...workspaceHeaders(path),'Content-Type': 'application/json', Accept: 'text/event-stream',
-        ...(analysisThreadId ? {'X-KnowPilot-Analysis-Thread':analysisThreadId} : {}) },
-      body: JSON.stringify(body),
-      // 这条是**独立**的 fetch，不是 request() 那条，所以 credentials 与
-      // 下面那个 401 分支都得各写一遍 —— 漏掉任何一处，鉴权一开，
-      // 问答链路会以"无法连接后端"这种毫不相干的报错形式挂掉。
-      credentials: 'include',
-      signal:workspaceSignal(signal),
-    });
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') throw err;
-    throw synthetic(
-      'upstream_unavailable',
-      '无法连接后端',
-      '请求没能发到后端。确认 npm run dev 已在运行、端口 3000 没有被别的进程占用。',
-      true,
-    );
-  }
-
-  if (!res.ok) {
-    // 与 request() 里同一套：先读文本再解析，代理返回 HTML 错误页时
-    // 才能给出"响应不是本服务的错误格式"，而不是一句莫名其妙的 JSON 解析失败。
-    const raw = await res.text();
-    let parsed: unknown = null;
-    try {
-      parsed = raw === '' ? null : JSON.parse(raw);
-    } catch {
-      parsed = null;
-    }
-    if (res.status === 401) redirectToLogin();
-    if (isApiErrorBody(parsed)) throw new ApiError(parsed);
-    throw synthetic(
-      'internal',
-      '服务返回了无法识别的响应',
-      `HTTP ${res.status}，响应不是本服务的错误格式。若经过反向代理，请检查代理配置。`,
-      false,
-      res.headers.get('x-request-id') ?? '-',
-    );
-  }
+  const res = await workspaceFetch(path, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json', Accept: 'text/event-stream',
+      ...(analysisThreadId ? { 'X-KnowPilot-Analysis-Thread': analysisThreadId } : {}),
+    },
+    body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
+  });
+  if (!res.ok) decodeResponse(await res.text(), res.status, res.headers.get('x-request-id'));
 
   if (res.body === null) {
     throw synthetic('internal', '流式响应没有响应体', '浏览器或代理把响应体丢掉了。', false);

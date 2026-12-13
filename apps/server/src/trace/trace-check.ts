@@ -16,7 +16,7 @@
  *   · 普通成员与导师都进不来（403），匿名 401，只有 admin 200。
  */
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {

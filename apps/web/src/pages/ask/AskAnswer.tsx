@@ -4,8 +4,7 @@ import { answerEvidenceSources } from '../../components/evidence/evidence-reader
 import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link, type LinkProps } from 'react-router-dom';
 import {
-  FEEDBACK_DOWN_REASONS, FEEDBACK_NOTE_MAX_CHARS, FEEDBACK_REASON_LABELS,
-  citationEvidenceRequest,
+  FEEDBACK_DOWN_REASONS, FEEDBACK_NOTE_MAX_CHARS, citationEvidenceRequest,
   type Answer, type AnswerFeedback, type AskEvidenceReview, type AskResponse, type Citation,
   type FeedbackDownReason, type FeedbackRating, type OpenEvidence, type SubmitFeedbackResponse, type ResearchNote,
 } from '@knowpilot/shared';
@@ -27,9 +26,8 @@ interface AskAnswerProps {
   consent: boolean;
   reviewActive?: boolean;
   sourceCount: number;
-  readerOpen: boolean;
   sourceButtonRef: RefObject<HTMLButtonElement | null>;
-  onToggleReader: () => void;
+  onOpenSources: () => void;
   onRetry: () => void;
   blocks: ReactNode;
 
@@ -40,29 +38,43 @@ interface AskAnswerProps {
   documentSearchLink?: (documentId: string) => Pick<LinkProps, 'to' | 'state'>;
 }
 
+const stopMessages:Record<string,string>={
+  no_new_evidence:'连续补读未找到新证据。',
+  requests:'已用完本次分析的模型请求次数。',
+  rounds:'已达到本次分析的轮数上限。', tool_calls:'已达到本次分析的工具调用上限。',
+  tokens:'已用完本次分析的模型额度。', wall:'已达到本次分析的时限。',
+  client_aborted:'本次分析已取消。', model_error:'模型请求未完成。',
+};
 export function AskAnswer({
- result,byId,consent,reviewActive=true,sourceCount,readerOpen,sourceButtonRef,onToggleReader,onRetry,blocks,
+ result,byId,consent,reviewActive=true,sourceCount,sourceButtonRef,onOpenSources,onRetry,blocks,
  onOpenEvidence,documentSearchLink,onReviewSources,onNoteSaved,onAppendToRecord,
 }:AskAnswerProps){
  const sources=onOpenEvidence===undefined?{}:{citationOpen:{runId:result.runId,onOpenEvidence}};
  const [panel,setPanel]=useState<'review'|'notes'|'feedback'|null>(null);const [copied,setCopied]=useState(false);const [copyError,setCopyError]=useState('');const body=useRef<HTMLDivElement>(null);
+ const menuTrigger = useRef<HTMLButtonElement>(null);
  useEffect(()=>{setPanel(null);setCopied(false);setCopyError('');},[result.runId]);
  useEffect(()=>{if(!copied)return;const timer=setTimeout(()=>setCopied(false),2000);return()=>clearTimeout(timer);},[copied]);
  async function copy(){try{await navigator.clipboard.writeText(body.current?.innerText??result.answer.answer);setCopied(true);setCopyError('');}catch{setCopyError('复制失败，请选择正文后复制。');}}
  const headings={review:'核对回答依据',notes:'回答说明',feedback:'评价回答'};
- const closePanel=()=>{setPanel(null);sourceButtonRef.current?.focus();};
+ const closePanel=()=>{setPanel(null);menuTrigger.current?.focus();};
  return <article className="card ask-answer-article" aria-label="回答">
   {result.followUpRewrite?.changed&&<p className="ask-context-rewrite">本次追问：{result.followUpRewrite.rewritten}</p>}
   <div ref={body} className="ask-note-content"><FinalAnswerBody text={result.answer.answer} byId={byId} {...sources}/>{blocks??(result.answer.blocks!==undefined&&<Suspense fallback={null}><AnswerBlocks response={result} {...(onOpenEvidence?{onOpenEvidence}:{})} {...(documentSearchLink?{documentSearchLink}:{})}/></Suspense>)}</div>
-  {result.delivery.status==='interrupted'&&<p className="ask-answer-note" role="status">查询中断，可以继续查找。</p>}
+  {(stopMessages[result.delivery.stopReason] || result.delivery.status==='interrupted')&&<p className="ask-answer-note" role="status">
+    {stopMessages[result.delivery.stopReason]??'查询中断。'} 已取得 {result.delivery.evidenceCount} 条证据。
+    {result.delivery.resumeAvailable===true&&'可以从已保存的位置继续检索。'}
+  </p>}
   {result.delivery.status==='partial'&&result.answer.verification.counts.contradicted>0&&<p className="ask-answer-note">部分说法与资料不一致，请结合来源核对。</p>}
   {result.answer.conflicts.length>0&&<div className="answer-important-note" role="note"><strong>资料存在冲突</strong><ul>{result.answer.conflicts.map((text,index)=><li key={index}>{text}</li>)}</ul></div>}
   {result.answer.evidenceGaps.length>0&&<div className="answer-important-note" role="note"><strong>依据不足</strong><p>{result.answer.evidenceGaps.join('；')}</p></div>}
+  {sourceCount > 0 && <button type="button" className="answer-source-link" ref={sourceButtonRef}
+    onClick={onOpenSources}>
+    查看依据（{sourceCount}）<UiIcon name="right" size={14}/>
+  </button>}
   <div className="answer-actionbar" role="group" aria-label="回答工具">
    <Button onClick={()=>void copy()}><UiIcon name={copied?'check':'copy'}/>{copied?'已复制':'复制'}</Button>
    <AskNoteActions key={'note-'+result.runId} result={result} {...(onNoteSaved?{onSaved:onNoteSaved}:{})} {...(onAppendToRecord?{onAppendToRecord}:{})}/>
-   <ActionMenu buttonRef={sourceButtonRef} ariaLabel="回答更多操作" items={[
-    ...(sourceCount>0?[{label:(readerOpen?'关闭':'查看')+'全部依据（'+sourceCount+'）',onSelect:()=>{setPanel(null);onToggleReader();}}]:[]),
+   <ActionMenu buttonRef={menuTrigger} ariaLabel="回答更多操作" items={[
     ...(result.answer.citations.length>0?[{label:'核对回答依据',onSelect:()=>setPanel('review')}]:[]),
     {label:'回答说明',disabled:answerNoteSections(result.answer).length===0,onSelect:()=>setPanel('notes')},
     {label:'评价回答',onSelect:()=>setPanel('feedback')},

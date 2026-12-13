@@ -8,7 +8,6 @@ import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { INDEX_VERSION } from '@knowpilot/shared';
 import { loadConfig } from '../config.ts';
-import { openDb } from '../db/index.ts';
 import { isModelReady } from './embed.ts';
 import { ingestDocument } from './ingest.ts';
 

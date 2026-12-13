@@ -37,7 +37,6 @@ const personB = (await insertPerson(
 
 // canReadGrade=false 是底层遮罩的兼容性用例；当前所有登录角色实际均持有该权限。
 const memberView: ThesisViewer = { userId: memberId, canReadGrade: false };
-const otherView: ThesisViewer = { userId: otherId, canReadGrade: false };
 const mentorView: ThesisViewer = { userId: mentorId, canReadGrade: true };
 const adminView: ThesisViewer = { userId: adminId, canReadGrade: true };
 

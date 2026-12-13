@@ -1,3 +1,4 @@
+import {checkKnowledgeJobStatus} from './job-status-check.ts';
 import assert from 'node:assert/strict';
 import {checkChatHistory} from '../chat/check-support.ts';
 import {checkKnowledgeScheduling} from './scheduling-check.ts';
@@ -80,5 +81,6 @@ export async function checkKnowledgeWorkflow(db:PgDatabase,owner:Client,config:A
  await under(()=>db.postgres.query("UPDATE platform_jobs SET status='cancelled',cancel_requested=true WHERE id=$1",[cancelledJob.jobId]));assert.equal((await db.postgres.query('SELECT * FROM knowpilot.claim_knowledge_job()')).length,0);assert.equal(calls,3);
  console.log('PASS: FAQ candidate mock generation stays private, draft aliases never direct-answer, unknown usage retains budget/null accounting, cancelled queued work makes zero calls.');
  await checkKnowledgeScheduling(db,owner,admin,workspace);
+ await checkKnowledgeJobStatus(db,owner,config);
  console.log('PASS: private proposals, manual review, stale conflicts, real FAQ index/direct/conditions/counterexamples, import row errors/idempotence, consent preview zero calls and mock generation producing draft only.');
 }

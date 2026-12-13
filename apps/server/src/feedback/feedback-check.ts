@@ -12,7 +12,7 @@
  *   要联网，而且测出来的是"今天模型顺不顺"。这一层要钉的是归属、覆盖、权限与形状。
  */
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type {

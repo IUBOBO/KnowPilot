@@ -265,11 +265,6 @@ export function chunkPath(dir: string, index: number): string {
   return join(dir, `${String(index).padStart(6, '0')}.part`);
 }
 
-/** 拼装时的中间文件。落位用一个 rename 完成，见 store.ts 的 assemble。 */
-export function assemblingPath(dir: string): string {
-  return join(dir, 'assembling.bin');
-}
-
 /**
  * 查某个目录所在磁盘的可用字节数。
  *

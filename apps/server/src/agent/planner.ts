@@ -217,8 +217,3 @@ export function matchSubgoalForQuery(
   if (plan.route === 'state_lookup' && recordTool) return plan.subgoals[0]?.id;
   return undefined;
 }
-
-/** 计划摘要：不带子问题原文，适合放进日志/报告。 */
-export function subgoalIds(plan: InvestigationPlan): string[] {
-  return plan.subgoals.map((s) => s.id);
-}

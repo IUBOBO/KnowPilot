@@ -24,7 +24,7 @@ import { join } from 'node:path';
 import { AppError } from '@knowpilot/shared';
 import type { AppConfig } from '../config.ts';
 import type { Db } from '../db/index.ts';
-import { chunkPath, dedupeName, incomingDir, resolveStoredFile, toPosixRelative } from './layout.ts';
+import { chunkPath, dedupeName, incomingDir, toPosixRelative } from './layout.ts';
 import { listStalePending, markAborted, type SessionRow } from './repo.ts';
 
 /** 分片暂存文件名 → 序号。认不出的名字（手写的、别人放的）一律忽略。 */
@@ -252,14 +252,4 @@ export async function sweepStaleSessions(cfg: AppConfig, db: Db, now: Date): Pro
     if ((await markAborted(db, row.id, now.toISOString()))) cleaned += 1;
   }
   return cleaned;
-}
-
-/** 暂存目录本身的绝对路径，给"磁盘用量"一类的只读展示用。 */
-export function incomingRoot(cfg: AppConfig): string {
-  return join(cfg.dataRoot, '.incoming');
-}
-
-/** 落盘路径是否真的躺在磁盘上（complete 之后核对一次）。 */
-export function storedFileExists(cfg: AppConfig, storedPath: string): boolean {
-  return existsSync(resolveStoredFile(cfg, storedPath));
 }

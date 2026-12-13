@@ -1,7 +1,7 @@
 /** Reproduce #119 through the real deletion service; EBUSY is injected, not a Windows device test. */
 import assert from 'node:assert/strict';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openDb } from '../../db/index.ts';
 import { deleteDocument, getDocumentDeletion, resumeDocumentDeletions } from '../../documents/delete.ts';
@@ -17,6 +17,7 @@ export async function checkLegacyDeletion(root: string): Promise<{ issue: number
   const keptFile = join(cfg.uploadDir, 'kept.txt');
   writeFileSync(file, 'Synthetic original');
   writeFileSync(keptFile, 'Keep this original');
+  const canonicalFile = realpathSync.native(file);
   const { db } = openDb(cfg.dbPath);
   const fs = createRequire(import.meta.url)('node:fs') as typeof import('node:fs');
   const originalUnlink = fs.unlinkSync;
@@ -35,7 +36,7 @@ export async function checkLegacyDeletion(root: string): Promise<{ issue: number
       return originalPrepare(sql);
     };
     fs.unlinkSync = (path) => {
-      if (String(path) === file && blocked) {
+      if (String(path) === canonicalFile && blocked) {
         blockedUnlinks += 1;
         throw Object.assign(new Error('Synthetic Windows-like file occupancy'), { code: 'EBUSY' });
       }

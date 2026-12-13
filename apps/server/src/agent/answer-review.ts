@@ -1,3 +1,4 @@
+import { linkedResearchInputsCurrent } from '../research/provenance.ts';
 import { someAsync } from '../db/async-collections.ts';
 import { recordContentFingerprint } from "../retrieval/records.ts";
 import { createReadPaperTool } from "./tools.ts";
@@ -194,6 +195,7 @@ async function performReview(
     const fresh = (await currentUser(db, input.user.id));
     if (
       hash(fresh) !== hash(activeUser) ||
+      !await linkedResearchInputsCurrent(db, fresh, input.runId, deps.config.codeRoots) ||
       (await someAsync(sourceDependencies, async (dep) => !(await sourceValid(db, fresh, dep, deps.config.codeRoots)),
       ))
     )
@@ -498,7 +500,8 @@ export async function reviewAnswer(
   const trace = (await getRunTrace(deps.db, input.runId));
   if (!trace || trace.userId !== input.user.id)
     throw new AppError("not_found", "没有找到这次问答。");
-  (await currentUser(deps.db, input.user.id));
+  if (!await linkedResearchInputsCurrent(deps.db, await currentUser(deps.db, input.user.id), input.runId, deps.config.codeRoots))
+    throw new AppError("permission_denied", "原回答依据已变化，请重新查找后复核。");
   const key = input.clientRequestId ?? randomUUID();
   const prior = (await deps.db
     .prepare(
@@ -519,7 +522,7 @@ export async function reviewAnswer(
       "同一复核请求标识不能用于不同正文。",
       { httpStatus: 409 },
     );
-  let active = (await runningReviews.get(deps.db));
+  let active = runningReviews.get(deps.db);
   if (!active) {
     active = new Map();
     runningReviews.set(deps.db, active);
@@ -536,7 +539,8 @@ export async function reviewAnswer(
           deps.config.codeRoots,
         )),
     ));
-    return stale ? { ...cached, status: "stale" } : cached;
+    return stale ? { status: "stale", claims: [], costUsd: cached.costUsd,
+      unavailableSourceCount: cached.unavailableSourceCount, reviewId: prior.id, parentRunId: input.runId } : cached;
   }
   const existing = prior ? active.get(prior.id) : undefined;
   if (existing) return existing;
@@ -548,11 +552,12 @@ export async function reviewAnswer(
     );
   const reviewId = randomUUID(),
     at = now();
-  (await deps.db
+  const admitted = (await deps.db
     .prepare(
-      "INSERT INTO answer_reviews(id,parent_run_id,owner_id,request_id,answer_hash,status,created_at,updated_at) VALUES(?,?,?,?,?,'running',?,?)",
+      "INSERT INTO answer_reviews(id,parent_run_id,owner_id,request_id,answer_hash,status,created_at,updated_at) VALUES(?,?,?,?,?,'running',?,?) ON CONFLICT(owner_id,parent_run_id,request_id) DO NOTHING",
     )
-    .run(reviewId, input.runId, input.user.id, key, hash(input.answer), at, at));
+    .run(reviewId, input.runId, input.user.id, key, hash(input.answer), at, at)).changes;
+  if (!admitted) return reviewAnswer(deps, { ...input, clientRequestId: key });
   const pending = performReview(deps, { ...input, reviewId })
     .then(async (result) => {
       const enriched = {

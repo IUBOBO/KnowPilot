@@ -7,9 +7,8 @@ import {
   type SearchAskHandoffV1,
 } from '@knowpilot/shared';
 
-const SESSION_KEY = 'knowpilot.ask.tab.v1';
-
-export const ASK_SCOPE_SESSION_KEY = 'knowpilot.ask.document-scope.v1';
+import { ASK_TAB_SESSION_KEY } from './ask-storage.ts';
+export { ASK_SCOPE_SESSION_KEY, forgetAskSession } from './ask-storage.ts';
 export type SearchContext = Pick<SearchAskHandoffV1, 'query' | 'kind' | 'material' | 'documentId'> & {
   /** Scope conversation context for a note handoff without replacing tab history. */
   researchThread?: string;
@@ -76,7 +75,7 @@ export function rememberAnalysisContext(thread:string,ids:string[]){
 
 export function readAskSession(scope: string): AskTabTurn[] {
   try {
-    const stored = JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? 'null') as {
+    const stored = JSON.parse(sessionStorage.getItem(ASK_TAB_SESSION_KEY) ?? 'null') as {
       scope: string;
       turns: AskTabTurn[];
     } | null;
@@ -93,16 +92,11 @@ export function writeAskSession(scope: string, turns: readonly AskTabTurn[]): vo
   // Server-backed answers are reread with current source permissions after a reload.
   const legacy=turns.filter(turn=>!turn.analysisThreadId);
   try {
-    if (legacy.length === 0) sessionStorage.removeItem(SESSION_KEY);
-    else sessionStorage.setItem(SESSION_KEY, JSON.stringify({ scope, turns: legacy.slice(-ASK_HISTORY_LIMIT) }));
+    if (legacy.length === 0) sessionStorage.removeItem(ASK_TAB_SESSION_KEY);
+    else sessionStorage.setItem(ASK_TAB_SESSION_KEY, JSON.stringify({ scope, turns: legacy.slice(-ASK_HISTORY_LIMIT) }));
   } catch {
     // 禁用浏览器存储时，已挂载的会话仍可以跨站内页面使用。
   }
-}
-
-export function forgetAskSession(): void {
-  writeAskSession('', []);
-  try { sessionStorage.removeItem(ASK_SCOPE_SESSION_KEY); } catch { /* Browser storage disabled. */ }
 }
 
 export function historyForAsk(turns: readonly AskTabTurn[]): AskHistoryTurn[] {

@@ -13,7 +13,7 @@ assert.equal(calls,0);release();assert.equal(await pending,'ok');assert.equal(ca
 const denied=withRequestPreflight(base,allowance,async()=>{await Promise.resolve();throw new Error('revoked');});
 assert.equal((await denied.streamSimple(model,{}).result()).stopReason,'error');assert.equal(calls,1);
 let gates=0,sent=0;
-const transport={complete:async(m:Model<Api>,context:unknown,options?:SimpleStreamOptions)=>{
+const transport={complete:async(m:Model<Api>,_context:unknown,options?:SimpleStreamOptions)=>{
   try {await options?.onPayload?.({},m);}catch{}
   if(options?.signal?.aborted)throw new Error('aborted');
   sent++;return 'sent';

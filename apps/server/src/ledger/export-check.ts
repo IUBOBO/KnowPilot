@@ -87,14 +87,14 @@ const subB = (await createSubmission(
   NOW.toISOString(),
 ));
 
-const thesisA = (await insertThesis(
+await insertThesis(
   db,
   {
     personId: personA, authorName: '导出同学甲', direction: '遥感',
     title: '导出大论文 A', grade: 'EX-GRADE-1', notes: null, createdBy: adminId,
   },
   NOW.toISOString(),
-));
+);
 (await insertThesis(
   db,
   {

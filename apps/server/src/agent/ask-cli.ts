@@ -10,7 +10,6 @@ import { openCliApplicationDb } from '../db/application.ts';
  */
 import { RECORD_TYPE_LABELS } from '@knowpilot/shared';
 import { loadConfig } from '../config.ts';
-import { openDb } from '../db/index.ts';
 import { runAsk, type AskFinalization } from './ask-run.ts';
 import { createLabModels } from './models.ts';
 

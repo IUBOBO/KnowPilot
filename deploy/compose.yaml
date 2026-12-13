@@ -31,7 +31,7 @@ services:
         condition: service_healthy
       qdrant:
         condition: service_started
-    env_file: .env.production
+    env_file: ${KNOWPILOT_APP_ENV_FILE:-.env.production}
     environment:
       DATABASE_CONFIG_FILE: /app/data/services/postgres-app.json
       DB_PATH: /app/data/knowpilot.db

@@ -15,13 +15,14 @@ import { createLabModels } from './agent/models.ts';
 import { sweepExpiredSessions } from './auth/session.ts';
 import { ensureInitialAdmin } from './auth/users.ts';
 import { embeddingModelKey, loadConfig, type AppConfig } from './config.ts';
-import { openDb, type Db } from './db/index.ts';
+import type { Db } from './db/index.ts';
 import { openApplicationDb } from './db/application.ts';
 import {PgDatabase} from './db/pg-database.ts';
 import {forActiveActors,forWorkspaceCurators} from './db/worker-context.ts';
 import {IndexWorker,startIndexWorker} from './indexing/worker.ts';
 import {startKnowledgeWorker} from './knowledge/model-workflow.ts';
 import {startQqWorker} from './im/qq/worker.ts';
+import {startQqGateways} from './im/qq/gateway.ts';
 import {watchCheckpoint} from './operations/maintenance.ts';
 import { isModelReady, warmUp } from './documents/embed.ts';
 import { startDocumentIngestWorker } from './documents/ingest-worker.ts';
@@ -124,6 +125,7 @@ async function main(): Promise<void> {
     if(stopConsumers)return;
     const stops=[startPrivateMaterialWorker(db,cfg),startProgressWorker(db,cfg),startGrowthWorker({db,config:cfg,models}),startDocumentIngestWorker(db,cfg),
       db instanceof PgDatabase?startIndexWorker(new IndexWorker(db,cfg)):async()=>{},startKnowledgeWorker({db,config:cfg,models}),startQqWorker(db,cfg)];
+    if (db instanceof PgDatabase) stops.push(startQqGateways(db.postgres, cfg));
     const stopPatrol=await startPatrolScheduler(db,cfg.patrolIntervalHours);
     stopConsumers=async()=>{stopPatrol();await Promise.all(stops.map(stop=>stop()));};
   }

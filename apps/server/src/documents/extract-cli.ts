@@ -87,7 +87,7 @@ async function main(): Promise<void> {
   if (mid !== head) printSample('中部', mid, 300);
 
   // 段落结构是"解析有没有做好"的核心指标，但肉眼很难判断，直接给统计：
-  const paragraphCount = body.reduce((n, b) => n + 1, 0);
+  const paragraphCount = body.length;
   const bodyChars = body.reduce((n, b) => n + b.text.length, 0);
   const avgLen = paragraphCount === 0 ? 0 : Math.round(bodyChars / paragraphCount);
   console.log(`\n段落统计  : 约 ${paragraphCount} 段，平均每段 ${avgLen} 字`);

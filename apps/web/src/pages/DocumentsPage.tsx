@@ -13,7 +13,7 @@ import { DocumentDeletion } from '../components/DocumentDeletion.tsx';
 import { DocumentTable, isStale } from '../components/DocumentTable.tsx';
 import { DocumentParsingNotice } from '../components/DocumentParsingNotice.tsx';
 import { useDocumentUploads } from '../components/DocumentUploads.tsx';
-import { describeDocumentParsing, describeParsingFailure, type DocumentParsing } from '../document-parsing.ts';
+import { DOCUMENT_FILE_ACCEPT, describeDocumentParsing, describeParsingFailure, type DocumentParsing } from '../document-parsing.ts';
 import { ConsentBar } from '../components/ConsentBar.tsx';
 import { ErrorNotice } from '../components/ErrorNotice.tsx';
 import { Modal } from '../components/Modal.tsx';
@@ -61,7 +61,16 @@ const UPLOAD_CONSENT_KEY = 'knowpilot.upload.consent.v2';
  *
  * 上传结果会说明正文能否检索，并提醒用户哪些内容需要核对原件。
  */
-export function DocumentsPage({embedded=false,onOpenSource,uploadOnly=false,onUploadClose,focusId}:{embedded?:boolean;onOpenSource?:(id:string)=>void;uploadOnly?:boolean;onUploadClose?:()=>void;focusId?:string}={}) {
+export function DocumentsPage({
+  embedded = false, onOpenSource, uploadOnly = false, initialFiles = [], onUploadClose, focusId,
+}: {
+  embedded?: boolean;
+  onOpenSource?: (id: string) => void;
+  uploadOnly?: boolean;
+  initialFiles?: File[];
+  onUploadClose?: () => void;
+  focusId?: string;
+} = {}) {
   const [docs, setDocs] = useState<readonly DocumentSummary[] | null>(null);
   const [listError, setListError] = useState<ApiError | null>(null);
 
@@ -90,7 +99,7 @@ export function DocumentsPage({embedded=false,onOpenSource,uploadOnly=false,onUp
   const [deleteTarget, setDeleteTarget] = useState<DocumentSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [showUpload, setShowUpload] = useState(uploadOnly);
-  const [files, setFiles] = useState<File[]>([]);
+  const [files, setFiles] = useState(initialFiles);
   const [dragging, setDragging] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -139,10 +148,11 @@ export function DocumentsPage({embedded=false,onOpenSource,uploadOnly=false,onUp
   }, [listMaterial, failedOnly, pageOffset, focusId]);
 
   useEffect(() => {
+    if (uploadOnly) return;
     const ac = new AbortController();
     void loadList(ac.signal);
     return () => ac.abort();
-  }, [loadList, documentListRevision]);
+  }, [loadList, documentListRevision, uploadOnly]);
 
   // ⌘K 搜到某份文档、而它没有可打开的块时，会带 `?material=…&focus=…`
   // 回到这一页；定位发生在对应标签页的数据加载之后。
@@ -364,7 +374,7 @@ export function DocumentsPage({embedded=false,onOpenSource,uploadOnly=false,onUp
               addFiles(event.dataTransfer.files);
             }}>
             <span>选择文件或拖拽到这里</span>
-            <input ref={fileRef} type="file" multiple accept=".pdf,.doc,.docx,.ppt,.pptx,.md,.txt" onChange={(event) => {
+            <input ref={fileRef} type="file" multiple accept={DOCUMENT_FILE_ACCEPT} onChange={(event) => {
               addFiles(event.currentTarget.files);
               event.currentTarget.value = '';
             }} />

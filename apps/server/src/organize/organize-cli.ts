@@ -13,7 +13,6 @@ import { openCliApplicationDb } from '../db/application.ts';
  */
 import { getCodeAsset } from '../code/repo.ts';
 import { loadConfig } from '../config.ts';
-import { openDb } from '../db/index.ts';
 import { createLabModels } from '../agent/models.ts';
 import { expandRules } from './preview.ts';
 import { runOrganize } from './run.ts';

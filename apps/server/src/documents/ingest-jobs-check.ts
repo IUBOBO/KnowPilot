@@ -125,10 +125,10 @@ assert.equal((await db.prepare("SELECT count(*) AS n FROM documents WHERE upload
 console.log('PASS early upload receipt, five queued jobs, consent, authentication, private deduplication receipts');
 
 const peer = openDb(path).db;
-const held = (await claimDocumentIngestJob(db));
-const heldElsewhere = (await claimDocumentIngestJob(peer));
-assert(held && heldElsewhere);
-assert.notEqual(held.documentId, heldElsewhere.documentId);
+const claims = await Promise.all([claimDocumentIngestJob(db), claimDocumentIngestJob(peer)]);
+assert.equal(claims.filter(Boolean).length, 1, 'the single parser slot is shared across workers');
+const held=claims.find(job=>job!==undefined);
+assert(held);
 assert.equal((await claimDocumentIngestJob(db)), undefined);
 assert.equal((await call('/api/v1/documents/' + held.documentId + '/reindex', other, { method: 'POST' })).status, 409);
 await assert.rejects(async () => (await withdrawDocument(db, held.documentId)), /正在解析/u);
@@ -136,8 +136,8 @@ const toDelete = await (await upload('to-delete.txt', '此排队任务随文档�
 assert.equal((await withdrawDocument(db, toDelete.document.id)), 1);
 assert.equal((await call(endpoint + '/' + toDelete.job.jobId)).status, 404);
 
-// Persist an interrupted claim at each in-flight stage, then reopen SQLite as a new service would.
-(await db.prepare("UPDATE document_ingest_jobs SET status = 'INDEXING' WHERE document_id = ?").run(heldElsewhere.documentId));
+// Recover an expired indexing claim, then reopen SQLite with the replacement still processing.
+(await db.prepare("UPDATE document_ingest_jobs SET status = 'INDEXING' WHERE document_id = ?").run(held.documentId));
 (await db.exec('UPDATE document_ingest_leases SET expires_at = 0'));
 const replacement = (await claimDocumentIngestJob(peer));
 assert(replacement);
@@ -167,7 +167,7 @@ try {
 } finally {
   await stop();
 }
-console.log('PASS shared concurrency of two, fenced reclaim, restart, real stage transitions, failure isolation and delete boundary');
+console.log('PASS shared single parser slot, fenced reclaim, restart, real stage transitions, failure isolation and delete boundary');
 
 const retriedUpload = await (await upload(...entries[1])).json() as UploadDocumentResponse;
 assert.equal(retriedUpload.document.id, missing.document.id);

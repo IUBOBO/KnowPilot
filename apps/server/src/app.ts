@@ -23,8 +23,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { streamSSE } from 'hono/streaming';
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import { extname, isAbsolute, join, resolve } from 'node:path';
+import { extname, isAbsolute, join } from 'node:path';
 import type { MutableModels } from '@earendil-works/pi-ai';
 import {
   AppError,
@@ -62,6 +61,7 @@ import {
   type ApiErrorBody,
   type AuthUser,
   type MeResponse,
+  type HomeOverviewResponse,
   type MeOverviewResponse,
   type MeUsageResponse,
   type MyUsageTotals,
@@ -229,7 +229,7 @@ import {
   updatePerson,
   type PersonViewer,
 } from './people/repo.ts';
-import { knowledgeSummary, pendingForUser } from './me/repo.ts';
+import { homeLibrary, knowledgeSummary, pendingForUser } from './me/repo.ts';
 import {
   applySystemConfigUpdate,
   parseSystemConfigUpdate,
@@ -343,8 +343,6 @@ import {
 } from './code/repo.ts';
 import { embeddingModelKey, type AppConfig } from './config.ts';
 import type { Db } from './db/index.ts';
-import { isInside } from './paths.ts';
-import { resolveDocumentSource } from './documents/source-path.ts';
 import { deleteDocument, getDocumentDeletion } from './documents/delete.ts';
 import { ingestDocument } from './documents/ingest.ts';
 import { enqueueDocumentUpload, getDocumentIngestJob, listDocumentIngestJobs, retryDocumentIngestJob } from './documents/ingest-jobs.ts';
@@ -493,7 +491,7 @@ export async function createApp(deps: AppDeps): Promise<Hono<Env>> {
     );
   });
 
-  app.use('/api/*',async(c,next)=>{
+  app.use('/api/*',async(_c,next)=>{
     if(maintenanceRequested(deps.config.repoRoot))throw new AppError('upstream_unavailable','正在生成一致性备份，暂时停止接收新请求，请稍后重试。');
     const state=maintenanceState(deps.config.repoRoot);state.activeRequests++;
     try{await next();}finally{state.activeRequests--;}
@@ -738,20 +736,28 @@ export async function createApp(deps: AppDeps): Promise<Hono<Env>> {
       // 闸门给了 `authenticated`，正常到不了这里。如实报 401，不编一个用户出来。
       throw new AppError('unauthenticated', '请先登录。');
     }
+    const activity = {
+      askRecords: await listAskRecordsByUser(deps.db, user.id, ME_LIMIT),
+      pending: await pendingForUser(deps.db, user.id, {
+        canSubmitKnowledge: hasPermission(user.role, 'knowledge.submit'),
+        canUpload: hasPermission(user.role, 'material.upload'),
+      }),
+    };
+    const canRead = hasPermission(user.role, 'knowledge.read');
+    if (c.req.query('view') === 'home') {
+      return c.json({
+        ...activity,
+        library: canRead ? await homeLibrary(deps.db, user.id) : null,
+      } satisfies HomeOverviewResponse);
+    }
     const body: MeOverviewResponse = {
+      ...activity,
       submissions: (await listSubmissionsByUser(deps.db, user.id, ME_LIMIT)),
       documents: (await listDocumentsByUploader(deps.db, user.id, ME_LIMIT, model)),
-      askRecords: (await listAskRecordsByUser(deps.db, user.id, ME_LIMIT)),
       // 阶段 6：挂在我投稿上的待办。严格 `owner_id = 我`，含 open 与 dismissed
       // （首页要能显示"这条我忽略过了"，否则用户会以为没点成功）。上限同 ME_LIMIT。
       patrolTasks: (await listTasksByOwner(deps.db, user.id, ME_LIMIT)),
-      // O14：首页「今日工作台」。后两项跟着权限点走 —— 没有权限时 repo 不查、
-      // 返回 null，界面如实说明"无权查看"，不用 0 冒充"没有待办"。
-      pending: (await pendingForUser(deps.db, user.id, {
-        canSubmitKnowledge: hasPermission(user.role, 'knowledge.submit'),
-        canUpload: hasPermission(user.role, 'material.upload'),
-      })),
-      knowledge: hasPermission(user.role, 'knowledge.read')
+      knowledge: canRead
         ? (await knowledgeSummary(deps.db, model))
         : null,
     };
@@ -1444,12 +1450,27 @@ export async function createApp(deps: AppDeps): Promise<Hono<Env>> {
     return c.json({ items: (await resolveAskScopeDocuments(deps.db, c.get('user'), ids)) });
   });
 
+  function streamResearch(c: Context<Env>, execute: () => Promise<AskResponse>) {
+    return streamSSE(c, async stream => {
+      try {
+        const response = await execute();
+        const type = response.delivery.status === 'verified' ? 'verified_final' : response.delivery.status;
+        if (!stream.aborted && !stream.closed) await stream.writeSSE({ event: type, data: JSON.stringify({ type, response }) });
+      } catch (error) {
+        const detail = describe(error);
+        if (!stream.aborted && !stream.closed) await stream.writeSSE({
+          event: 'failed', data: JSON.stringify({ type: 'failed', error: { error: { ...detail, requestId: c.get('requestId') } } }),
+        });
+      }
+    });
+  }
+
   app.post('/api/v1/ask', async (c) => {
     const { question, history, documentScope, conversationId, clientRequestId,ragConsent } = await readAskBody(c);
     if (conversationId !== undefined) {
       const user = c.get('user')!;
       const { run } = (await admitRun(deps.db, user, conversationId, clientRequestId!, question, documentScope,ragConsent));
-      return c.json((await researchRuntime(deps)).execute(user.id, run.id));
+      return c.json(await (await researchRuntime(deps)).execute(user.id, run.id));
     }
     const askedAt = new Date().toISOString();
 
@@ -1488,19 +1509,7 @@ export async function createApp(deps: AppDeps): Promise<Hono<Env>> {
     if (conversationId !== undefined) {
       const user = c.get('user')!;
       const { run } = (await admitRun(deps.db, user, conversationId, clientRequestId!, question, documentScope,ragConsent));
-      const completion = ((await researchRuntime(deps)).execute(user.id, run.id));
-      return streamSSE(c, async (stream) => {
-        // Disconnect only releases the subscription. Explicit cancel has its own endpoint.
-        try {
-          const response = await completion;
-          if (!stream.aborted && !stream.closed) await stream.writeSSE({ event: 'partial', data: JSON.stringify({type:'partial',response}) });
-        } catch (error) {
-          if (!stream.aborted && !stream.closed) {
-            const d = describe(error);
-            await stream.writeSSE({ event:'failed',data:JSON.stringify({type:'failed',error:{error:{...d,requestId:c.get('requestId')}}}) });
-          }
-        }
-      });
+      return streamResearch(c, async () => (await researchRuntime(deps)).execute(user.id, run.id));
     }
 
     const thread=c.req.header('X-KnowPilot-Analysis-Thread');
@@ -1661,10 +1670,7 @@ export async function createApp(deps: AppDeps): Promise<Hono<Env>> {
     if ((await deps.db.prepare('SELECT id FROM research_runs WHERE id=? AND owner_id=?').get(taskId,user.id))) {
       const raw=await readJsonObject(c);
       if(raw['consentConfirmed']!==true)throw new AppError('invalid_argument','继续前须确认云端处理。');
-      return streamSSE(c,async stream=>{
-        const response=await (await researchRuntime(deps)).execute(user.id,taskId,true);
-        if(!stream.aborted&&!stream.closed)await stream.writeSSE({event:'partial',data:JSON.stringify({type:'partial',response})});
-      });
+      return streamResearch(c, async () => (await researchRuntime(deps)).execute(user.id, taskId, true));
     }
     const attemptId = randomUUID();
     const claimed = (await claimResume(deps.db, {
@@ -1822,7 +1828,7 @@ export async function createApp(deps: AppDeps): Promise<Hono<Env>> {
     const query = c.req.query('q')?.trim() ?? '';
     if (query.length > 160) throw new AppError('invalid_argument', '查找词不能超过 160 字。');
     const offset = parseRetrievalNumber(c.req.query('offset'), 0, 0, 100_000);
-    return c.json((await listResearchNotes(deps.db, owner.id, query, 40, offset)));
+    return c.json((await listResearchNotes(deps.db, owner, query, 40, offset)));
   });
 
   app.post('/api/v1/research-notes', async (c) => {
@@ -4024,7 +4030,7 @@ export async function createApp(deps: AppDeps): Promise<Hono<Env>> {
       };
 
       (await assertKnowledgeDraftReady(deps.db, entry));
-      const admitted = await admitEntry(deps.db, deps.config, {
+      await admitEntry(deps.db, deps.config, {
         entry,
         actor: { id: user.id },
         note,

@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
 import { EvidenceViewer, useEvidenceViewer } from '../../src/components/evidence/EvidenceViewer.tsx';
 import type { EvidenceReaderSources } from '../../src/components/evidence/evidence-reader.ts';
 import { cases } from './pdf-preview-cases.mjs';
@@ -36,4 +37,4 @@ function Fixture() {
   </main>;
 }
 
-createRoot(document.querySelector('#fixture-root')!).render(<Fixture />);
+createRoot(document.querySelector('#fixture-root')!).render(<MemoryRouter><Fixture /></MemoryRouter>);

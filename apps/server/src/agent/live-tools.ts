@@ -16,7 +16,7 @@
  *   存在性全部由服务端填。所以台账类引用**不可能**被编造：
  *   模型能犯的错只剩"引一个没发过的编号"，那是纯字符串比对就能拦住的。
  */
-import { StringEnum, Type, type Static } from './tool-schema.ts';
+import { StringEnum, Type } from './tool-schema.ts';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 import {
   ASSET_CHECK_LABELS,
@@ -198,9 +198,6 @@ const DatasetParams = Type.Object({
   ...PageParams,
 });
 
-export type SubmissionsArgs = Static<typeof SubmissionsParams>;
-export type DatasetArgs = Static<typeof DatasetParams>;
-
 /** 台账里的一条记录 → 引用卡片上逐行显示的结论字段。 */
 /** 数据集的一条登记记录 + 此刻的核对结论 → 结论字段。 */
 export function assetFields(asset: CodeAsset, probe: AssetProbe): CitationField[] {
@@ -254,7 +251,7 @@ export interface LiveToolDeps {
  *   所以过滤必须跟着工具走到最里面，而不是停在 HTTP 层。
  */
 export interface SubmissionsToolDeps extends LiveToolDeps {
-  scope: RowScope;
+  scope: RowScope | (() => RowScope);
 }
 
 /**
@@ -287,7 +284,7 @@ export function createSubmissionsTool(
         ...(params.record_id === undefined ? {} : { recordId: params.record_id }),
         ...(params.year === undefined ? {} : { year: params.year }),
         ...linkedPerson(params),
-      }, { submission: deps.scope }, queryTime));
+      }, { submission: typeof deps.scope === 'function' ? deps.scope() : deps.scope }, queryTime));
 
       if (matched === 0) {
         return {

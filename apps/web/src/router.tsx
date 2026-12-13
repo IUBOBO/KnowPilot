@@ -1,5 +1,4 @@
-import {SmartWorkspace} from './pages/SmartWorkspace.tsx';
-import {KnowledgeStudio} from './pages/KnowledgeStudio.tsx';
+import { LoginPage } from './pages/LoginPage.tsx';
 import {LegacyKnowledgeRoute} from './components/LegacyKnowledgeRoute.tsx';
 /**
  * 路由表。
@@ -16,14 +15,15 @@ import {LegacyKnowledgeRoute} from './components/LegacyKnowledgeRoute.tsx';
  *     无权限时显示 403 页，而不是把人静默弹回首页。
  */
 import { lazy, Suspense } from 'react';
-import { createBrowserRouter, Navigate } from 'react-router-dom';
+import { createBrowserRouter, Link, Navigate } from 'react-router-dom';
 import { ADMIN_ENTRY_PERMISSIONS, RequireAnyPermission, RequireAuth, RequirePermission } from './auth.tsx';
-import { Layout } from './Layout.tsx';
-import { DocumentUploads } from './components/DocumentUploads.tsx';
-import {KnowledgeLibrary} from './pages/KnowledgeLibrary.tsx';
-import {KnowledgeProcessing} from './pages/KnowledgeProcessing.tsx';
-import {WorkspaceSettings} from './pages/WorkspaceSettings.tsx';
-import {QqSettings} from './pages/QqSettings.tsx';
+const Layout = lazy(() => import('./Layout.tsx').then((m) => ({ default: m.Layout })));
+const SmartWorkspace = lazy(() => import('./pages/SmartWorkspace.tsx').then((m) => ({ default: m.SmartWorkspace })));
+const KnowledgeStudio = lazy(() => import('./pages/KnowledgeStudio.tsx').then((m) => ({ default: m.KnowledgeStudio })));
+const KnowledgeLibrary = lazy(() => import('./pages/KnowledgeLibrary.tsx').then((m) => ({ default: m.KnowledgeLibrary })));
+const KnowledgeProcessing = lazy(() => import('./pages/KnowledgeProcessing.tsx').then((m) => ({ default: m.KnowledgeProcessing })));
+const WorkspaceSettings = lazy(() => import('./pages/WorkspaceSettings.tsx').then((m) => ({ default: m.WorkspaceSettings })));
+const QqSettings = lazy(() => import('./pages/QqSettings.tsx').then((m) => ({ default: m.QqSettings })));
 const AdminFeedbackPage = lazy(() => import('./pages/AdminFeedbackPage.tsx').then((m) => ({ default: m.AdminFeedbackPage })));
 const AdminHomePage = lazy(() => import('./pages/AdminHomePage.tsx').then((m) => ({ default: m.AdminHomePage })));
 const AdminTracePage = lazy(() => import('./pages/AdminTracePage.tsx').then((m) => ({ default: m.AdminTracePage })));
@@ -43,7 +43,6 @@ const SearchPage = lazy(() => import('./pages/SearchPage.tsx').then((m) => ({ de
 const HomePage = lazy(() => import('./pages/HomePage.tsx').then((m) => ({ default: m.HomePage })));
 const JournalsPage = lazy(() => import('./pages/JournalsPage.tsx').then((m) => ({ default: m.JournalsPage })));
 const ResearchNotesPage = lazy(() => import('./pages/ResearchNotesPage.tsx').then((m) => ({ default: m.ResearchNotesPage })));
-const LoginPage = lazy(() => import('./pages/LoginPage.tsx').then((m) => ({ default: m.LoginPage })));
 const OrganizePage = lazy(() => import('./pages/OrganizePage.tsx').then((m) => ({ default: m.OrganizePage })));
 const AdminUsagePage = lazy(() => import('./pages/AdminUsagePage.tsx').then((m) => ({ default: m.AdminUsagePage })));
 const PatrolPage = lazy(() => import('./pages/PatrolPage.tsx').then((m) => ({ default: m.PatrolPage })));
@@ -58,12 +57,12 @@ const UsersPage = lazy(() => import('./pages/UsersPage.tsx').then((m) => ({ defa
 const ConfigPage = lazy(() => import('./pages/ConfigPage.tsx').then((m) => ({ default: m.ConfigPage })));
 
 export const router = createBrowserRouter([
-  { path: '/login', element: <Suspense fallback={<p role="status">正在加载登录页…</p>}><LoginPage /></Suspense> },
+  { path: '/login', element: <LoginPage /> },
   {
     path: '/',
     element: (
       <RequireAuth>
-        <DocumentUploads><Layout /></DocumentUploads>
+        <Suspense fallback={<p role="status">正在加载工作区…</p>}><Layout /></Suspense>
       </RequireAuth>
     ),
     children: [
@@ -105,8 +104,8 @@ export const router = createBrowserRouter([
       // 这三条是**旧入口的保底**。它们原先各自是一个页面组件，只是把材料类型锁死，
       // 与 /docs 的差别只有"筛哪一类"；现在材料类型改由 /docs 页内的标签页切换，
       // 所以这里只做重定向 —— 旧书签与别人贴过的链接仍然能用。
-      { path: 'experience', element: <Navigate to="/docs?material=experience" replace /> },
-      { path: 'sop', element: <Navigate to="/docs?material=sop" replace /> },
+      { path: 'experience', element: <LegacyKnowledgeRoute to="/library" params={{kind:'document', material:'experience'}}/> },
+      { path: 'sop', element: <LegacyKnowledgeRoute to="/library" params={{kind:'document', material:'sop'}}/> },
       { path: 'submissions', element: <SubmissionsPage /> },
       // 期刊分区库独立一页：台账回答"我投的稿到哪一步了"（我的动态记录），
       // 这一页回答"这本刊是几区"（公共的静态事实），而且它还要能让用户**补录**。
@@ -146,7 +145,7 @@ export const router = createBrowserRouter([
       // 两条路由共用一个组件：不带 id 是选数据集，带上 id 是对它整理。
       { path: 'datasets/organize', element: <OrganizePage /> },
       { path: 'datasets/organize/:assetId', element: <OrganizePage /> },
-      { path: 'rules', element: <Navigate to="/docs?material=rule" replace /> },
+      { path: 'rules', element: <LegacyKnowledgeRoute to="/library" params={{kind:'document', material:'rule'}}/> },
       // 知识沉淀：用户提交白话、看草案、确认/驳回**自己**的那些。
       // 与 /submissions 同惯例不加路由闸门 —— 进得来不等于看得到，
       // 行级可见在服务端的 SQL 里收口（见 auth/scope.ts 的 knowledgeScope）。
@@ -154,7 +153,7 @@ export const router = createBrowserRouter([
       { path: 'knowledge/notes', element: <ResearchNotesPage /> },
       // 旧占位入口。地址直接敲仍然到得了知识沉淀那一页 ——
       // 阶段 3/4 期间这一条是 <PlaceholderPage>，贴过的链接与书签不该失效。
-      { path: 'capture', element: <Navigate to="/knowledge" replace /> },
+      { path: 'capture', element: <LegacyKnowledgeRoute to="/drafts" params={{tab:'experience'}}/> },
 
       // 管理区。阶段 4C 与阶段 6 已把各个入口逐个换成真页面（概览 / 用户与权限 /
       // 知识审核 / 用量与预算 / 巡检 / 系统配置）；守卫在 4B 就装上了 ——
@@ -234,7 +233,11 @@ export const router = createBrowserRouter([
         ),
       },
 
-      { path: '*', element: <Navigate to="/" replace /> },
+      { path: '*', element: (
+        <section className="card"><h1>页面未找到</h1><p>请检查链接，或返回工作台继续。</p>
+          <Link to="/workbench">返回工作台</Link>
+        </section>
+      ) },
     ],
   },
 ]);

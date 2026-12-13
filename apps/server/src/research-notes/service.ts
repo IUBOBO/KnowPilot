@@ -2,6 +2,7 @@ import {
   AppError, RETRIEVAL_RECORD_TYPES, hasPermission,
   type AuthUser, type DocumentEvidenceLocator, type NoteSource, type RecordEvidenceLocator, type RecordRetrievalHit, type ResearchNote,
 } from '@knowpilot/shared';
+import { linkedResearchInputsCurrent } from '../research/provenance.ts';
 import { rankingFields, rankingRecordId } from '../agent/journal-tool.ts';
 import { getCodeAssetEvidence } from '../code/repo.ts';
 import type { Db } from '../db/index.ts';
@@ -78,16 +79,19 @@ async function readExactRecordSource(db: Db, user: AuthUser, locator: RecordEvid
 
 /** Project only the currently authorized sources of a note fetched for this owner. */
 export async function presentResearchNote(db: Db, user: AuthUser, note: StoredNote): Promise<ResearchNote> {
-  return { ...note, runs: (await Promise.all(note.runs.map(async (run) => {
-    const question = (await readOwnedAskQuestion(db, user.id, run.runId));
+  const runs = await Promise.all(note.runs.map(async (run) => {
+    const question = await linkedResearchInputsCurrent(db, user, run.runId)
+      ? await readOwnedAskQuestion(db, user.id, run.runId) : undefined;
     return {
       runId: run.runId, mode: run.mode,
       ...(question === undefined ? {} : { question }),
       sources: (await Promise.all(run.sources.map(async (source) => question === undefined
-        ? { citationId: source.citationId, status: 'unavailable' }
+        ? { citationId: source.citationId, status: 'unavailable' as const }
         : (await presentNoteSource(db, user, source))))),
     };
-  }))) };
+  }));
+  const withheld = runs.some(run => run.question === undefined);
+  return { ...note, ...(withheld ? { title: "研究笔记来源核对", body: "", tags: [] } : {}), runs };
 }
 
 /** Check ownership and the pinned version again at the moment the reader opens. */

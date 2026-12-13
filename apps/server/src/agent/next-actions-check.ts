@@ -22,7 +22,7 @@ import {
   type ToolCall,
   type TranscriptContext,
 } from '@earendil-works/pi-ai';
-import { readAnswerTable } from '@knowpilot/shared';
+import { readAnswerTable, ROLE_PERMISSIONS } from '@knowpilot/shared';
 import { runAsk } from './ask-run.ts';
 import { createLabModels } from './models.ts';
 import { SUBMIT_ANSWER_TOOL } from './tools.ts';
@@ -286,12 +286,14 @@ async function dynamicLookupCheck(): Promise<void> {
     VALUES ('p', '遥感变化检测专利', '测试乙、测试丙', 'u', ?, ?)`).run(now, now));
   (await db.prepare(`INSERT INTO theses (id, author_name, direction, title, grade, created_at, updated_at)
     VALUES ('t', '测试甲', '遥感变化检测', '遥感实验论文', '不可作为问答来源的成绩', ?, ?)`).run(now, now));
+  const original = ROLE_PERMISSIONS.member;
+  ROLE_PERMISSIONS.member = original.filter(p => p !== 'thesis.read.grade');
   const models = createLabModels();
   installFakeModel(models, (turn, context) => {
     if (turn === 0) return [{ name: PATENTS_TOOL, args: { registrant: '测试甲' } }];
     const transcript = JSON.stringify(context.messages);
     if (turn === 1) {
-      check('专利 tool 按登记人查且不混入申请人', transcript.includes('登记人：测试甲') && !transcript.includes('测试乙、测试丙'));
+      check('专利工具按登记人筛选，单列申请人', transcript.includes('登记人：测试甲') && transcript.includes('申请人：测试乙、测试丙') && !transcript.includes('登记人：测试乙'));
       return [{ name: 'follow_up_on_evidence', args: {
         follow_ups: [{ evidence_id: 'E1', focus: '测试甲 大论文', kind: 'record' }],
       } }];
@@ -321,6 +323,7 @@ async function dynamicLookupCheck(): Promise<void> {
       res.answer.citations.some((c) => c.sourceType === 'record' && c.recordType === 'M-PATENT') &&
       res.answer.citations.some((c) => c.sourceType === 'record' && c.recordType === 'M-THESIS'));
   } finally {
+    ROLE_PERMISSIONS.member = original;
     (await db.close());
   }
 }

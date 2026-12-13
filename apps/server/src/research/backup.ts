@@ -5,11 +5,10 @@ import {
   mkdir,
   readdir,
   readFile,
-  stat,
   writeFile,
 } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import lockfile from "proper-lockfile";
 import {acquireWriter} from './writer-lock.ts';

@@ -1,17 +1,18 @@
+import { readKnowledgeJobs } from './job-status.ts';
 import {chatRoutes} from '../chat/routes.ts';
 import {previewDocumentChunks,confirmDocumentChunks,cancelDocumentChunks} from '../documents/chunk-preview.ts';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { Value } from 'typebox/value';
-import { AppError,KnowledgeAnswerSchema,ReadKnowledgeSourceSchema,ConfirmKnowledgeGenerationSchema,negotiatePlatformProtocol,type AuthUser,type KnowledgeSourceSummary,type ListKnowledgeSourcesResponse } from '@knowpilot/shared';
+import { AppError,ReadKnowledgeSourceSchema,ConfirmKnowledgeGenerationSchema,negotiatePlatformProtocol,type AuthUser } from '@knowpilot/shared';
 import type {MutableModels} from '@earendil-works/pi-ai';
 import {getProposal,listProposals,saveProposal,transitionProposal} from './proposals.ts';
 import {previewKnowledgeModel,confirmKnowledgeModel} from './model-workflow.ts';
-import {stageSourceVersion} from '../indexing/sources.ts';
 import {embeddingModelKey} from '../config.ts';
 import {answerKnowledge} from './faq.ts';
 import {previewFaqImport,commitFaqImport} from './faq-import.ts';
 import {createDirectory,moveSourceDirectory} from './directories.ts';
+import {listKnowledgeSources} from './source-list.ts';
 import {readDocumentOriginal} from '../documents/original.ts';
 import {documentPreviewPdf} from '../documents/office-preview.ts';
 import {createHash,randomUUID} from 'node:crypto';
@@ -40,22 +41,7 @@ export function knowledgeRoutes(db:Db,config:AppConfig,models:MutableModels):Hon
     pg();await next();
   });
   if(db instanceof PgDatabase)app.route('/chat',chatRoutes(db,config));
-  app.get('/sources',async c=>{
-    const kind=c.req.query('kind'),status=c.req.query('state');
-    if(kind&&!['document','wiki','faq','record'].includes(kind)||status&&!['draft','published','withdrawn'].includes(status))throw new AppError('invalid_argument','来源筛选无效。');
-    const rawLimit=Number(c.req.query('limit')??200),rawOffset=Number(c.req.query('offset')??0);
-    if(!Number.isInteger(rawLimit)||rawLimit<1||rawLimit>500||!Number.isInteger(rawOffset)||rawOffset<0)throw new AppError('invalid_argument','分页参数无效。');
-    const params=[kind??null,status??null];
-    const filter=`($1::text IS NULL OR s.kind=$1) AND ($2::text IS NULL OR s.state=$2) AND s.state<>'deleted'`;
-    const total=(await pg().postgres.query<{n:number}>(`SELECT count(*)::integer AS n FROM platform_sources s WHERE ${filter}`,params))[0]!.n;
-    const sources=await pg().postgres.query<KnowledgeSourceSummary & Record<string,unknown>>(`SELECT s.id,s.workspace_id AS "workspaceId",s.kind,s.title,s.current_revision::text AS revision,s.state,s.visibility,
-      s.pending_revision::text AS "pendingRevision",CASE WHEN pending.status='failed' THEN 'failed' WHEN s.pending_generation IS NOT NULL THEN 'pending'
-      WHEN s.active_generation IS NULL THEN 'unindexed' WHEN jsonb_array_length(active.diagnostics)>0 THEN 'partial' ELSE 'ready' END AS "indexState",
-      knowpilot.source_is_grounded(s.id,s.current_revision) AS grounded,knowpilot.can_edit_source(s.id) AS "canEdit",s.updated_at AS "updatedAt",s.directory_id AS "directoryId",s.organization_revision AS "organizationRevision",s.owner_id AS "ownerId"
-      FROM platform_sources s LEFT JOIN index_outbox active ON active.generation=s.active_generation LEFT JOIN index_outbox pending ON pending.generation=s.pending_generation
-      WHERE ${filter} ORDER BY s.updated_at DESC,s.id LIMIT $3 OFFSET $4`,[...params,rawLimit,rawOffset]);
-    return c.json({version:2,sources,total} satisfies ListKnowledgeSourcesResponse);
-  });
+  app.get('/sources',async c=>c.json(await listKnowledgeSources(pg(),c.req.query())));
   app.get('/sources/:id',async c=>{
     const id=c.req.param('id'),revision=c.req.query('revision');
     if(!idPattern.test(id)||revision&&!/^[1-9]\d{0,9}(?![\s\S])/.test(revision))throw new AppError('invalid_argument','来源编号或版本无效。');
@@ -150,9 +136,20 @@ export function knowledgeRoutes(db:Db,config:AppConfig,models:MutableModels):Hon
   app.post('/chunk-previews/:id/confirm',async c=>{const body=object(await knowledgeJson(c));if(body['confirmed']!==true)throw new AppError('invalid_argument','请确认按预览重建分块。');return c.json(await confirmDocumentChunks(pg(),config,c.req.param('id')),202);});
   app.post('/chunk-previews/:id/cancel',async c=>c.json(await cancelDocumentChunks(pg(),c.req.param('id'))));
   app.get('/knowledge-jobs',async c=>{
-    const jobs=await pg().postgres.query<{result:unknown}>(`SELECT id,kind,status,progress,result,error_code AS "errorCode",cancel_requested AS "cancelRequested",created_at AS "createdAt",updated_at AS "updatedAt" FROM platform_jobs WHERE kind IN ('wiki','faq','answer') ORDER BY created_at DESC LIMIT 100`);
-    for(const job of jobs){if(Value.Check(KnowledgeAnswerSchema,job.result)){try{for(const citation of job.result.citations)await readSourceRef(pg(),citation.source);}catch{job.result={version:2,mode:'evidence_only',text:'该回答的来源已变化或不可访问，请重新检索。',citations:[],diagnostics:['source_changed']};}}}
-    return c.json({version:2,jobs});
+    if(c.req.query('view')==='active-count'){
+      const [row]=await pg().postgres.query<{activeCount:number}>(`SELECT count(*)::int AS "activeCount" FROM platform_jobs
+        WHERE kind IN ('wiki','faq','answer') AND status IN ('queued','running')`);
+      return c.json({version:2,activeCount:row!.activeCount});
+    }
+    const summary=c.req.query('view')==='summary';
+    return c.json({version:2,jobs:await readKnowledgeJobs(pg(),{summary})});
+  });
+  app.get('/knowledge-jobs/:id',async c=>{
+    const id=c.req.param('id');
+    if(!idPattern.test(id))throw new AppError('invalid_argument','任务 ID 无效。');
+    const [job]=await readKnowledgeJobs(pg(),{id,summary:c.req.query('view')==='summary'});
+    if(!job)throw new AppError('not_found','任务不存在或当前账号无权查看。');
+    return c.json({version:2,job});
   });
   app.post('/knowledge-jobs/:id/cancel',async c=>{
     await pg().postgres.query(`UPDATE model_consents SET revoked_at=now() WHERE id IN (SELECT consent_id FROM platform_jobs WHERE id=$1)`,[c.req.param('id')]);

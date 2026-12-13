@@ -101,7 +101,7 @@ assert.equal((await db.prepare('SELECT count(*) n FROM doc_chunks_fts WHERE doc_
 assert.equal((await postfile('x','bad.exe',id)).status,400);assert.equal((await ((read()))).materials[0]?.available,true);
 assert.equal((await postfile('broken','损坏.pdf',id)).status,200);
 assert.equal((await call('GET',path+'/file','student')).status,404);
-while(runPrivateMaterialJob(db,cfg)) {/* drain synthetic files */}
+while(await runPrivateMaterialJob(db,cfg)) {/* drain synthetic files */}
 entry=read(); const broken=(await (entry)).materials.find(m=>m.name==='损坏.pdf')!;
 assert.equal(broken.status,'failed');assert(broken.available);
 assert.equal((await postfile('race-file','撤回中.txt')).status,200);
@@ -116,7 +116,7 @@ assert.equal((await call('GET',url()+'/materials/'+broken.id+'/file','student'))
 // Synthetic, one blank page with standard PDF encryption, generated with pypdf.
 const encrypted=Buffer.from('JVBERi0xLjMKJeLjz9MKMSAwIG9iago8PAovUHJvZHVjZXIgPDg4ODc5ZWEyNDU+Cj4+CmVuZG9iagoyIDAgb2JqCjw8Ci9UeXBlIC9QYWdlcwovQ291bnQgMQovS2lkcyBbIDQgMCBSIF0KPj4KZW5kb2JqCjMgMCBvYmoKPDwKL1R5cGUgL0NhdGFsb2cKL1BhZ2VzIDIgMCBSCj4+CmVuZG9iago0IDAgb2JqCjw8Ci9UeXBlIC9QYWdlCi9SZXNvdXJjZXMgPDwKPj4KL01lZGlhQm94IFsgMC4wIDAuMCAxMCAxMCBdCi9QYXJlbnQgMiAwIFIKPj4KZW5kb2JqCjUgMCBvYmoKPDwKL1YgMgovUiAzCi9MZW5ndGggMTI4Ci9QIDQyOTQ5NjcyOTIKL0ZpbHRlciAvU3RhbmRhcmQKL08gPGU1YmZkOGE0MmNiMTg2YzdkMjZhMjkwYmZiMjU2NTNlMTdjY2JiZGIxZjgzZmYzNjc5YWJiOTFkMGM2N2VkOWI+Ci9VIDxjYmE0Mzc2NzA2OWNjZjE3YzZhMjZmMzBhZWUzMzNmYjI4YmY0ZTVlNGU3NThhNDE2NDAwNGU1NmZmZmEwMTA4Pgo+PgplbmRvYmoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDE1IDAwMDAwIG4gCjAwMDAwMDAwNTkgMDAwMDAgbiAKMDAwMDAwMDExOCAwMDAwMCBuIAowMDAwMDAwMTY3IDAwMDAwIG4gCjAwMDAwMDAyNTkgMDAwMDAgbiAKdHJhaWxlcgo8PAovU2l6ZSA2Ci9Sb290IDMgMCBSCi9JbmZvIDEgMCBSCi9JRCBbIDwzNDM1MzYzNDY2NjI2NTM1Mzg2NjM5MzU2NTM0NjMzNTYyNjQ2MjYxMzczMzMzMzczMTY1NjQ2NjMyMzU2NjMyPiA8MzQzNTM2MzQ2NjYyNjUzNTM4NjYzOTM1NjUzNDYzMzU2MjY0NjI2MTM3MzMzMzM3MzE2NTY0NjYzMjM1NjYzMj4gXQovRW5jcnlwdCA1IDAgUgo+PgpzdGFydHhyZWYKNDc0CiUlRU9GCg==','base64');
 assert.equal((await postfile(encrypted,'加密样本.pdf')).status,200);
-runPrivateMaterialJob(db,cfg);
+await runPrivateMaterialJob(db,cfg);
 const protectedFile=(await ((read()))).materials.find(m=>m.name==='加密样本.pdf')!;
 assert.equal(protectedFile.status,'failed');
 assert.match(protectedFile.error??'',/加密/);

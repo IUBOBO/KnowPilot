@@ -15,7 +15,6 @@ import type { AskRecord, RunUsage } from '@knowpilot/shared';
 import { listAskRecords } from '../agent/records.ts';
 import { OPERATOR_SCOPE } from '../auth/scope.ts';
 import { loadConfig } from '../config.ts';
-import { openDb } from '../db/index.ts';
 import { listUsageByRun, sumUsageTotal, type UsageRunTotals } from './repo.ts';
 
 const DEFAULT_LIMIT = 10;

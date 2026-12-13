@@ -86,20 +86,3 @@ export function evaluateCoverage(
     ratio,
   };
 }
-
-export function coverageLabel(state: CoverageState): string {
-  switch (state) {
-    case 'sufficient':
-      return '子目标已覆盖';
-    case 'partial':
-      return '部分子目标缺证据';
-    case 'not_found':
-      return '没有找到候选证据';
-    case 'blocked':
-      return '预算/权限阻塞';
-    case 'irrelevant':
-      return '候选与问题无关';
-    case 'conflicting':
-      return '来源相互矛盾';
-  }
-}

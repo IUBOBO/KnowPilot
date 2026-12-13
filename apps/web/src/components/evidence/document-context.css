@@ -1,1 +1,19 @@
-.document-reading-context{margin:16px 0}.context-caption{color:var(--ink-3);font-size:12px;line-height:1.7;margin:0 0 14px}.document-context-paragraph{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.95;margin:0 0 17px}.document-context-paragraph mark,.source-full-text mark{background:var(--mark-bg);color:var(--mark-ink);border-radius:2px;padding:1px 0;box-decoration-break:clone}.document-context-paragraph.cited-paragraph{border-left:2px solid var(--line-strong);padding-left:10px}.source-full-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.95;font-size:14px}.source-reading-actions{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}.source-reading-note{font-size:12px!important;color:var(--ink-3);line-height:1.8}
+.document-reading-context { margin:16px 0; }
+.context-caption,.source-reading-note { margin:0 0 14px; color:var(--ink-3); font-size:.8125rem; line-height:1.7; }
+.document-context-paragraph,.source-full-text {
+  max-inline-size:var(--reading-measure);
+  margin:0 0 1em;
+  font-size:var(--reading-size);
+  line-height:var(--reading-leading);
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+}
+.document-context-paragraph mark,.source-full-text mark,.source-markdown mark {
+  padding:1px 0;
+  color:var(--mark-ink);
+  background:var(--mark-bg);
+  border-bottom:2px solid var(--citation-line);
+  border-radius:2px;
+  box-decoration-break:clone;
+}
+.document-context-paragraph.cited-paragraph { border-inline-start:2px solid var(--citation-line); padding-inline-start:10px; }

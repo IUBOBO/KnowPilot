@@ -4,7 +4,7 @@ import {
   type AuthUser, type CitationField, type Patent, type PatentFilter, type Person, type PersonStatus,
   type RecordType, type Submission, type SubmissionStatus, type Thesis,
 } from '@knowpilot/shared';
-import { submissionScope, type RowScope } from '../auth/scope.ts';
+import { canReadPatents, canReadSubmissions, submissionScope, type RowScope } from '../auth/scope.ts';
 import type { Db } from '../db/index.ts';
 import { getPatentFor, listPatentPage, type PatentScope } from '../patents/repo.ts';
 import { getPerson, listPeople } from '../people/repo.ts';
@@ -76,6 +76,7 @@ export async function queryLedger(db: Db, query: LedgerQuery, viewer: LedgerView
   const linked = { ...(personId === undefined ? {} : { personId }), ...(groupId === undefined ? {} : { groupId }) };
 
   if (query.type === 'M-SUBMIT') {
+    if (viewer.user && !canReadSubmissions(viewer.user.role)) return one(null);
     const scope = viewer.submission ?? submissionScope(viewer.user ?? null);
     if (recordId !== undefined) {
       const found = (await getSubmissionFor(db, recordId, scope));
@@ -103,7 +104,7 @@ export async function queryLedger(db: Db, query: LedgerQuery, viewer: LedgerView
 
   if (query.type === 'M-PATENT') {
     const scope = patentView(user);
-    if (!scope.canReadAll && !hasPermission(user.role, 'patent.read.own')) return one(null);
+    if (!canReadPatents(user.role)) return one(null);
     if (recordId !== undefined) {
       const found = (await getPatentFor(db, recordId, scope));
       return one(found === null ? null : patentEvidence(found, queryTime));

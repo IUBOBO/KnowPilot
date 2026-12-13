@@ -90,6 +90,7 @@ export interface TaskCheckpointData {
   rewriteRounds: number;
   rewriteEvents: readonly RewriteEvent[];
   cumulative: {
+    elapsedMs?: number;
     queryCalls: number;
     toolCalls: number;
     tokens: number;

@@ -38,12 +38,12 @@ function originalPath(cfg: AppConfig, source: string | null): string | null {
   const unsafe = () => conflict('原件路径不属于知识库上传目录，无法安全删除。');
   // Both supported upload formats (hash and staged UUID) store originals directly in uploadDir.
   if (relative(root, dirname(path)) !== '' || /[:]/u.test(relative(root, path))) throw unsafe();
-  const real = actualPath(path);
-  const protectedDirs = [cfg.dataRoot, join(cfg.repoRoot, 'data/datasets'), join(cfg.repoRoot, 'data/ledger-imports')];
-  if (relative(actualPath(root), dirname(real)) !== '' || protectedDirs.some((dir) => isInside(actualPath(dir), real))) throw unsafe();
   const stat = lstatSync(path, { throwIfNoEntry: false });
   if (!stat) return null;
   if (!stat.isFile() || stat.isSymbolicLink()) throw unsafe();
+  const real = actualPath(path);
+  const protectedDirs = [cfg.dataRoot, join(cfg.repoRoot, 'data/datasets'), join(cfg.repoRoot, 'data/ledger-imports')];
+  if (relative(actualPath(root), dirname(real)) !== '' || protectedDirs.some((dir) => isInside(actualPath(dir), real))) throw unsafe();
   return real;
 }
 

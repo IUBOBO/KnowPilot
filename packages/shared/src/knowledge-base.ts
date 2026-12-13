@@ -14,3 +14,11 @@ export type KnowledgeSourceSummary=Static<typeof KnowledgeSourceSummarySchema>;
 export const ReadKnowledgeSourceSchema=Type.Object({version:Type.Literal(2),source:SourceRefV2Schema,history:Type.Optional(Type.Boolean())},{additionalProperties:false});
 export const ListKnowledgeSourcesResponseSchema=Type.Object({version:Type.Literal(2),sources:Type.Array(KnowledgeSourceSummarySchema),total:Type.Integer({minimum:0})},{additionalProperties:false});
 export type ListKnowledgeSourcesResponse=Static<typeof ListKnowledgeSourcesResponseSchema>;
+
+const Count = Type.Integer({minimum:0});
+export const KnowledgeSourcePageSchema = Type.Object({
+  ...ListKnowledgeSourcesResponseSchema.properties,
+  page:Type.Integer({minimum:1}),
+  counts:Type.Object({all:Count, document:Count, wiki:Count, faq:Count, record:Count}, {additionalProperties:false}),
+}, {additionalProperties:false});
+export type KnowledgeSourcePage = Static<typeof KnowledgeSourcePageSchema>;

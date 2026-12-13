@@ -10,7 +10,8 @@ import {
   type TraceRecordEvidence,
   type TraceRetrievalHit,
 } from '@knowpilot/shared';
-import { submissionScope } from '../auth/scope.ts';
+import { linkedResearchInputsCurrent } from '../research/provenance.ts';
+import { canReadSubmissions, canReadPatents, submissionScope } from '../auth/scope.ts';
 import { getCodeAsset } from '../code/repo.ts';
 import type { Db } from '../db/index.ts';
 import { getPatentFor } from '../patents/repo.ts';
@@ -70,6 +71,8 @@ export async function withAskRecordSources(db: Db, items: readonly AskRecord[], 
   const titles = new Map<string, string | undefined>();
   return (await Promise.all(items.map(async (item) => {
     const trace = traces.get(item.runId);
+    if (!await linkedResearchInputsCurrent(db, viewer, item.runId))
+      return { ...item, warnings: [], answerPreview: null, sources: [], otherSources: [] };
     const answerPreview = previews.get(item.runId) ?? null;
     if (trace === undefined) return { ...item, answerPreview, sources: null, otherSources: [] };
     const cited = new Map<string, AskRecordSource>();
@@ -119,10 +122,10 @@ async function recordTitle(db: Db, viewer: AuthUser, type: RecordType, id: strin
       if (hasPermission(role, 'people.read')) return (await getPerson(db, id, { userId, canReadSensitive: false, canManage: false }))?.name;
       break;
     case 'M-SUBMIT':
-      if (hasPermission(role, 'submission.read.all')) return (await getSubmissionFor(db, id, submissionScope(viewer)))?.title;
+      if (canReadSubmissions(role)) return (await getSubmissionFor(db, id, submissionScope(viewer)))?.title;
       break;
     case 'M-PATENT':
-      if (hasPermission(role, 'patent.read.all')) return (await getPatentFor(db, id, { userId, canReadAll: true }))?.name;
+      if (canReadPatents(role)) return (await getPatentFor(db, id, { userId, canReadAll: hasPermission(role, 'patent.read.all') }))?.name;
       break;
     case 'M-CODE':
       if (hasPermission(role, 'code.read')) return (await getCodeAsset(db, id))?.name;

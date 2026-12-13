@@ -3,7 +3,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {freemem,cpus,totalmem} from 'node:os';
 import {join,resolve} from 'node:path';
 import {performance} from 'node:perf_hooks';
-import {canonicalDocumentText,type DocumentIR,type RagIntent,type RagDiagnostics,type SourceRefV2} from '@knowpilot/shared';
+import type {DocumentIR,RagIntent,RagDiagnostics,SourceRefV2} from '@knowpilot/shared';
 import {isolatedRagEnvironment} from './fixtures/rag/isolated.ts';
 import {applyPlatformUpgrades} from '../apps/server/src/db/platform-upgrades.ts';
 import {parseCanonicalDocument} from '../apps/server/src/documents/parser/index.ts';

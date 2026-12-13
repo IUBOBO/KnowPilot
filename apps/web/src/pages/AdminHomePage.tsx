@@ -35,10 +35,10 @@ import { OUTCOME_LABELS, outcomeTone } from '../outcome.ts';
 export function AdminHomePage() {
   return (
     <>
-      <PageTitle icon="admin">管理概览</PageTitle>
-      {/* 原导语在解释"为什么看不到的块显示成锁而不是空" —— 那是实现说明。
-          真发生的时候，`LockedCard` 自己会点名缺哪个权限点，比这里预解释一遍有用。 */}
-      <p className="lead">系统账号、知识库索引与近期问答运行总览。</p>
+      <header className="kp-page-heading"><div>
+        <PageTitle icon="admin">管理概览</PageTitle>
+        <p>系统账号、知识库索引与近期问答运行总览。</p>
+      </div></header>
 
       <AttentionQueue />
       <AdminStats />
@@ -205,7 +205,7 @@ function UsersCard({ stats }: { stats: AdminUserStats | null }) {
             </div>
             <div className="stat-cell">
               <div className="stat-label">禁用</div>
-              <div className="stat-value" style={stats.disabled > 0 ? undefined : { color: 'var(--ink-4)' }}>
+              <div className={stats.disabled > 0 ? 'stat-value' : 'stat-value is-muted'}>
                 {stats.disabled}
                 <span className="stat-unit">个</span>
               </div>

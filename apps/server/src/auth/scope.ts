@@ -15,7 +15,7 @@
  *   所有登录用户可见。这与"不强行把历史数据洗成某个人的"是同一条决定
  *   （见 plan 决定 2）：洗了就是在编造"谁提交的"，而那正是审计最不该出错的地方。
  */
-import { hasPermission, type AuthUser } from '@knowpilot/shared';
+import { hasPermission, type AuthUser, type Role } from '@knowpilot/shared';
 
 export interface RowScope {
   /** 当前用户 id。走到 repo 的调用一定已经过了路由闸门，所以不是 null */
@@ -107,6 +107,14 @@ export const OPERATOR_SCOPE: RowScope = {
   canReadGroup: false,
   groupId: null,
 };
+
+export function canReadSubmissions(role: Role): boolean {
+  return hasPermission(role, 'submission.read.own') || hasPermission(role, 'submission.read.group') || hasPermission(role, 'submission.read.all');
+}
+
+export function canReadPatents(role: Role): boolean {
+  return hasPermission(role, 'patent.read.own') || hasPermission(role, 'patent.read.all');
+}
 
 /** 投稿台账的可见范围。所有登录角色均获 submission.read.all；无身份仍只见公共历史行。 */
 export function submissionScope(user: AuthUser | null): RowScope {

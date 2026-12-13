@@ -9,7 +9,7 @@
  *
  * 测试使用虚构期刊和分区，覆盖与正式导入共用的写入路径。
  */
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isUnverifiedSource, rankingSourceLabel, UNVERIFIED_WEB_LABEL } from '@knowpilot/shared';

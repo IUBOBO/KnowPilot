@@ -120,11 +120,11 @@ async function acquireDocumentLease(db: Db, documentId: string, now: number): Pr
     },
     async renew() {
       const now = Date.now();
-      return (await db.prepare(`UPDATE document_ingest_leases SET expires_at = ?
-        WHERE document_id = ? AND token = ? AND expires_at > ?`).run(now + LEASE_MS, documentId, token, now)).changes === 1;
+      return withWriteTransaction(db, async () => (await db.prepare(`UPDATE document_ingest_leases SET expires_at = ?
+        WHERE document_id = ? AND token = ? AND expires_at > ?`).run(now + LEASE_MS, documentId, token, now)).changes === 1);
     },
     async release() {
-      (await db.prepare('DELETE FROM document_ingest_leases WHERE document_id = ? AND token = ?').run(documentId, token));
+      await withWriteTransaction(db, () => db.prepare('DELETE FROM document_ingest_leases WHERE document_id = ? AND token = ?').run(documentId, token));
     },
   };
 }

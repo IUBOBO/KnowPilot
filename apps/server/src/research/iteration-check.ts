@@ -17,9 +17,9 @@ import { createSession, SESSION_COOKIE } from "../auth/session.ts";
 import { ResearchRuntime, partitionPath } from "./runtime.ts";
 import { admitRun, createTopic, history, runFor, listTopics } from "./repo.ts";
 import { mockResearchModels } from "./check-support.ts";
-import { requestReservation, settleRequest } from "./budget.ts";
-import { remember, editMemory, recall, compactResearch } from "./memory.ts";
-import { currentUser, sourceValid, validEvidence } from "./sources.ts";
+import { settleRequest } from "./budget.ts";
+import { remember, recall, compactResearch } from "./memory.ts";
+import { currentUser, sourceValid } from "./sources.ts";
 import {
   installationLease,
   backupInstallation,

@@ -34,7 +34,7 @@ import { embedTexts } from '../documents/embed.ts';
 import { isRerankModelReady, scorePassages } from '../documents/rerank.ts';
 import { searchDocuments } from '../documents/search.ts';
 import { GC_CASES } from './cases.ts';
-import { seedCorpus, type EvalCorpus } from './corpus.ts';
+import { seedCorpus } from './corpus.ts';
 import { createEvalRunRoot } from './guard.ts';
 import type { EvalReport, GcCase } from './types.ts';
 

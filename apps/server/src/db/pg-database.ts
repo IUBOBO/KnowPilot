@@ -39,7 +39,6 @@ function compileStatement(sql: string): {query:string;names:string[]} {
   }
   return {query:out,names};
 }
-export function postgresParameters(sql:string):string { return compileStatement(sql).query; }
 
 export class PgDatabase {
   readonly dialect = 'postgres' as const;

@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {mkdir,readFile,writeFile,copyFile,rename,stat} from 'node:fs/promises';
+import {mkdir,readFile,writeFile,rename,stat} from 'node:fs/promises';
 import {join,resolve,relative,isAbsolute} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {AppError,validateDocumentIR,type DocumentIR} from '@knowpilot/shared';

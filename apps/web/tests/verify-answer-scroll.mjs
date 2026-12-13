@@ -1,4 +1,5 @@
 import {createServer} from 'node:http';
+import {finished} from 'node:stream/promises';
 import {once} from 'node:events';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
@@ -13,7 +14,7 @@ const prose=Array.from({length:38},(_,i)=>'## 第'+(i+1)+'节\n\n这是一份用
 const response={runId:'scroll-run',question:'长回答滚动检查',answer:{answer:prose,citations:[],evidenceGaps:[],limits:[],confidenceNotes:[],conflicts:[],warnings:[],verification:{status:'not_checked',claims:[],counts:{supported:0,contradicted:0,unverified:0}},usage:{inputTokens:0,outputTokens:0,cacheReadTokens:0,cacheWriteTokens:0,costUsd:0},rounds:1,durationMs:1400},delivery:{status:'verified',stopReason:'completed',evidenceCount:0,contextChars:prose.length,verifiedClaimIds:[],unverifiedClaimIds:[]}};
 const errors=[],checks=[],writes=[];
 const json=(res,data)=>res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(data));
-const api=createServer(async(req,res)=>{for await(const p of req){}const url=new URL(req.url,'http://127.0.0.1:4367'),path=url.pathname;if(req.method!=='GET')writes.push(path);
+const api=createServer(async(req,res)=>{await finished(req.resume(),{cleanup:true});const url=new URL(req.url,'http://127.0.0.1:4367'),path=url.pathname;if(req.method!=='GET')writes.push(path);
   if(path==='/api/v2/workspaces')return json(res,{version:2,legacyWorkspaceId:'scroll-lab',workspaces:[{id:'scroll-lab',name:'合成滚动检查',role:'admin',status:'active',revision:1}]});
   if(path==='/api/v1/auth/me')return json(res,{user:{id:'scroll-admin',username:'scroll-admin',displayName:'合成验收',role:'admin',groupId:null},permissions:permissionsOf('admin')});
   return json(res,{version:2,items:[],jobs:[],topics:[],sources:[],hasMore:false,nextOffset:null});

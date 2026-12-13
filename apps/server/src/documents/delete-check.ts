@@ -73,6 +73,7 @@ export async function verifyDocumentDeletion({ db, config, first, corrupt, call,
       const job = (await claimDocumentIngestJob(db));
       assert(job && job.documentId === doc);
       const stop = async () => assert.equal((await deleteDocument(peer, config, doc)).status, 'stopping');
+      if (stage === 'PROCESSING') await stop();
       const run = withDocumentIngestLease(job.lease, async () => (await ingestDocument(db, config, doc, undefined, {
         lease: job.lease,
         async indexing() {
@@ -82,7 +83,6 @@ export async function verifyDocumentDeletion({ db, config, first, corrupt, call,
         },
         complete() { assert.fail('Late index write'); },
       })));
-      if (stage === 'PROCESSING') (await stop());
       await assert.rejects(run, /失去执行权/);
       assert.equal((await claimDocumentIngestJob(peer)), undefined);
       assert.equal((await call(url(doc) + '/reindex', admin, { method: 'POST' })).status, 409);

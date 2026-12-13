@@ -6,6 +6,12 @@
 .student-workspace li:last-child { border-bottom: 0; }
 .student-workspace li p { margin: .3rem 0; }
 .student-workspace select { max-width: 100%; }
+.student-group-filter { display:flex; align-items:center; gap:8px; max-width:100%; color:var(--ink-3); font-size:.875rem; }
+.student-group-filter select { min-width:0; min-height:40px; color:var(--ink); }
+.student-task-counts { grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin:12px 0; }
+.student-task-counts .stat-cell { padding:8px; }
+.student-task-counts .stat-label { font-size:.8125rem; }
+.student-task-counts .stat-value { margin:0; }
 @media(max-width:600px) {
   .student-workspace .student-overview { display:block; }
   .student-workspace li { display:block; }

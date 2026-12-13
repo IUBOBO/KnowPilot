@@ -121,7 +121,7 @@ test('legacy: only explicit default mapping is used, never the first membership'
 
 test('context: JSON copies and model-like arguments are not trusted contexts', async () => {
   const f = fixture();
-  const context = resolveWorkspaceContext(user, {}, f.store);
+  const context = await resolveWorkspaceContext(user, {}, f.store);
   assert.doesNotThrow(() => assertWorkspaceContext(context));
   assert.throws(() => assertWorkspaceContext(JSON.parse(JSON.stringify(context))), httpError(403));
   assert.throws(() => assertWorkspaceContext({ ...context }), httpError(403));
@@ -130,7 +130,7 @@ test('context: JSON copies and model-like arguments are not trusted contexts', a
 test('revalidation: revocation, role/version change and suspended/archived membership block reuse', async () => {
   const f = fixture();
   const context = await resolveWorkspaceContext(user, { workspaceId: 'group-a' }, f.store);
-  revalidateWorkspaceContext(context, f.store);
+  await revalidateWorkspaceContext(context, f.store);
   for (const change of [
     { revision: 2 }, { role: 'member' as const }, { status: 'suspended' as const },
     { workspaceStatus: 'archived' as const }, { userId: 'other-user' }, { workspaceId: 'group-b' },

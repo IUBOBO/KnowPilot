@@ -146,7 +146,7 @@ r = await scenario((turn) => turn === 0 ? { tool: SUBMIT_ANSWER_TOOL, args: args
 check('错误摘录仍被移除，交付保留未核实状态', () => { assert.equal(r.response?.answer.citations.length, 0); assert.equal(r.response.delivery.status, 'partial'); assert((r.response.answer.quoteChecks?.failed ?? 0) > 0); });
 
 r = await scenario(() => ({ tool: SUBMIT_ANSWER_TOOL, args: args([]) }), { maxTokens: 50 });
-check('Token 到顶不再发起补正，保留原稿并移除无效引用', () => { assert.equal(r.turns, 1); assert.equal(r.f.stopReason, 'tokens'); assert.equal(r.response?.answer.citations.length, 0); });
+check('Token 不足以发送初始上下文，生成与补正均不启动', () => { assert.equal(r.turns, 0); assert.equal(r.f.stopReason, 'tokens'); assert.equal(r.response?.answer.citations.length, 0); });
 
 r = await scenario((turn) => turn === 0 ? { tool: SUBMIT_ANSWER_TOOL, args: args([]) } : { tool: SUBMIT_ANSWER_TOOL, args: { ...args(), answer: '试图覆盖正文' } }, { maxToolCalls: 4 });
 check('修复期间不能用 submit_answer 覆盖正文，错误协议只尝试一次', () => { assert(!r.response?.answer.answer.includes('试图覆盖正文')); assert.equal(r.turns, 2); assert.equal(r.response?.delivery.status, 'partial'); });
@@ -202,7 +202,7 @@ r = await scenario((turn) => {
   if (turn < 8) return { tool: READ_PAPER_TOOL, args: { evidence_id: 'E1', scope: 'full', from: 1 } };
   if (turn === 8) return { tool: RETRIEVE_TOOL, args: { query: '用完证据额度后尝试查询' } };
   return { tool: SUBMIT_ANSWER_TOOL, args: args() };
-}, {}, undefined, false, true);
+}, { maxTokens: 1_000_000 }, undefined, false, true);
 check('预算跳过在 Trace 和 SSE 中明确可见，缺少候选与检索耗时', () => {
   assert.ifError(r.error);
   const call = r.f.toolTrace?.filter((entry) => entry.name === RETRIEVE_TOOL).at(-1);

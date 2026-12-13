@@ -8,7 +8,7 @@ export function mockResearchModels(
   options: {
     hang?: boolean;
     onCall?: (context: unknown) => void;
-    beforePayload?: () => void;
+    beforePayload?: () => void | Promise<void>;
     delay?: number;
     toolCall?: (context: unknown) => Pick<Extract<AssistantMessage['content'][number], {type:'toolCall'}>, 'name' | 'arguments'>;
   } = {},
@@ -56,7 +56,7 @@ export function mockResearchModels(
     queueMicrotask(() => {
       void (async () => {
         try {
-          options.beforePayload?.();
+          await options.beforePayload?.();
           await streamOptions?.onPayload?.(
             { model: model.id, messages: context.messages },
             model,

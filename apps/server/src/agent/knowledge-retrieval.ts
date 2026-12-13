@@ -1,13 +1,12 @@
 import { AppError, type RetrievalHitV2, type SearchMode, type SourceRefV2 } from '@knowpilot/shared';
 import type { AgentToolResult } from '@earendil-works/pi-agent-core';
 import { PgDatabase } from '../db/pg-database.ts';
-import { faqDecision } from '../knowledge/faq.ts';
-import { retrieveUnified, type UnifiedRetrievalOptions } from '../retrieval/unified.ts';
+import { type UnifiedRetrievalOptions } from '../retrieval/unified.ts';
 import { MAX_RETRIEVAL_CONTEXT_CHARS, selectContextWindows } from './context-budget.ts';
 import { renderEvidenceForModel } from './evidence.ts';
 import { readResearchSource } from './knowledge-sources.ts';
 import type { RetrieveArgs, RetrieveDetails, RetrieveToolDeps, ReadPaperArgs } from './tools.ts';
-import {ensureRagRunState,retrieveRagKnowledge,readRagKnowledge} from './rag-knowledge.ts';
+import {searchKnowledgePage,ensureRagRunState,retrieveRagKnowledge,readRagKnowledge} from './rag-knowledge.ts';
 
 async function selectedSources(deps: RetrieveToolDeps, material?: RetrieveArgs['material']) {
   if (!(deps.db instanceof PgDatabase)) throw new Error('Unified research requires PostgreSQL');
@@ -80,16 +79,12 @@ export async function retrieveResearchKnowledge(
     content: [{ type: 'text', text: '本次证据展示预算已用完。请基于已有证据回答，未核实事项列入依据缺口。' }],
     details: { query: params.query, mode, hitCount: 0, searched: false, evidenceIds: [], newEvidenceIds: [] },
   };
-  const faq = await faqDecision(deps.db, params.query, [], bounded);
-  // Research always synthesizes the question; exact FAQ matches remain evidence, not a separate exit.
-  const result = await retrieveUnified(deps.db, deps.config, {
-    version: 2, workspaceId: deps.db.postgres.identity()!.workspaceId, query: params.query,
-    sourceKinds: ['document', 'wiki', 'faq'], requestedStrategy: mode, limit,
-  }, { ...bounded, profile:'legacy',excludedSourceIds: [...(bounded.excludedSourceIds ?? []), ...faq.excludedSourceIds] });
+  const {faq,result,scopeAdvanced,commitPage}=await searchKnowledgePage(deps,params,bounded,rag);
   const fresh = await selectedSources(deps, params.material);
   const hits = result.hits.filter(hit => fresh === undefined || fresh.includes(hit.source.sourceId));
   const rendered = await renderHits(deps, hits, params.query);
-  const notice = [faq.clarification, result.diagnostics.length
+  commitPage();
+  const notice = [rag.pendingSearch?'仍有授权资料未查，用原参数再次检索即可续查。':undefined,faq.clarification, result.diagnostics.length
     ? `检索状态：${result.diagnostics.join('、')}。当前实际策略：${result.actualStrategy ?? '不可用'}。` : undefined]
     .filter(Boolean).join('\n');
   return {
@@ -100,7 +95,7 @@ export async function retrieveResearchKnowledge(
       '综合资料分析后提交答案，引用须从上述原文逐字摘录；没有依据时明确说明。',
     ].filter(Boolean).join('\n\n') }],
     details: { query: params.query, mode: result.actualStrategy === 'structured' ? mode : result.actualStrategy ?? mode, hitCount: hits.length,
-      searched: true, evidenceIds: rendered.evidenceIds, newEvidenceIds: rendered.newEvidenceIds,
+      searched: true, scopeAdvanced, evidenceIds: rendered.evidenceIds, newEvidenceIds: rendered.newEvidenceIds,
       renderedChars: rendered.renderedChars, droppedCount: rendered.droppedCount, truncatedCount: rendered.truncatedCount,
       lookup: { requestedMode: mode, scope: selected === undefined ? 'library' : 'document', limit,
         ...(params.material === undefined ? {} : { material: params.material }) },

@@ -57,8 +57,10 @@ npm run backup:platform -- rollback-export tmp/backups/切换基线 tmp/backups/
 
 deploy 固定 Node22.23.2 / PG18.7 / Qdrant1.20.3，使用持久数据/模型卷；应用仅向宿主回环暴露3000，数据库无宿主公网端口。生产另配 TLS、COOKIE_SECURE 和 QQ 官方域名准入。
 
-Compose/Dockerfile 尚未构建或运行。首次部署需准备卷写权限和独立 owner/app 凭据，先用 provision-postgres.ts 完成保留原库的导入/迁移，再启动应用；应用角色不能拥有表或绕过 RLS。备份执行环境还需要兼容PG18的 pg_dump/pg_restore，由 KNOWPILOT_PG_BIN 指定；应用镜像目前没有捆绑这些客户端。完成这些配置和实际恢复演练后才能用于生产。
+2026-12-10 已在隔离的 Linux ARM64 Compose 环境构建镜像，恢复联合检查点并验证应用就绪、原件、历史和检索。首次部署需准备可写卷和独立的 owner/app 凭据，再用 `provision-postgres.ts` 导入或迁移原库。应用角色不能拥有表或绕过 RLS。Compose 默认读取 `deploy/.env.production`，隔离部署可用 `KNOWPILOT_APP_ENV_FILE` 指定独立配置文件。[本轮演练结果](agent-reliability-acceptance.md)
 
-构建上下文仅纳入应用源码、依赖清单、脚本和解析 worker。镜像中的 PDF/DOCX 解析还需要同平台的 Python 环境和已校验模型，可通过 `RAG_PARSER_PYTHON` 和 `RAG_PARSER_MODEL_ROOT` 指定容器内路径。本机已验证的环境为 Windows。
+备份主机需提供兼容 PG18 的 `pg_dump` 和 `pg_restore`。Unix 环境可使用 PATH，或用 `KNOWPILOT_PG_BIN` 指定客户端目录。恢复回执中的 `DB_PATH` 指向恢复副本，把它和回执中的存储路径一起用于启动验证。
+
+构建上下文仅纳入应用源码、依赖清单、脚本和解析 worker。镜像中的 PDF/DOCX 解析还需要同平台的 Python 环境和已校验模型，可通过 `RAG_PARSER_PYTHON` 和 `RAG_PARSER_MODEL_ROOT` 指定容器内路径。历史 OCR 验收使用 Windows 上的锁定解析环境。本次 ARM64 演练验证了 TXT 原件、检索和恢复。
 
 当前为一台 API/单个研究执行器的拓扑。多课题组隔离不等同于多节点高可用；跨主机 Durable 调度与生产负载评估仍属上线前事项。

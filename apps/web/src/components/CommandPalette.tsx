@@ -14,12 +14,13 @@
  *   用户边打边用上下键选，焦点一旦跳进列表就没法继续输入。选中项通过
  *   `aria-activedescendant` 告诉读屏软件，视觉上是 `.active` 底色。
  */
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type RefObject, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { QUICK_SEARCH_KINDS, QUICK_SEARCH_LABELS, type QuickSearchHit, type QuickSearchResponse } from '@knowpilot/shared';
 import { apiGet, isAbort, toApiError } from '../api.ts';
 import { Modal } from './Modal.tsx';
 import { searchHitHref } from '../search-links.ts';
+import { NavIcon } from '../nav-icons.tsx';
 
 export interface PalettePage {
   to: string;
@@ -42,48 +43,46 @@ interface PaletteGroup {
   items: PaletteItem[];
 }
 
-function pageHref(page: PalettePage): string {
-  return page.to;
+export function CommandPalette({ pages }: { pages: readonly PalettePage[] }) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    function toggle(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat || event.isComposing || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return;
+      if (!open && document.querySelector('[aria-modal="true"]')) return;
+      event.preventDefault();
+      setOpen(!open);
+    }
+    document.addEventListener('keydown', toggle);
+    return () => document.removeEventListener('keydown', toggle);
+  }, [open]);
+
+  return (
+    <>
+      <button ref={triggerRef} type="button" className="command-trigger" aria-label="全局搜索" onClick={() => setOpen(true)}>
+        <NavIcon name="search" /><span>全局搜索</span><kbd>{navigator.userAgent.includes('Mac') ? '⌘K' : 'Ctrl K'}</kbd>
+      </button>
+      {open && <PaletteDialog pages={pages} triggerRef={triggerRef} close={() => setOpen(false)} />}
+    </>
+  );
 }
 
-export function CommandPalette({ pages }: { pages: readonly PalettePage[] }) {
+function PaletteDialog({ pages, triggerRef, close }: {
+  pages: readonly PalettePage[];
+  triggerRef: RefObject<HTMLButtonElement | null>;
+  close: () => void;
+}) {
   const navigate = useNavigate();
-  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<readonly QuickSearchHit[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [active, setActive] = useState(0);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const seqRef = useRef(0);
-
-  // 快捷键在所有登录后的页面生效：面板挂在 Layout 里，而 Layout 正是
-  // 除 /login 之外所有路由的外壳。
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (!(event.metaKey || event.ctrlKey)) return;
-      if (event.key.toLowerCase() !== 'k') return;
-      event.preventDefault();
-      setOpen((prev) => !prev);
-    }
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, []);
-
-  // 每次打开都回到干净状态：上一轮的关键词与选中项不该跟着进来。
-  useEffect(() => {
-    if (!open) return;
-    setQuery('');
-    setHits([]);
-    setSearchError(null);
-    setActive(0);
-  }, [open]);
-
   // 防抖 + 取消：每敲一个字都发一次请求会让后到的旧响应盖掉新结果，
   // 也会在关闭面板后继续占着网络。AbortController 把两者一起解决。
   useEffect(() => {
     const keyword = query.trim();
-    if (!open || keyword === '') {
+    if (keyword === '') {
       setHits([]);
       setSearching(false);
       setSearchError(null);
@@ -91,7 +90,6 @@ export function CommandPalette({ pages }: { pages: readonly PalettePage[] }) {
     }
 
     const ac = new AbortController();
-    const seq = ++seqRef.current;
     setSearching(true);
     const timer = window.setTimeout(() => {
       apiGet<QuickSearchResponse>(
@@ -99,17 +97,17 @@ export function CommandPalette({ pages }: { pages: readonly PalettePage[] }) {
         ac.signal,
       )
         .then((body) => {
-          if (seq !== seqRef.current) return;
+          if (ac.signal.aborted) return;
           setHits(body.items);
           setSearchError(null);
         })
         .catch((err: unknown) => {
-          if (isAbort(err) || seq !== seqRef.current) return;
+          if (isAbort(err) || ac.signal.aborted) return;
           setHits([]);
           setSearchError(toApiError(err).body.error.message);
         })
         .finally(() => {
-          if (seq === seqRef.current) setSearching(false);
+          if (!ac.signal.aborted) setSearching(false);
         });
     }, 180);
 
@@ -117,7 +115,7 @@ export function CommandPalette({ pages }: { pages: readonly PalettePage[] }) {
       window.clearTimeout(timer);
       ac.abort();
     };
-  }, [query, open]);
+  }, [query]);
 
   const lowered = query.trim().toLowerCase();
   const pageItems: PaletteItem[] = pages
@@ -132,7 +130,7 @@ export function CommandPalette({ pages }: { pages: readonly PalettePage[] }) {
       key: `page:${page.to}`,
       title: page.label,
       detail: page.group,
-      href: pageHref(page),
+      href: page.to,
       kind: '页面',
     }));
 
@@ -154,6 +152,7 @@ export function CommandPalette({ pages }: { pages: readonly PalettePage[] }) {
   ].filter((group) => group.items.length > 0);
 
   const flat = groups.flatMap((group) => group.items);
+  const indices = new Map(flat.map((item, index) => [item.key, index]));
   const current = flat[Math.min(active, flat.length - 1)];
   const listId = 'palette-results';
   const activeId = current === undefined ? undefined : `palette-${current.key}`;
@@ -161,15 +160,11 @@ export function CommandPalette({ pages }: { pages: readonly PalettePage[] }) {
   // 选中项可能滚出可视区（结果多于面板高度）。只滚列表自身，
   // `block: 'nearest'` 不会把整页也带着跳。
   useEffect(() => {
-    if (!open || activeId === undefined) return;
+    if (activeId === undefined) return;
     document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' });
     // activeId 已经编码了"哪一行"；把整个 current 对象放进依赖会让每次
     // 渲染都重跑一次（对象每轮都是新的），滚动调用也就跟着每轮都触发。
-  }, [open, activeId]);
-
-  function close() {
-    setOpen(false);
-  }
+  }, [activeId]);
 
   function go(item: PaletteItem) {
     close();
@@ -183,7 +178,12 @@ export function CommandPalette({ pages }: { pages: readonly PalettePage[] }) {
 
   function onInputKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
     // 中文输入法选词时按回车是在确认候选字，不是"打开"。
-    if (event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      close();
+      return;
+    }
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       move(1);
@@ -202,92 +202,82 @@ export function CommandPalette({ pages }: { pages: readonly PalettePage[] }) {
   }
 
   return (
-    <>
-      <button
-        ref={triggerRef}
-        type="button"
-        className="command-trigger"
-        aria-label="全局搜索"
-        onClick={() => setOpen(true)}
-      >
-        <span>全局搜索</span>
-        <kbd>{navigator.userAgent.includes('Mac') ? '⌘K' : 'Ctrl K'}</kbd>
-      </button>
+    <Modal open
+      title="全局搜索" closeLabel="关闭全局搜索"
+      onClose={close}
+      returnFocusTo={triggerRef}
+      footer={
+        <p className="palette-hint">
+          <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+          <span><kbd>Enter</kbd> 打开</span>
+          <span><kbd>Esc</kbd> 关闭</span>
+        </p>
+      }
+    >
+      <input
+        type="text"
+        className="palette-input"
+        role="combobox"
+        aria-label="搜索页面和资料"
+        aria-expanded="true"
+        aria-controls={listId}
+        aria-autocomplete="list"
+        {...(activeId === undefined ? {} : { 'aria-activedescendant': activeId })}
+        placeholder="搜知识、Wiki、FAQ、业务记录或页面…"
+        value={query}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setHits([]);
+          setSearchError(null);
+          setSearching(Boolean(event.target.value.trim()));
+          setActive(0);
+        }}
+        onKeyDown={onInputKeyDown}
+      />
 
-      <Modal
-        open={open}
-        title="全局搜索"
-        onClose={close}
-        returnFocusTo={triggerRef}
-        footer={
-          <p className="palette-hint">
-            <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
-            <span><kbd>Enter</kbd> 打开</span>
-            <span><kbd>Esc</kbd> 关闭</span>
-          </p>
-        }
-      >
-        <input
-          type="text"
-          className="palette-input"
-          role="combobox"
-          aria-expanded="true"
-          aria-controls={listId}
-          aria-autocomplete="list"
-          {...(activeId === undefined ? {} : { 'aria-activedescendant': activeId })}
-          placeholder="搜知识、Wiki、FAQ、业务记录或页面…"
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setActive(0);
-          }}
-          onKeyDown={onInputKeyDown}
-        />
+      {searchError !== null && (
+        <p className="palette-note err">资料搜索失败：{searchError}（页面仍可跳转）</p>
+      )}
+      {searching && <p className="palette-note dim">正在搜索资料…</p>}
+      {!searching && lowered !== '' && hits.length === 0 && pageItems.length === 0 && searchError === null && (
+        <p className="palette-note dim">没有快捷匹配，可按 Enter 查看完整搜索结果。</p>
+      )}
+      {lowered === '' && (
+        <p className="palette-note dim">输入关键词后可查找全部知识、正文与业务记录，也可以快速打开页面。</p>
+      )}
 
-        {searchError !== null && (
-          <p className="palette-note err">资料搜索失败：{searchError}（页面仍可跳转）</p>
-        )}
-        {searching && <p className="palette-note dim">正在搜索资料…</p>}
-        {!searching && lowered !== '' && flat.length === 0 && searchError === null && (
-          <p className="palette-note dim">没有匹配的页面、数据集、投稿或文档。</p>
-        )}
-        {lowered === '' && (
-          <p className="palette-note dim">输入关键词后可查找全部知识、正文与业务记录，也可以快速打开页面。</p>
-        )}
-
-        <ul className="palette-list" id={listId} role="listbox" aria-label="跳转结果">
-          {groups.map((group) => (
-            <li key={group.label} role="presentation">
-              <p className="palette-group-title">{group.label}</p>
-              <ul role="group" aria-label={group.label}>
-                {group.items.map((item) => {
-                  const index = flat.findIndex((candidate) => candidate.key === item.key);
-                  const selected = item.key === current?.key;
-                  return (
-                    <li key={item.key} role="none">
-                      <button
-                        type="button"
-                        id={`palette-${item.key}`}
-                        role="option"
-                        aria-selected={selected}
-                        className={selected ? 'palette-option active' : 'palette-option'}
-                        onMouseEnter={() => setActive(index < 0 ? 0 : index)}
-                        onClick={() => go(item)}
-                      >
-                        <span className="palette-option-text">
-                          <span className="palette-option-title">{item.title}</span>
-                          <span className="palette-option-detail">{item.detail}</span>
-                        </span>
-                        <span className="palette-kind">{item.kind}</span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </li>
-          ))}
-        </ul>
-      </Modal>
-    </>
+      <ul className="palette-list" id={listId} role="listbox" aria-label="跳转结果">
+        {groups.map((group) => (
+          <li key={group.label} role="presentation">
+            <p className="palette-group-title">{group.label}</p>
+            <ul role="group" aria-label={group.label}>
+              {group.items.map((item) => {
+                const selected = item.key === current?.key;
+                return (
+                  <li key={item.key} role="none">
+                    <button
+                      type="button"
+                      id={`palette-${item.key}`}
+                      role="option"
+                      tabIndex={-1}
+                      aria-selected={selected}
+                      className={selected ? 'palette-option active' : 'palette-option'}
+                      onMouseEnter={() => setActive(indices.get(item.key) ?? 0)}
+                      onClick={() => go(item)}
+                    >
+                      <span className="palette-option-text">
+                        <span className="palette-option-title">{item.title}</span>
+                        <span className="palette-option-detail">{item.detail}</span>
+                      </span>
+                      <span className="palette-kind">{item.kind}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </li>
+        ))}
+      </ul>
+    </Modal>
   );
 }

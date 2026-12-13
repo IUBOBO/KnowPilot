@@ -114,6 +114,8 @@ export const STOP_REASON_OF_DIMENSION: Record<BudgetDimension, AskStopReason> = 
  *   在"成功但被截断"和"成功"之间二选一，而这两件事的排查价值完全不同。
  */
 export const ASK_STOP_REASONS = [
+  'no_new_evidence',
+  'requests',
   'completed',
   'rounds',
   'tool_calls',

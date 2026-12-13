@@ -10,7 +10,7 @@ const CONTENT_WIDTH = PAGE_WIDTH - MARGIN * 2;
 const PAGE_BOTTOM = PAGE_HEIGHT - MARGIN - 12;
 const FONTS = [
   'SimHei', 'Microsoft YaHei', 'SimSun', 'PingFang SC', 'Noto Sans CJK SC',
-  'Noto Sans SC', 'Source Han Sans SC', 'WenQuanYi Zen Hei', 'Droid Sans Fallback',
+  'Noto Sans SC', 'Source Han Sans SC', 'Songti SC', 'WenQuanYi Zen Hei', 'Droid Sans Fallback',
 ];
 const GRAPHEMES = new Intl.Segmenter('zh', { granularity: 'grapheme' });
 

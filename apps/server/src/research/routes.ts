@@ -1,5 +1,6 @@
 import {parseRagConsent} from '../retrieval/admission.ts';
-import {legacyResponse} from '../chat/service.ts';
+import { linkedResearchInputsCurrent } from './provenance.ts';
+import {publicResearchResponse} from '../chat/service.ts';
 import {PgDatabase} from '../db/pg-database.ts';
 import { someAsync, everyAsync } from '../db/async-collections.ts';
 import {
@@ -16,7 +17,6 @@ import {
   history,
   listTopics,
   now,
-  responseOf,
   runFor,
   topicFor,
 } from "./repo.ts";
@@ -24,6 +24,7 @@ import {
   compactResearch,
   editMemory,
   listMemories,
+  publicMemory,
   remember,
   MEMORY_KINDS,
   type MemoryKind,
@@ -146,7 +147,7 @@ export async function registerResearchRoutes(
     return c.json({
       items: await Promise.all(items.map(async (r) => ({
         ...r,
-        response: db instanceof PgDatabase && responseOf(r) ? await legacyResponse(db,deps.config,u,responseOf(r)!) : responseOf(r),
+        response: await publicResearchResponse(db, deps.config, u, r),
         response_json: undefined,
         evidence_json: undefined,
         projection_json: undefined,
@@ -175,7 +176,7 @@ export async function registerResearchRoutes(
     if (run.status === "admitted")
       void runtime.execute(u.id, run.id).catch(() => {});
     return c.json(
-      { id: run.id, status: run.status, response: responseOf(run) },
+      { id: run.id, status: run.status, response: await publicResearchResponse(db, deps.config, u, run) },
       202,
     );
   });
@@ -199,18 +200,19 @@ export async function registerResearchRoutes(
       reason: string | null;
     }[];
     c.header("Cache-Control", "private, no-store");
+    const parentCurrent = await linkedResearchInputsCurrent(db, u, runId, deps.config.codeRoots);
     return c.json({
-      items: (await Promise.all(rows.map(async (row) => ({
-        reviewId: row.id,
-        answerHash: row.answer_hash,
-        status: (await someAsync(JSON.parse(row.source_versions_json), async (dep: SourceDependency) =>
-            !(await sourceValid(db, u, dep, deps.config.codeRoots)),
-        ))
-          ? "stale"
-          : row.status,
-        result: row.result_json ? JSON.parse(row.result_json) : null,
-        reason: row.reason,
-      })))),
+      items: await Promise.all(rows.map(async row => {
+        const stale = !parentCurrent || await someAsync(JSON.parse(row.source_versions_json),
+          (dep: SourceDependency) => sourceValid(db, u, dep, deps.config.codeRoots).then(valid => !valid));
+        return {
+          reviewId: row.id,
+          answerHash: row.answer_hash,
+          status: stale ? "stale" : row.status,
+          result: !stale && row.result_json ? JSON.parse(row.result_json) : null,
+          reason: stale ? "来源已变化或不可访问，请重新核对。" : row.reason,
+        };
+      })),
     });
   });
   app.get("/api/v1/research-runs/:run", async (c) => {
@@ -223,7 +225,7 @@ export async function registerResearchRoutes(
       status: r.status,
       revision: r.revision,
       error: r.error,
-      response: db instanceof PgDatabase && responseOf(r) ? await legacyResponse(db,deps.config,u,responseOf(r)!) : responseOf(r),
+      response: await publicResearchResponse(db, deps.config, u, r),
       engineVersion: (await topicFor(db, u.id, r.topic_id)).engine_version,
       budget: (await db
         .prepare("SELECT * FROM research_budgets WHERE run_id=?")
@@ -263,13 +265,7 @@ export async function registerResearchRoutes(
       items = (await listMemories(db, u.id, c.req.param("topic")!, at));
     c.header("Cache-Control", "private, no-store");
     return c.json({
-      items: (await Promise.all(items.map(async (m) => ({
-        ...m,
-        body: JSON.parse(m.body_json),
-        dependencies: JSON.parse(m.dependencies_json),
-        valid: (await everyAsync((JSON.parse(m.dependencies_json) as SourceDependency[]), async (dep) => (await sourceValid(db, u, dep, deps.config.codeRoots)),
-        )),
-      })))),
+      items: await Promise.all(items.map(m => publicMemory(db, u, m, deps.config.codeRoots))),
       nextOffset: items.length === 50 ? at + 50 : null,
       retention:
         "停用后不再参与模型召回。历史执行记录和备份可能保留旧版本；此操作不等同于物理删除。",
@@ -281,7 +277,7 @@ export async function registerResearchRoutes(
     if (!MEMORY_KINDS.includes(b.kind as MemoryKind) || b.kind === "summary")
       throw new AppError("invalid_argument", "记忆类型无效。");
     return c.json(
-      (await remember(
+      (await publicMemory(db, u, await remember(
         db,
         u.id,
         c.req.param("topic")!,
@@ -289,17 +285,20 @@ export async function registerResearchRoutes(
         { text: text(b.text, "记忆文本") },
         [],
         b.confirmed === true ? "user_confirmed" : "candidate",
-      )),
+      ), deps.config.codeRoots)),
       201,
     );
   });
   app.patch(root + "/:topic/memories/:memory", async (c) => {
     const u = (await owner(c)),
       b = await body(c);
+    if (b.conditions !== undefined && (!Array.isArray(b.conditions) || b.conditions.length > 10))
+      throw new AppError("invalid_argument", "最多可保存 10 条适用条件。");
+    const conditions = b.conditions?.map((item: unknown) => text(item, "适用条件", 400));
     if (b.disabled !== undefined && typeof b.disabled !== "boolean")
       throw new AppError("invalid_argument", "停用状态无效。");
     return c.json(
-      (await editMemory(
+      (await publicMemory(db, u, await editMemory(
         db,
         u.id,
         c.req.param("topic")!,
@@ -307,18 +306,19 @@ export async function registerResearchRoutes(
         revision(b.revision),
         {
           ...(b.text === undefined ? {} : { text: text(b.text, "记忆文本") }),
+          ...(conditions === undefined ? {} : { conditions }),
           ...(typeof b.disabled === "boolean" ? { disabled: b.disabled } : {}),
           ...(b.confirmed === undefined
             ? {}
             : { confirmed: b.confirmed === true }),
         },
-      )),
+      ), deps.config.codeRoots)),
     );
   });
   app.post(root + "/:topic/compact", async (c) => {
     const u = (await owner(c));
     return c.json(
-      (await compactResearch(db, u, c.req.param("topic")!, deps.config.codeRoots)),
+      await publicMemory(db, u, await compactResearch(db, u, c.req.param("topic")!, deps.config.codeRoots), deps.config.codeRoots),
     );
   });
 }

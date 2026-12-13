@@ -12,8 +12,8 @@
  * 丢弃数量由调用方计入 `resumeDropped`，并在续跑提示词里如实告诉模型。
  * 文档证据的恢复在 `ask-run.ts` 里按 chunkId+indexVersion 另走一条路径。
  */
-import type { AuthUser, CitationField } from '@knowpilot/shared';
-import type { RowScope } from '../auth/scope.ts';
+import {hasPermission, type AuthUser, type CitationField} from '@knowpilot/shared';
+import { canReadSubmissions, type RowScope } from '../auth/scope.ts';
 import { checkAsset, probeRoots } from '../code/check.ts';
 import { getCodeAsset } from '../code/repo.ts';
 import type { Db } from '../db/index.ts';
@@ -67,6 +67,7 @@ async function restoreOne(
     return record?.recordUpdatedAt === ref.sourceVersion ? record : null;
   }
   if (ref.recordType === 'M-SUBMIT') {
+    if (input.user && !canReadSubmissions(input.user.role)) return null;
     // 可见性在 SQL 里重验：成员只能恢复自己的台账记录。
     const submission = (await getSubmissionFor(input.db, ref.recordId, input.scope));
     if (submission === null) return null;
@@ -82,6 +83,7 @@ async function restoreOne(
   }
 
   if (ref.recordType === 'M-CODE') {
+    if (input.user && !hasPermission(input.user.role, 'code.read')) return null;
     const asset = (await getCodeAsset(input.db, ref.recordId));
     if (asset === null) return null;
     if (asset.updatedAt !== ref.sourceVersion) return null;
@@ -96,6 +98,7 @@ async function restoreOne(
   }
 
   if (ref.recordType === 'M-JOURNAL') {
+    if (input.user && !hasPermission(input.user.role, 'journal.read')) return null;
     // recordId 形如 `journalId:year:system:category`；category 本身可能含冒号，
     // 所以前两段之后整段都归 category。
     const parts = ref.recordId.split(':');

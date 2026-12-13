@@ -1,5 +1,4 @@
 import {ActionMenu} from './ui/controls.tsx';
-import { Link } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import {
   INDEX_VERSION,

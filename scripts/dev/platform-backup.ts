@@ -12,7 +12,7 @@ import {acquireWriter} from '../../apps/server/src/research/writer-lock.ts';
 import {documentArtifactRoot} from '../../apps/server/src/documents/structure/store.ts';
 
 const run=promisify(execFile),cfg=loadConfig(),sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
-const bin=process.env['KNOWPILOT_PG_BIN']??(process.platform==='win32'?'E:/tool/apps/postgresql-18.7/bin':'/usr/bin');
+const bin=process.env['KNOWPILOT_PG_BIN']??(process.platform==='win32'?'E:/tool/apps/postgresql-18.7/bin':'');
 const owner=JSON.parse(await readFile(join(cfg.repoRoot,'data/services/postgres.json'),'utf8')) as ClientConfig;
 const application=JSON.parse(await readFile(cfg.databaseConfigFile!,'utf8')) as ClientConfig;
 const qd=process.env['QDRANT_URL']??'http://127.0.0.1:16333';
@@ -25,7 +25,12 @@ async function tableInventory(client:Client){
  await client.query("SET timezone='UTC'");const tables=(await client.query<{name:string}>("SELECT tablename AS name FROM pg_tables WHERE schemaname='public' ORDER BY tablename")).rows;
  const result=[];for(const table of tables){if(!/^[a-z_0-9]+$/.test(table.name))throw new Error('Unexpected table identifier');const digest=(await client.query<{rows:string;hash:string}>(`SELECT count(*)::text AS rows,md5(coalesce(string_agg(md5(row_to_json(t)::text),'' ORDER BY md5(row_to_json(t)::text)),'')) AS hash FROM public."${table.name}" t`)).rows[0]!;result.push({table:table.name,...digest});}return result;
 }
-type Manifest={version:1;kind:'joint';checkpoint:{id:string;pid:number;readyAt:string};createdAt:string;completedAt:string;durationMs:number;database:string;tables:Awaited<ReturnType<typeof tableInventory>>;
+type StorageLayout={anchor:string;uploads:string;datasets:string;artifacts:string};
+function storageLayout():StorageLayout{
+ return {anchor:safeRelative(cfg.repoRoot,cfg.dbPath),uploads:safeRelative(cfg.repoRoot,cfg.uploadDir),
+  datasets:safeRelative(cfg.repoRoot,cfg.dataRoot),artifacts:safeRelative(cfg.repoRoot,documentArtifactRoot(cfg))};
+}
+type Manifest={version:1;layout?:StorageLayout;kind:'joint';checkpoint:{id:string;pid:number;readyAt:string};createdAt:string;completedAt:string;durationMs:number;database:string;tables:Awaited<ReturnType<typeof tableInventory>>;
  files:{path:string;sha256:string;bytes:number}[];runtime:{partitionId:string;originalPath:string;file:string}[];collections:{name:string;file:string;points:number}[];aliases:unknown;model:{key:string;root:string};limits:string[]};
 async function recordFile(manifest:Manifest,root:string,path:string){manifest.files.push({path:safeRelative(root,path),sha256:await sha(path),bytes:(await stat(path)).size});}
 function pgArgs(database:string){return ['--host',String(owner.host),'--port',String(owner.port),'--username',String(owner.user),'--dbname',database];}
@@ -47,7 +52,7 @@ async function backup(destination:string,stopped=false){
   const deadline=Date.now()+180000;while(Date.now()<deadline){try{const ready=JSON.parse(await readFile(checkpointReady(cfg.repoRoot),'utf8'));if(ready.id===id){checkpoint=ready;break;}}catch{/* Wait for atomic ready receipt. */}await sleep(250);}
   if(!checkpoint)throw new Error('Checkpoint was not confirmed; no joint backup produced.');process.kill(checkpoint.pid,0);
   await mkdir(dest,{recursive:true,mode:0o700});await source.connect();
-  const manifest:Manifest={version:1,kind:'joint',checkpoint,createdAt:new Date().toISOString(),completedAt:'',durationMs:0,database:String(application.database),tables:await tableInventory(source),files:[],runtime:[],collections:[],aliases:[],model:{key:embeddingModelKey(cfg),root:cfg.embedModelDir},limits:['Snapshot checkpoint, no continuous WAL/PITR configured.','Model weights are shared external assets; retain the separately verified model manifest.','Single-machine checkpoint; no high-availability claim.']};
+  const manifest:Manifest={version:1,layout:storageLayout(),kind:'joint',checkpoint,createdAt:new Date().toISOString(),completedAt:'',durationMs:0,database:String(application.database),tables:await tableInventory(source),files:[],runtime:[],collections:[],aliases:[],model:{key:embeddingModelKey(cfg),root:cfg.embedModelDir},limits:['Snapshot checkpoint, no continuous WAL/PITR configured.','Model weights are shared external assets; retain the separately verified model manifest.','Single-machine checkpoint; no high-availability claim.']};
   const dump=join(dest,'postgres.dump');await run(join(bin,process.platform==='win32'?'pg_dump.exe':'pg_dump'),['--format=custom','--no-owner','--file',dump,...pgArgs(String(application.database))],{env:pgEnv,windowsHide:true});await recordFile(manifest,dest,dump);
   const copied=new Set<string>();for(const root of [cfg.uploadDir,cfg.dataRoot,join(cfg.repoRoot,'data/ledger-imports'),documentArtifactRoot(cfg)])for(const original of await walk(root)){
    if(copied.has(resolve(original)))continue;copied.add(resolve(original));
@@ -82,6 +87,8 @@ async function restore(sourcePath:string,destination:string,database:string,qdra
  const src=resolve(sourcePath),dest=resolve(destination);if(existsSync(dest))throw new Error('Restore destination exists; nothing overwritten.');const manifest=JSON.parse(await readFile(join(src,'manifest.json'),'utf8')) as Manifest;
  if(manifest.version!==1||manifest.kind!=='joint')throw new Error('A confirmed joint checkpoint is required.');
  for(const file of manifest.files){const original=resolve(src,file.path);safeRelative(src,original);if(await sha(original)!==file.sha256)throw new Error('Backup checksum mismatch');}
+ const layout=manifest.layout??storageLayout();
+ for(const path of Object.values(layout))safeRelative(dest,resolve(dest,path));
  const targetUrl=new URL(qdrantUrl);if(!['127.0.0.1','localhost'].includes(targetUrl.hostname)||qdrantUrl.replace(/\/$/u,'')===qd.replace(/\/$/u,''))throw new Error('Restore must target a separate empty local Qdrant.');
  const existing=await(await qrequest(qdrantUrl+'/collections')).json() as {result:{collections:unknown[]}};if(existing.result.collections.length)throw new Error('Restore Qdrant is not empty; nothing overwritten.');
  const control=new Client(owner);await control.connect();if((await control.query('SELECT 1 FROM pg_database WHERE datname=$1',[database])).rowCount)throw new Error('Restore database exists; nothing overwritten.');await control.query('CREATE DATABASE '+database);await control.end();
@@ -99,7 +106,7 @@ async function restore(sourcePath:string,destination:string,database:string,qdra
   const restored=(await(await qrequest(qdrantUrl+'/aliases')).json() as {result:{aliases:typeof aliases}}).result.aliases;
   for(const alias of aliases)if(!restored.some(a=>a.alias_name===alias.alias_name&&a.collection_name===alias.collection_name))throw new Error('Restored alias mismatch');
  }
- await writeFile(join(dest,'restore-result.json'),JSON.stringify({status:'PASS',database,files:manifest.files.length,partitions:manifest.runtime.length,collections:manifest.collections.length,durationMs:Date.now()-started,originalUnchanged:true,config:{DATABASE_CONFIG_FILE:join(dest,'data/services/postgres-app.json'),DOCUMENT_SOURCE_ROOT:dest,DOCUMENT_ARTIFACT_SOURCE_ROOT:dest,DOCUMENT_ARTIFACT_ROOT:join(dest,safeRelative(cfg.repoRoot,documentArtifactRoot(cfg))),UPLOAD_DIR:join(dest,safeRelative(cfg.repoRoot,cfg.uploadDir)),DATA_ROOT:join(dest,safeRelative(cfg.repoRoot,cfg.dataRoot)),QDRANT_URL:qdrantUrl}},null,2));console.log('PASS: restored all tenant tables, files, Durable mappings and Qdrant points into isolated targets; original environment unchanged.');
+ await writeFile(join(dest,'restore-result.json'),JSON.stringify({status:'PASS',database,files:manifest.files.length,partitions:manifest.runtime.length,collections:manifest.collections.length,durationMs:Date.now()-started,originalUnchanged:true,config:{DB_PATH:resolve(dest,layout.anchor),DATABASE_CONFIG_FILE:join(dest,'data/services/postgres-app.json'),DOCUMENT_SOURCE_ROOT:dest,DOCUMENT_ARTIFACT_SOURCE_ROOT:dest,DOCUMENT_ARTIFACT_ROOT:resolve(dest,layout.artifacts),UPLOAD_DIR:resolve(dest,layout.uploads),DATA_ROOT:resolve(dest,layout.datasets),QDRANT_URL:qdrantUrl}},null,2));console.log('PASS: restored all tenant tables, files, Durable mappings and Qdrant points into isolated targets; original environment unchanged.');
 }
 async function rollbackExport(baselinePath:string,destination:string){
  const baseline=JSON.parse(await readFile(join(resolve(baselinePath),'manifest.json'),'utf8')) as Manifest;

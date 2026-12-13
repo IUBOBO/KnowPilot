@@ -1,3 +1,4 @@
+import { DocumentUploads } from './components/DocumentUploads.tsx';
 import {ActionMenu,IconButton,UiIcon} from './components/ui/controls.tsx';
 import {Modal} from './components/Modal.tsx';
 import {TaskLauncher} from './components/knowledge/TaskLauncher.tsx';
@@ -137,7 +138,7 @@ const USER_NAV:readonly NavGroup[]=[
  {title:'',items:[{to:'/overview',label:'工作概览',icon:'home',end:true}]},
  {title:'知识与问答',items:[{to:'/workbench',label:'智能问答',icon:'ask'},{to:'/library',label:'知识库',icon:'docs'},{to:'/drafts',label:'草稿与审核',icon:'capture'}]},
  {title:GUIDANCE_NAV_TITLE,items:[{to:'/research-history',label:'个人成长档案',icon:'docs',permission:'meeting.access'},{to:'/research-advice',label:'科研优化建议',icon:'experience',permission:'meeting.access'}]},
- {title:'成果与投稿',items:[{to:'/submissions',label:'投稿进度',icon:'submissions'},{to:'/patents',label:'专利详情',icon:'patents'},{to:'/theses',label:'大论文',icon:'theses'},{to:'/people',label:'人员主档',icon:'users'},{to:'/journals',label:'期刊分区库',icon:'journals'},{to:'/imports',label:'Excel 导入',icon:'imports'}]},
+ {title:'成果与投稿',items:[{to:'/submissions',label:'投稿进度',icon:'submissions'},{to:'/patents',label:'专利详情',permission:'patent.read.all',icon:'patents'},{to:'/theses',label:'大论文',permission:'thesis.read',icon:'theses'},{to:'/people',label:'人员主档',permission:'people.read',icon:'users'},{to:'/journals',label:'期刊分区库',icon:'journals'},{to:'/imports',label:'Excel 导入',icon:'imports'}]},
  {title:'数据资源',items:[{to:'/datasets',label:'数据集管理',icon:'datasets',end:true},{to:'/datasets/upload',label:'数据集上传',icon:'upload'},{to:'/datasets/organize',label:'数据集整理',icon:'organize'}]},
  {title:'设置与集成',items:[{to:'/workspace-settings',label:'课题组与成员',icon:'users'},{to:'/qq-settings',label:'QQ 机器人',icon:'config'},{to:'/me/usage',label:'我的用量',icon:'usage'}]},
 ];
@@ -150,6 +151,7 @@ const ADMIN_NAV:readonly NavGroup[]=[{title:'管理端',items:[
  {to:'/admin/traces',label:'运行记录',icon:'trace',permission:'trace.read.all'},
  {to:'/admin/config',label:'系统配置',icon:'config',permission:'system.config'},
 ]}];
+const NAV_GROUPS = [...USER_NAV, ...ADMIN_NAV];
 
 /** 组头的那个小箭头：收起时朝右，展开时转 90° 朝下。 */
 function Chevron({ open }: { open: boolean }) {
@@ -219,11 +221,13 @@ function NavSection({
                 type="button"
                 className={holdsCurrent ? 'nav-group-toggle active' : 'nav-group-toggle'}
                 aria-expanded={open}
+                aria-label={group.title}
                 title={group.title}
                 onClick={() => onToggleGroup(group.title)}
               >
-                <span className="nav-group-symbol"><NavIcon name={group.items[0]!.icon}/></span><Chevron open={open} />
+                <span className="nav-group-symbol"><NavIcon name={group.items[0]!.icon}/></span>
                 <span className="nav-label">{group.title}</span>
+                <Chevron open={open} />
               </button>
             )}
             {open &&
@@ -240,7 +244,7 @@ function NavSection({
                 >
                   <NavIcon name={item.icon} />
                   <span className="nav-label">{item.label}</span>
-                  {item.to === '/ask' && askActivity !== 'idle' && (
+                  {item.to === '/workbench' && askActivity !== 'idle' && (
                     <span className="nav-ask-status" role="status">{ASK_ACTIVITY_LABELS[askActivity]}</span>
                   )}
                 </NavLink>
@@ -269,14 +273,17 @@ function CurrentUser(){
 }
 
 export function Layout() {
+  return <DocumentUploads><WorkspaceLayout /></DocumentUploads>;
+}
+
+function WorkspaceLayout() {
   const { can, user } = useAuth();
-  const userNav = USER_NAV;
   const [navigationOpen,setNavigationOpen]=useState(false);
   const [navigationCompact,setNavigationCompact]=useState(()=>{try{return localStorage.getItem('knowpilot.nav.compact.v1')==='true';}catch{return false;}});
   const navTrigger=useRef<HTMLButtonElement>(null);
   const toggleNavigation=()=>{if(window.matchMedia('(max-width:1199px)').matches){setNavigationOpen(v=>!v);return;}setNavigationCompact(value=>{try{localStorage.setItem('knowpilot.nav.compact.v1',String(!value));}catch{}return !value;});};
 
-  const { pathname, search, state } = useLocation();
+  const { pathname, search, state, key } = useLocation();
   const smartPath=pathname==='/workbench';
   const showAsk=smartPath&&getChatMode(new URLSearchParams(search))==='deep';
   const [askVisited, setAskVisited] = useState(showAsk);
@@ -297,23 +304,11 @@ export function Layout() {
   }, [askActivity, showAsk]);
   const visibleAskActivity = showAsk && askActivity !== 'running' ? 'idle' : askActivity;
 
-  /**
-   * 右栏（最近入库）在**所有用户端页面**出现，管理端除外。
-   *
-   * 2026-10-18 用户明确要求"随时随地看到最近谁入库的"，取代原先的白名单
-   * （首页 / 知识库）。管理端仍有自己的任务密度，不塞资料栏。
-   *
-   * 【为什么判断写成"等于或以其开头"】`/admin` 下还有 users/review/usage 等子路径，
-   * 只比相等会让子页面上右栏忽然冒出来 —— 那种"点进去就变样"是最难查的界面回归。
-   */
-  const showRail = true;
   const railTitle = can('ledger.deletions.read') ? '最近消息' : '最近入库';
   const [railOpen, setRailOpen] = useState(false);
   const railToggleRef = useRef<HTMLButtonElement>(null);
-  const closeRail = () => {
-    setRailOpen(false);
-    railToggleRef.current?.focus();
-  };
+  const closeRail = () => setRailOpen(false);
+  const activeGroup = NAV_GROUPS.find(group => group.items.some(item => matchesPath(item, pathname)));
   const currentPage = pathname === '/find' ? '全局搜索' : pathname === '/tasks' ? '任务中心' : pathname === '/overview' ? '工作概览' : pathname === '/'
     ? '今天的工作台'
     : pathname === '/knowledge/notes' ? '研究笔记'
@@ -321,45 +316,11 @@ export function Layout() {
       ? '原文片段'
     : pathname.startsWith('/admin/traces/')
       ? 'Trace 详情'
-      : [...userNav, ...ADMIN_NAV]
-          .flatMap((group) => group.items)
+      : activeGroup?.items
           .filter((item) => matchesPath(item, pathname))
-          .sort((a, b) => b.to.length - a.to.length)[0]?.label ?? legacyMeetingTitles[pathname.split('/')[1]??''] ?? '首页';
+          .sort((a, b) => b.to.length - a.to.length)[0]?.label ?? legacyMeetingTitles[pathname.split('/')[1]??''] ?? '页面未找到';
 
-  useEffect(() => {setRailOpen(false);setNavigationOpen(false);}, [pathname]);
-  useEffect(() => {
-    if (!railOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setRailOpen(false);
-        railToggleRef.current?.focus();
-        return;
-      }
-      if (event.key !== 'Tab') return;
-      const rail = document.getElementById('recent-rail');
-      const focusables = [...(rail?.querySelectorAll<HTMLElement>('button:not([disabled]), a[href]') ?? [])]
-        .filter((element) => getComputedStyle(element).display !== 'none');
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (first === undefined || last === undefined) return;
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener('keydown', onKeyDown, true);
-    return () => document.removeEventListener('keydown', onKeyDown, true);
-  }, [railOpen]);
-
-  /**
-   * 折叠状态放在这里（而不是两个 NavSection 各存一份）：
-   * 它是**一个** localStorage 键，两个组件各自持有就会各写各的、互相覆盖。
-   * 一处持有、往下传，就不存在这个可能。
-   */
+  useEffect(() => { setRailOpen(false); setNavigationOpen(false); }, [key]);
   const [collapsed, setCollapsed] = useState<readonly string[]>(readCollapsed);
 
   function toggleGroup(groupTitle: string) {
@@ -371,6 +332,13 @@ export function Layout() {
       return next;
     });
   }
+
+  const navigation = (
+    <nav className="primary-navigation">
+      <NavSection title="" groups={NAV_GROUPS} can={can} collapsed={collapsed}
+        onToggleGroup={toggleGroup} askActivity={visibleAskActivity}/>
+    </nav>
+  );
 
   return (
     <div className={"layout"+(navigationCompact?" navigation-compact":"")}>
@@ -388,23 +356,14 @@ export function Layout() {
           </div>
         </div>
         <WorkspaceSwitcher />
-        <nav className="primary-navigation"><NavSection
-          title=""
-          groups={userNav}
-          can={can}
-          collapsed={collapsed}
-          onToggleGroup={toggleGroup}
-          askActivity={visibleAskActivity}
-        />
-        <NavSection
-          title=""
-          groups={ADMIN_NAV}
-          can={can}
-          collapsed={collapsed}
-          onToggleGroup={toggleGroup}
-        /></nav>
+        {navigation}
       </aside>
-      {navigationOpen&&<Modal open title="导航" variant="drawer" className="navigation-drawer" onClose={()=>setNavigationOpen(false)} returnFocusTo={navTrigger}><WorkspaceSwitcher/><nav className="primary-navigation"><NavSection title="" groups={userNav} can={can} collapsed={collapsed} onToggleGroup={toggleGroup} askActivity={visibleAskActivity}/><NavSection title="" groups={ADMIN_NAV} can={can} collapsed={collapsed} onToggleGroup={toggleGroup}/></nav></Modal>}
+      {navigationOpen && (
+        <Modal open title="导航" closeLabel="关闭导航" variant="drawer" className="navigation-drawer"
+          onClose={() => setNavigationOpen(false)} returnFocusTo={navTrigger}>
+          <WorkspaceSwitcher />{navigation}
+        </Modal>
+      )}
       {/* 主区与右栏打包在 .content 里，由它统一限宽并居中 ——
           直接把右栏放在 .layout 下的话，主区限宽后多出来的宽度会全堆在最右边，
           右栏反而被推到贴着屏幕边缘，离内容很远。 */}
@@ -412,7 +371,7 @@ export function Layout() {
         <header className="app-topbar">
           <IconButton icon="menu" label="展开或收起导航" className="nav-toggle" ref={navTrigger} onClick={toggleNavigation}/>
           <div className="topbar-breadcrumb" aria-label="当前位置">
-            {pathname !== '/' && <span>首页 <span aria-hidden="true">›</span> </span>}
+            <span className="breadcrumb-parent">{activeGroup?.title || '工作区'} <span aria-hidden="true">/</span> </span>
             <strong>{currentPage}</strong>
           </div>
           <div className="topbar-actions">
@@ -420,34 +379,24 @@ export function Layout() {
             {!showAsk && visibleAskActivity !== 'idle' && (
               <Link to="/workbench?mode=deep" state={askReturnState} className="topbar-ask-status">问答：{ASK_ACTIVITY_LABELS[visibleAskActivity]}</Link>
             )}
-            <CommandPalette pages={palettePages([...userNav, ...ADMIN_NAV], can)} />
+            <CommandPalette pages={palettePages(NAV_GROUPS, can)} />
             <TaskLauncher/>
-            {showRail && (
-              <button
+            <button
                 type="button"
                 className="rail-toggle"
                 aria-label={railTitle} title={railTitle}
                 ref={railToggleRef}
-                aria-controls="recent-rail"
+                aria-controls={railOpen ? 'recent-rail' : undefined}
                 aria-expanded={railOpen}
                 onClick={() => setRailOpen((open) => !open)}
               >
                 <UiIcon name="activity"/><span className="topbar-action-label">{railTitle}</span>
-              </button>
-            )}
+            </button>
             <CurrentUser />
           </div>
         </header>
         <div className="content content-no-rail">
-          <main className="main" data-route={pathname}
-            onChangeCapture={event => {
-              const picker = event.target;
-              if (picker instanceof HTMLSelectElement && !picker.multiple && picker.size <= 1 &&
-                  window.matchMedia('(prefers-reduced-motion: no-preference)').matches && typeof picker.animate === 'function') {
-                picker.animate([{backgroundColor:'var(--accent-soft)'},{backgroundColor:'var(--field)'}],
-                  {duration:180,easing:'ease-out'});
-              }
-            }}>
+          <main className="main" data-route={pathname}>
             {smartPath&&<ChatNavigation newDisabled={showAsk&&visibleAskActivity==='running'} toolbarRef={setResearchToolbar}/>}
             {(askVisited || showAsk) && user !== null && (
               <div className="ask-page-slot" hidden={!showAsk}>
@@ -460,7 +409,10 @@ export function Layout() {
             )}
             {!showAsk && <Suspense fallback={<p className="dim" role="status">正在加载界面…</p>}><Outlet /></Suspense>}
           </main>
-          {railOpen&&<Modal open title={railTitle} variant="drawer" className="recent-activity-drawer" onClose={closeRail} returnFocusTo={railToggleRef}><RecentRail overlayOpen onClose={closeRail}/></Modal>}
+          {railOpen && <Modal open title={railTitle} closeLabel={'关闭' + railTitle} variant="drawer"
+            className="recent-activity-drawer" onClose={closeRail} returnFocusTo={railToggleRef}>
+            <RecentRail onClose={closeRail}/>
+          </Modal>}
         </div>
       </div>
     </div>

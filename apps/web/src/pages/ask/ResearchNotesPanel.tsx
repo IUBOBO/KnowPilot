@@ -29,7 +29,6 @@ function readDraft(context:string,id:string|null):Draft|null {
   }catch{/* Ignore malformed optional browser drafts. */}
   return null;
 }
-export function hasResearchRecord(context:string):boolean {return storedId(context)!==null||!!readDraft(context,null)?.body.trim();}
 function selectStored(context:string,id:string|null){try{if(id)localStorage.setItem(noteKey(context),id);else localStorage.removeItem(noteKey(context));}catch{/* Current selection still works. */}}
 const blank=():Editor=>({note:null,title:'研究记录',body:'',tags:[],pending:[],revision:null,dirty:false,loaded:false});
 const fromNote=(note:ResearchNote):Editor=>({note,title:note.title,body:note.body,tags:[...note.tags],pending:[],revision:note.revision,dirty:false,loaded:true});

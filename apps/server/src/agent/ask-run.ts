@@ -1,3 +1,5 @@
+import { evidenceGoals, nextGapRead, NO_NEW_EVIDENCE } from './evidence-gaps.ts';
+import { authorizeTool, retryRead } from './tool-access.ts';
 import {admitRagState,type RagConsent} from '../retrieval/admission.ts';
 import {RagRebaseRequired,snapshotBundle,type RagRunSnapshot,type RagEvidenceSnapshot} from '../retrieval/run-state.ts';
 import {assertRagSourcesCurrent,restoreRagBundle} from './rag-knowledge.ts';
@@ -31,7 +33,6 @@ import {
   AppError,
   sourceRefKey,
   type SourceRefV2,
-  ASK_MAX_WALL_MS,
   emptyClaimVerification,
   answerPreview,
   type Answer,
@@ -76,7 +77,6 @@ import { evaluateCoverage, subgoalEvidenceRelevant, type CoverageState } from '.
 import {
   buildInvestigationPlan,
   matchSubgoalForQuery,
-  type InvestigationPlan,
   type SubgoalKind,
 } from './planner.ts';
 import { normalizeQuery } from './query-rewriter.ts';
@@ -357,6 +357,7 @@ export interface AskResumeState {
   rewriteRounds: number;
   rewriteEvents: readonly RewriteEvent[];
   cumulative: {
+    elapsedMs?: number;
     queryCalls: number;
     toolCalls: number;
     tokens: number;
@@ -686,6 +687,7 @@ export async function runAsk(
       budgetLimits.maxToolCalls - cumulativeBase.toolCalls,
     );
     budgetLimits.maxTokens = Math.max(0, budgetLimits.maxTokens - cumulativeBase.tokens);
+    budgetLimits.maxWallMs = Math.max(0, budgetLimits.maxWallMs - (cumulativeBase.elapsedMs ?? 0));
   }
   /**
    * 第一维到顶的维度名。`null` = 四维都没到顶（正常收尾）。
@@ -724,6 +726,7 @@ export async function runAsk(
     toolCalls: cumulativeBase.toolCalls + allToolCalls,
     tokens: cumulativeBase.tokens + tokensOf(usage),
     costUsd: cumulativeBase.costUsd + usage.costUsd,
+    elapsedMs: (cumulativeBase.elapsedMs ?? 0) + Date.now() - startedAt,
   });
   let lastAssistant: AssistantMessage | undefined;
   /** 当前这条助手消息里，已经推给前端的正文字符数。见 emitAnswerDelta */
@@ -781,11 +784,12 @@ export async function runAsk(
   // 也用来在超时后 abort 掉整个循环。两者缺一不可 ——
   // Agent 自己的 abort 不会取消一个已经发出去、正在等响应的请求。
   const deadline = new AbortController();
-  let timedOut = false;
+  let timedOut = Date.now() - startedAt >= budgetLimits.maxWallMs;
+  if (timedOut) deadline.abort();
   const timer = setTimeout(() => {
     timedOut = true;
     deadline.abort();
-  }, budgetLimits.maxWallMs);
+  }, Math.max(0, budgetLimits.maxWallMs - (Date.now() - startedAt)));
 
   // 客户端断开（关页面、点停止、网络掉）也走同一条中止路径。
   // 单独记一个标志，是为了事后能分清"是用户自己走的"还是"我们超时了" ——
@@ -806,10 +810,7 @@ export async function runAsk(
   // 路由、计划、检索都用改写后的独立问题；回答里仍展示用户原话。
   let preflightBlocked = false;
   let sourceGuardError: AppError | undefined;
-  const requestModels = withRequestPreflight(deps.models, () => ({
-    spent: tokensOf(usage), maxTokens: budgetLimits.maxTokens, outputReserve: model.maxTokens,
-    elapsedMs: Date.now() - startedAt, maxWallMs: budgetLimits.maxWallMs, signal: deadline.signal,
-  }), async () => {
+  const validateAccess = async () => {
     try {
       await validateScope?.();
       if(deps.db instanceof PgDatabase&&ragState.profile==='rag-v2')await assertRagSourcesCurrent(deps.db,ragState);
@@ -819,7 +820,12 @@ export async function runAsk(
           throw new AppError('permission_denied','模型请求前来源或权限已变化，请重新继续任务。');
       }
     } catch(error) {if(error instanceof AppError)sourceGuardError=error;throw error;}
-  }, () => { preflightBlocked = true; hitDimension ??= 'tokens'; });
+  };
+  const requestModels = withRequestPreflight(deps.models, () => ({
+    spent: tokensOf(usage), maxTokens: budgetLimits.maxTokens, outputReserve: model.maxTokens,
+    elapsedMs: Date.now() - startedAt, maxWallMs: budgetLimits.maxWallMs, signal: deadline.signal,
+  }), validateAccess, () => { preflightBlocked = true; hitDimension ??= 'tokens'; });
+
   const history = scopedIds === undefined ? input.history ?? []
     : (input.history ?? []).map(({ question: previous }) => ({ question: previous, answer: '（省略历史回答）' }));
   let followUpRewrite: FollowUpRewrite | undefined;
@@ -876,13 +882,13 @@ export async function runAsk(
   const documentTools = { db: deps.db, config: cfg, pool, contextBudget,ragState,signal:deadline.signal,
     ...(validateScope === undefined ? {} : { validateScope }) };
   const retrieveTool = createRetrieveTool(documentTools);
-  // 可见范围按提问者算一次，交给工具用 —— 见 LiveToolDeps.scope 的注释：
+  // 在执行工具时按当前权限模板生成行过滤条件。
   // Agent 是绕过界面的第二条读路径，不在这一层过滤就等于没有过滤。
   const submissionsTool = createSubmissionsTool({
     db: deps.db,
     config: cfg,
     pool,
-    scope: submissionScope(input.user),
+    scope: () => submissionScope(input.user),
   });
   const datasetTool = createDatasetTool({ db: deps.db, config: cfg, pool });
 
@@ -942,6 +948,29 @@ export async function runAsk(
       createPeopleTool(deps.db, pool, input.user));
   }
 
+  for (const tool of queryTools) {
+    if (tool.name === INVESTIGATION_TOOL) continue;
+    const execute = tool.execute;
+    tool.execute = (id, args, signal, update) => {
+      const beforeSize = pool.size, beforeTokens = ragState.budget.usedTokens;
+      return retryRead(() => execute(id, args, signal, update), async () => {
+        await authorizeTool(deps.db, input.user, tool.name, deadline.signal);
+        await validateScope?.();
+        const dim = exhaustedDimension(budgetLimits, budgetUsage());
+        if (dim) {
+          hitDimension ??= dim;
+          throw new AppError('quota_exceeded', budgetBlockMessage(dim, budgetLimits));
+        }
+        if (beforeSize !== pool.size || beforeTokens !== ragState.budget.usedTokens) {
+          throw new AppError('upstream_unavailable', '工具已读取部分证据，请根据现有范围补查。');
+        }
+        queryCalls++;
+        allToolCalls++;
+        toolLog.push({ name: tool.name, ms: 0, isError: true, atMs: Date.now() - startedAt });
+      }, deadline.signal);
+    };
+  }
+
   const agent = new Agent({
     // 接口地址与 key 在这里注入（不是 provider 上）—— 见 stream.ts 的 ModelTransport。
     streamFn: createStreamFn(requestModels, deadline.signal, {
@@ -974,6 +1003,13 @@ export async function runAsk(
       tools: [...queryTools, submitTool] as AgentTool<any, any>[],
     },
     beforeToolCall: async (ctx): Promise<BeforeToolCallResult | undefined> => {
+      try {
+        await authorizeTool(deps.db, input.user, ctx.toolCall.name, deadline.signal);
+        await validateScope?.();
+      } catch (error) {
+        if (error instanceof AppError) sourceGuardError = error;
+        throw error;
+      }
       toolCallsSeenThisTurn += 1;
       allToolCalls += 1;
       // During repair, neither the answer nor the evidence pool may be rewritten.
@@ -984,6 +1020,30 @@ export async function runAsk(
       if (ctx.toolCall.name === REPAIR_QUOTES_TOOL) return { block: true, reason: '没有待补正的引用，请按现有证据提交答案。' };
       // 提交仍可越过查询预算；摘录可以补正一次。
       if (ctx.toolCall.name === SUBMIT_ANSWER_TOOL) {
+        const gap = nextGapRead(ragState, plan, pool);
+        const dim = exhaustedDimension(budgetLimits, budgetUsage());
+        if (gap && dim) hitDimension ??= dim;
+        if (gap && ragState.noGrowthReads < 2 && !dim && allToolCalls + 1 < budgetLimits.maxToolCalls) {
+          const read = queryTools.find(tool => tool.name === gap.tool)!;
+          await authorizeTool(deps.db, input.user, read.name, deadline.signal);
+          const id = 'gap-' + ctx.toolCall.id;
+          queryCalls++;
+          allToolCalls++;
+          admittedQueryIds.add(id);
+          supplementary.set(id, currentCoverage());
+          await handleEvent({ type: 'tool_execution_start', toolCallId: id, toolName: read.name, args: gap.args });
+          try {
+            const result = await read.execute(id, gap.args, deadline.signal);
+            if (gap.goalId) ragState.lastGap = gap.goalId;
+            await handleEvent({ type: 'tool_execution_end', toolCallId: id, toolName: read.name, result, isError: false });
+            const evidence = result.content.flatMap(c => c.type === 'text' ? [c.text] : []).join('\n');
+            return { block: true, reason: '已按缺口补读：' + gap.reason + '\n' + evidence + '\n请据此更新回答和引用。' };
+          } catch (error) {
+            await handleEvent({ type: 'tool_execution_end', toolCallId: id, toolName: read.name, result: {content: [], details: {}}, isError: true });
+            if (error instanceof AppError && error.code === 'permission_denied') sourceGuardError = error;
+            throw error;
+          }
+        }
         // Agent Core 已在调用本钩子前完成参数校验；使用校验后的 args。
         const args: unknown = ctx.args;
         if (quoteRepairAttempts === 0 && typeof args === 'object' && args !== null) {
@@ -1036,6 +1096,9 @@ export async function runAsk(
           reason: budgetBlockMessage(dim, budgetLimits),
         };
       }
+      if (ragState.noGrowthReads >= 2 && nextGapRead(ragState, plan, pool)) {
+        return { block: true, terminate: true, reason: NO_NEW_EVIDENCE };
+      }
       const requested = ctx.args as Record<string, unknown>;
       const requestedQuery = logQueryOf(requested).query;
       if (ctx.toolCall.name === INVESTIGATION_TOOL) return undefined;
@@ -1046,7 +1109,7 @@ export async function runAsk(
         return { block: true, reason: '该查询的证据已在本轮问题中给出。请复用现有证据；只有明确缺口才使用不同检索词补查。' };
       }
       if ([RETRIEVE_TOOL,RETRIEVE_EVIDENCE_TOOL].includes(ctx.toolCall.name)) {
-        if (documentQueries >= 2) {
+        if (documentQueries >= 2 && !nextGapRead(ragState, plan, pool)) {
           return { block: true, reason: '普通文档检索已用完首次检索和一轮补查。请提交已有结论，并说明还缺哪些依据。' };
         }
         if (lastDocumentQueryTurn === assistantTurns) {
@@ -1074,8 +1137,11 @@ export async function runAsk(
         return { context: { messages: ctx.context.messages, tools: [repairTool] as AgentTool<any, any>[] } };
       }
       const dim = exhaustedDimension(budgetLimits, budgetUsage());
+      if (ragState.noGrowthReads >= 2 && nextGapRead(ragState, plan, pool)) {
+        return { context: { messages: ctx.context.messages, tools: [submitTool] as AgentTool<any, any>[] } };
+      }
       if (dim === null) {
-        const available = documentQueries >= 2 ? queryTools.filter((tool) => ![RETRIEVE_TOOL,RETRIEVE_EVIDENCE_TOOL].includes(tool.name)) : queryTools;
+        const available = documentQueries >= 2 && !nextGapRead(ragState, plan, pool) ? queryTools.filter((tool) => ![RETRIEVE_TOOL,RETRIEVE_EVIDENCE_TOOL].includes(tool.name)) : queryTools;
         return { context: { messages: ctx.context.messages, tools: [...available, submitTool] } };
       }
       // **这里也要记 `hitDimension`** —— 这是"预算生效"的**另一条**路径。
@@ -1252,6 +1318,10 @@ export async function runAsk(
           if (typeof details.matchedCount === 'number') log.matchedCount = details.matchedCount;
         }
         toolLog.push(log);
+        if (isQueryDetails(details) && [RETRIEVE_TOOL, RETRIEVE_EVIDENCE_TOOL, READ_SECTION_TOOL, READ_DOCUMENT_TOOL, READ_PAPER_TOOL].includes(event.toolName)) {
+          const unfinished = nextGapRead(ragState, plan, pool);
+          ragState.noGrowthReads = !unfinished || details.newEvidenceIds.length || (isRetrieveDetails(details) && details.scopeAdvanced) ? 0 : Math.min(2, ragState.noGrowthReads + 1);
+        }
         // 四类查询工具都往证据池里加东西，所以"证据池多了几条"这个事件按
         // 公共的 details 形状判断，而不是逐个工具写分支 —— 将来再加一类
         // 查询工具时，这里不用改。
@@ -1388,6 +1458,7 @@ export async function runAsk(
       queryHistory.add(normalizeQuery(effectiveQuestion));
       (await handleEvent({ type: 'tool_execution_start', toolCallId: id, toolName: RETRIEVE_TOOL, args: {} }));
       try {
+        await authorizeTool(deps.db, input.user, RETRIEVE_TOOL, deadline.signal);
         const result = await retrieveTool.execute(id, args, deadline.signal);
         (await handleEvent({ type: 'tool_execution_end', toolCallId: id, toolName: RETRIEVE_TOOL, result, isError: false }));
         if (isQueryDetails(result.details)) markQueryEvidence(effectiveQuestion, RETRIEVE_TOOL, result.details.evidenceIds);
@@ -1406,8 +1477,7 @@ export async function runAsk(
       if(deps.db instanceof PgDatabase&&ragState.profile==='rag-v2')await assertRagSourcesCurrent(deps.db,ragState);
     await agent.prompt(agentPrompt);
     await agent.waitForIdle();
-    await validateScope?.();
-      if(deps.db instanceof PgDatabase&&ragState.profile==='rag-v2')await assertRagSourcesCurrent(deps.db,ragState);
+    await validateAccess();
   } catch (err) {
     failure = err;
   } finally {
@@ -1803,7 +1873,7 @@ export async function runAsk(
     });
   }
 
-  if (preflightBlocked) failure = undefined;
+  if (preflightBlocked || clientAborted || timedOut) failure = undefined;
   if (sourceGuardError !== undefined) failure = sourceGuardError;
   if (failure !== undefined) {
     const message = failure instanceof Error ? failure.message : String(failure);
@@ -1868,7 +1938,7 @@ export async function runAsk(
   }
 
   // ── 失败与超时 ─────────────────────────────────────────────
-  if (lastAssistant !== undefined && !preflightBlocked) {
+  if (lastAssistant !== undefined && !preflightBlocked && !timedOut) {
     const appError = toAppError(lastAssistant, model.contextWindow);
     if (appError !== null) {
       logRun(logId, {
@@ -2011,7 +2081,13 @@ export async function runAsk(
   statusEnd('verification', '核验回答与引用', Date.now() - verificationStarted);
   durationMs = Date.now() - startedAt;
 
-  const stopReason = hitDimension === null ? 'completed' : STOP_REASON_OF_DIMENSION[hitDimension];
+  const remainingGap = nextGapRead(ragState, plan, pool);
+  if (remainingGap) gaps = [...new Set([
+    ...gaps, remainingGap.reason, ...evidenceGoals(plan, pool).filter(g => !g.evidenceCount).map(g => g.question),
+  ])];
+  const stalled = remainingGap && ragState.noGrowthReads >= 2;
+  if (stalled) limits.push(NO_NEW_EVIDENCE);
+  const stopReason = hitDimension === null ? stalled ? 'no_new_evidence' : 'completed' : STOP_REASON_OF_DIMENSION[hitDimension];
   const deliveryStatus =
     gaps.length === 0 && verified.quoteChecks.failed === 0 && warnings.length === 0
       ? 'verified'

@@ -41,7 +41,7 @@ export interface RagDiagnostics {
  candidateOrders?:{rrf:{sourceId:string;unitId:string}[];ranked:{sourceId:string;unitId:string}[]};
  profileVersion:string;intent:RagIntent;actualRanking:'cross_encoder'|'rrf'|'rrf_fallback';rankingReason?:string;
  bm25Candidates:number;denseCandidates:number;fusedCandidates:number;rerankedCandidates:number;
- scopePartial:boolean;scopeCursor?:string;timings:Record<string,number>;
+ scopePartial:boolean;scopeMissingIndex?:boolean;scopeCursor?:string;timings:Record<string,number>;
  rerankWindows?:{unitId:string;start:number;end:number;pairTokens:number;truncated:boolean}[];
 }
 

@@ -99,6 +99,9 @@ export async function admitRun(
     const requestHash=thread?hash([originalHash,thread]):originalHash;
   const ragState=await admitRagState(db,question,consent);
   return (await withWriteTransaction(db, async () => {
+    if (db instanceof PgDatabase) await db.postgres.query(
+      'SELECT id FROM research_topics WHERE id=$1 AND owner_id=$2 FOR UPDATE', [topicId, user.id],
+    );
     const prior = (await db
       .prepare(
         "SELECT * FROM research_runs WHERE topic_id=? AND owner_id=? AND request_id=?",

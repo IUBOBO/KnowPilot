@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {checkKnowledgeSourcePages} from '../knowledge/source-list-check.ts';
+import {checkHomeLibrary} from '../me/home-library-check.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -9,7 +11,7 @@ import { applyPlatformUpgrades } from './platform-upgrades.ts';
 import { PgDatabase } from './pg-database.ts';
 import { findRepoRoot, loadConfig } from '../config.ts';
 import { createApp } from '../app.ts';
-import { createLabModels } from '../agent/models.ts';
+import { checkMemoryAccess, memoryMarker } from '../research/memory-access-check.ts';
 import { createSession, SESSION_COOKIE } from '../auth/session.ts';
 import { asWorkspaceUser } from './application.ts';
 import { createTopic, admitRun } from '../research/repo.ts';
@@ -60,7 +62,15 @@ try {
   assert.equal((await asWorkspaceUser(pg,member,'check-lab',()=>pg!.postgres.query('SELECT id FROM research_notes'))).length,1);
   const cookies=new Map<string,string>();
   for(const user of [admin,member])cookies.set(user.id,SESSION_COOKIE+'='+(await createSession(pg,{userId:user.id,now:new Date(),idleDays:1,maxDays:1,ip:null,userAgent:'synthetic'})).token);
-  const app=await createApp({db:pg,config:{...loadConfig(),repoRoot:root},models:createLabModels(),schemaVersion:61,startedAt:Date.now()});
+  const contexts: string[] = [];
+  const models = mockResearchModels({
+    onCall: context => { contexts.push(JSON.stringify(context)); },
+    toolCall: context => ({ name: 'submit_answer', arguments: {
+      answer: JSON.stringify(context).includes(memoryMarker) ? memoryMarker : '未找到可用条件',
+      quotes: [], evidence_gaps: [], limits: [], confidence_notes: [], conflicts: [],
+    } }),
+  });
+  const app=await createApp({db:pg,config:{...loadConfig(),repoRoot:root,dbPath:join(testRoot,'test-anchor.sqlite'),deepseekApiKey:'fixture-no-network'},models,schemaVersion:61,startedAt:Date.now()});
   const request=(path:string,who=admin.id,workspace='check-lab',method='GET',body?:unknown)=>app.request(path,{method,
    headers:{cookie:cookies.get(who)??'','x-knowpilot-workspace':workspace,'x-knowpilot-protocol':'2','content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
   assert.equal((await request('/api/v2/workspaces','')).status,401);
@@ -87,6 +97,9 @@ try {
   });
   assert.equal((await request('/api/v1/documents',member.id,beta)).status,404);
   await checkHistoryHttp(pg,admin,beta,request);
+  await checkMemoryAccess(pg,admin,member,'check-lab',beta,request,contexts);
+  await checkKnowledgeSourcePages(schema,'check-lab',beta,admin.id,(path,asPeer)=>request(path,asPeer?member.id:admin.id));
+  await checkHomeLibrary(schema,'check-lab',admin.id,asPeer=>request('/api/v1/me/overview?view=home',asPeer?member.id:admin.id));
   assert.equal((await request('/api/v2/workspaces/check-lab/members',member.id,'check-lab','POST',{username:'check-admin',role:'admin'})).status,403);
   const suspend=await request('/api/v2/workspaces/check-lab/members/check-member',admin.id,'check-lab','PATCH',{role:'member',status:'suspended',expectedRevision:1});assert.equal(suspend.status,200);
   assert.equal((await request('/api/v1/documents',member.id)).status,404);

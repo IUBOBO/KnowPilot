@@ -5,6 +5,11 @@ import { withWriteTransaction, type Db } from "../db/index.ts";
 import { assertRequestFits } from "../agent/request-preflight.ts";
 import { insertUsageEvent, type UsagePurpose } from "../usage/repo.ts";
 import { now } from "./repo.ts";
+export class ResearchBudgetExceeded extends AppError {
+  constructor(readonly reason: 'requests' | 'tokens' | 'wall', message: string) {
+    super('quota_exceeded', message);
+  }
+}
 export interface BudgetRow {
   max_tokens: number;
   max_requests: number;
@@ -33,14 +38,18 @@ export async function requestReservation(
       )
       .get(runId)) as { calls: number; tokens: number };
     if (used.calls >= b.max_requests)
-      throw new AppError("upstream_unavailable", "模型请求次数预算已用完。");
-    const reserved = assertRequestFits(context, {
-      spent: used.tokens,
-      maxTokens: b.max_tokens,
-      outputReserve,
-      elapsedMs: b.elapsed_ms + extraElapsed,
-      maxWallMs: b.max_wall_ms,
-    });
+      throw new ResearchBudgetExceeded("requests", "模型请求次数预算已用完。");
+    if (b.elapsed_ms + extraElapsed >= b.max_wall_ms)
+      throw new ResearchBudgetExceeded('wall', '本次任务时间预算已用完。');
+    let reserved: number;
+    try {
+      reserved = assertRequestFits(context, {
+        spent: used.tokens, maxTokens: b.max_tokens, outputReserve,
+      });
+    } catch (error) {
+      if (error instanceof AppError) throw new ResearchBudgetExceeded('tokens', error.message);
+      throw error;
+    }
     const id = randomUUID();
     (await db.prepare(
       "INSERT INTO research_requests(id,run_id,purpose,reserved_tokens,status,started_at) VALUES(?,?,?,?,'pending',?)",

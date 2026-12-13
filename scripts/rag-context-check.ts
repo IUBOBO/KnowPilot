@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile,writeFile} from 'node:fs/promises';
 import {createHash,randomUUID} from 'node:crypto';
-import {join,resolve} from 'node:path';
+import {join} from 'node:path';
 import {Value} from 'typebox/value';
 import {EvidenceBundleSchema,canonicalDocumentText,type DocumentIR,type RetrievalUnit,type RetrievalHitV2,type SourceRefV2} from '@knowpilot/shared';
 import {isolatedRagEnvironment} from './fixtures/rag/isolated.ts';
@@ -16,6 +16,9 @@ import {resolveEvidenceV3,resolveCanonicalQuote} from '../apps/server/src/retrie
 import {RagRunState} from '../apps/server/src/retrieval/run-state.ts';
 import {canonicalReadPlan} from '../apps/server/src/retrieval/read-plan.ts';
 import {snapshotBundle} from '../apps/server/src/retrieval/run-state.ts';
+import {EvidencePool} from '../apps/server/src/agent/evidence.ts';
+import {validEvidence} from '../apps/server/src/research/sources.ts';
+import {bundleQuoteReference} from '../apps/server/src/retrieval/quote-reference.ts';
 import {restoreRagBundle} from '../apps/server/src/agent/rag-knowledge.ts';
 const e=await isolatedRagEnvironment('context');
 const sha=(s:string)=>createHash('sha256').update(s).digest('hex');
@@ -36,6 +39,13 @@ try{
  const result=await e.under(()=>assembleEvidenceBundles(e.db,e.cfg,[hit],{ledger}));
  const bundle=result.bundles[0]!;assert.ok(Value.Check(EvidenceBundleSchema,bundle));assert.ok(bundle.text.includes('至少两人同行'));assert.ok(bundle.text.includes('值班教师在场'));assert.ok(bundle.text.includes('禁止独自操作'));assert.equal(bundle.coverage.state,'complete');assert.ok(bundle.reference.spans.some(s=>s.pageIndex===2)&&bundle.reference.spans.some(s=>s.pageIndex===3));
  assert.equal(bundle.reference.precision,'exact_region');assert.equal(bundle.reference.semanticSupport,'unverified');
+ const evidence=new EvidencePool().addBundle(bundle).evidence;
+ const [recovered]=await e.under(()=>validEvidence(e.db,e.user,[{...evidence,text:'checkpoint placeholder'}],undefined,e.cfg));
+ assert.ok(recovered?.kind==='knowledge'&&recovered.bundle);assert.equal(recovered.text,bundle.text);
+ const quote=bundleQuoteReference(recovered.bundle,exception.text);
+ assert.equal(quote.reference.quoteMatch,'matched');assert.ok(quote.reference.spans.every(s=>s.pageIndex===3));
+ assert.equal(bundleQuoteReference(recovered.bundle,'高压实验无需教师在场。').reference.quoteMatch,'unmatched');
+
  const repeat=await e.under(()=>assembleEvidenceBundles(e.db,e.cfg,[hit],{ledger}));assert.equal(repeat.tokens,0);assert.equal(repeat.bundles[0]!.text,'');assert.equal(repeat.coverage.state,'complete');
  const restored=new RunEvidenceBudget(24000,JSON.parse(JSON.stringify(ledger.snapshot())));assert.equal(restored.usedTokens,ledger.usedTokens);
  const exhausted=await e.under(()=>assembleEvidenceBundles(e.db,e.cfg,[hit],{maxTokens:20,ledger:new RunEvidenceBudget(100)}));assert.equal(exhausted.coverage.state,'partial');assert.ok(exhausted.bundles[0]!.coverage.nextCursor);assert.ok(exhausted.tokens<=20);

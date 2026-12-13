@@ -39,36 +39,37 @@
   color-scheme: light;
 
   /* 页面、内容、辅助和表单表面。导航保留品牌底色。 */
-  --bg: #f4f6f6;
-  --bg-sunk: #e9eeee;
+  --bg: #f3f5f6;
+  --bg-sunk: #e8edef;
   --surface: #ffffff;
-  --surface-2: #f0f3f5;
-  --sidebar: #eaf4f2;
+  --surface-2: #f6f8f9;
+  --sidebar: #ebf3f2;
   --field: #ffffff;
-  --line: #d9e2e7;
-  --line-strong: #bfcdd4;
-  --line-soft: #e6ecef;
+  --line: #dbe2e7;
+  --line-strong: #b9c6cc;
+  --line-soft: #e9eef1;
+  --ui-control-line: #798b96;
 
   /* 标题、正文、说明、小标签。重点、引用和真实命中各有独立用途。 */
-  --ink: #17212b;
-  --ink-2: #374151;
-  --ink-3: #536479;
-  --ink-4: #56667a;
-  --emphasis-ink: #173e73;
+  --ink: #16252d;
+  --ink-2: #344550;
+  --ink-3: #506370;
+  --ink-4: #586b78;
+  --emphasis-ink: #163e70;
   --emphasis-soft: #eaf1fa;
-  --citation-ink: #244e80;
-  --citation-line: #b0c4de;
-  --mark-bg: #f6e3b4;
-  --mark-ink: #6b4a10;
+  --citation-ink: #1f4d7a;
+  --citation-line: #aec2db;
+  --mark-bg: #f6e4b2;
+  --mark-ink: #5c3f0c;
   --reading-size: 1.0625rem;
   --reading-leading: 1.8;
-  --reading-measure: 68ch;
+  --reading-measure: 46em;
 
-  --accent: #087c82;
-  --accent-ink: #055e63;
-  --accent-hover: #06666b;
-  --accent-soft: #087c821a;
-  --accent-softer: #087c820d;
+  --accent: #07767c;
+  --accent-ink: #05585d;
+  --accent-hover: #055f64;
+  --accent-soft: #07767c1a;
+  --accent-softer: #07767c0e;
   --accent-contrast: #ffffff;
   --selection: #176b7529;
 
@@ -84,18 +85,23 @@
   --sub-info-ink: #245c87;
   --sub-info-soft: #e5f1fa;
 
-  --shadow-card: 0 1px 3px rgba(16, 48, 49, 0.04);
-  --shadow-pop: 0 16px 48px rgba(13, 41, 43, 0.16);
-  --shadow-raise: 0 6px 20px rgba(16, 28, 36, 0.08);
+  --shadow-card: 0 1px 2px rgb(16 36 42 / 4%);
+  --shadow-pop: 0 16px 40px rgb(13 33 38 / 14%);
+  --shadow-raise: 0 6px 18px rgb(16 32 40 / 7%);
+  --control-height: 2.5rem;
+  --compact-control-height: 2.125rem;
+  --radius-xs: 6px;
   --radius-sm: 8px;
-  --radius: 14px;
+  --radius: 12px;
+  --radius-lg: 16px;
+  --kp-reader-width: 420px;
   --raise: -1px;
   --t-fast: 120ms;
-  --t-base: 190ms;
-  --t-slow: 300ms;
+  --t-base: 160ms;
+  --t-slow: 220ms;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-  --font-sans: Inter, "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC",
+    "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas,
     "Liberation Mono", monospace;
 }
@@ -103,20 +109,21 @@
 [data-theme="dark"] {
   color-scheme: dark;
 
-  --bg: #12171d;
-  --bg-sunk: #18212a;
-  --surface: #1b232c;
-  --surface-2: #232f3b;
-  --sidebar: #142528;
-  --field: #232f3b;
-  --line: #354654;
-  --line-strong: #4a6072;
-  --line-soft: #2e3c4a;
+  --bg: #10161c;
+  --bg-sunk: #151d25;
+  --surface: #19222b;
+  --surface-2: #212c37;
+  --sidebar: #132225;
+  --field: #1e2833;
+  --line: #324250;
+  --line-strong: #465a6b;
+  --line-soft: #283542;
+  --ui-control-line: #6c8292;
 
-  --ink: #ecf2f8;
-  --ink-2: #cdd6e1;
-  --ink-3: #aab9ca;
-  --ink-4: #9babbf;
+  --ink: #ebf1f7;
+  --ink-2: #cbd5e0;
+  --ink-3: #a4b4c5;
+  --ink-4: #9bafbd;
   --emphasis-ink: #b7d4fa;
   --emphasis-soft: #25364d;
   --citation-ink: #c0daff;
@@ -124,12 +131,12 @@
   --mark-bg: #e9cc87;
   --mark-ink: #382707;
 
-  --accent: #58ccd0;
-  --accent-ink: #83dfdf;
-  --accent-hover: #83dfdf;
-  --accent-soft: #58ccd029;
-  --accent-softer: #58ccd019;
-  --accent-contrast: #103134;
+  --accent: #52c6ca;
+  --accent-ink: #7ee0e0;
+  --accent-hover: #7ee0e0;
+  --accent-soft: #52c6ca29;
+  --accent-softer: #52c6ca17;
+  --accent-contrast: #0d2c2f;
   --selection: #12ccd838;
 
   --ok: #73d5a7;
@@ -147,6 +154,13 @@
   --shadow-card: none;
   --shadow-pop: 0 16px 48px rgba(0, 0, 0, 0.42);
   --shadow-raise: 0 10px 28px #000000b3;
+}
+
+@media (max-width: 1279px) {
+  :root { --kp-reader-width: 360px; }
+}
+@media (min-width: 1600px) {
+  :root { --kp-reader-width: 480px; }
 }
 
 * { box-sizing: border-box; }
@@ -195,7 +209,7 @@ body {
   background: var(--bg);
   color: var(--ink-2);
   font-family: var(--font-sans);
-  font-size: 0.875rem; /* 14px */
+  font-size: 1rem;
   line-height: 1.7;
 }
 
@@ -217,8 +231,7 @@ a { color: inherit; text-decoration: none; }
 /* 侧栏固定在视口上：问答页的回答、文档列表都可能很长，
    滚到下面还要去够导航的话，切换页面得先滚回去。 */
 .sidebar {
-  width: 14.5rem; /* 232px */
-  flex: 0 0 14.5rem;
+  flex-shrink: 0;
   background: var(--sidebar);
   border-right: 1px solid var(--line);
   padding: 20px 14px 16px;
@@ -247,23 +260,6 @@ a { color: inherit; text-decoration: none; }
 }
 .brand { font-size: 0.9375rem; font-weight: 600; line-height: 1.35; margin: 0 0 2px; }
 .brand-sub { font-size: 0.75rem; color: var(--ink-3); margin: 0; }
-/* 版本号收成一枚安静的胶囊（「界面整理-new」§五.3）。
-   为什么不是普通文字：`v0.1` 这类短串跟在名字后面容易被读成名字的一部分
-   （"知识协作智能体 KnowPilot v0.1" 是一句话）；给它一层底色+圆角，
-   它就变成"一个附注标签"，而不是句子里的一个词。
-   字号仍随 .brand-sub（12px）—— 它是元信息不是正文，但**可点/可读的东西里没有它**，
-   所以不受"交互控件不得小于正文"那条约束。 */
-.brand-ver {
-  display: inline-block;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--bg-sunk);
-  border: 1px solid var(--line);
-  color: var(--ink-3);
-  font-size: 0.6875rem; /* 11px：胶囊里再小一档，靠留白维持可读 */
-  line-height: 1.6;
-  vertical-align: 1px;
-}
 
 /* ⌘K 入口（O10）。快捷键对不知道它的人等于不存在，所以侧栏要有一个
    看得见、点得到的入口；`kbd` 把当前平台的组合键直接写出来。 */
@@ -415,11 +411,6 @@ a { color: inherit; text-decoration: none; }
 }
 
 /* 侧栏底部：主题切换靠 margin-top:auto 顶到最下面，不随导航项数量浮动。 */
-.sidebar-foot {
-  margin-top: auto;
-  padding-top: 12px;
-  border-top: 1px solid var(--line-soft);
-}
 
 /* `.theme-toggle` 这一组规则在 2026-10-16 被 `.icon-btn` 取代（主题切换并入用户行，
    见文件下方 .icon-btn）。留空注释而不是删干净：它是**有意删除**的，
@@ -840,46 +831,6 @@ h1 {
   box-shadow: var(--shadow-card);
 }
 
-/* 【卡片 hover 抬起：只给"往外通的卡片"】
-   为什么不是所有 .card 都抬：抬起这个动作在界面上是一句承诺 ——
-   告诉人"这里可以点/可以进去"。整站 42 张卡片里大半是**表单卡**
-   （提问、上传、改配置、建账号），它们的主要动作在卡内的提交按钮上，
-   整片跟着鼠标抬起来、点下去却只聚焦到某一格，反而让人怀疑自己没点中。
-   所以判据收在"这张卡里有没有一个**通往别处**的入口"：链接（<a>）、
-   行内动作（.link-btn，如"刷新/查看全部"）、角落次要动作（.side-link，
-   如"查看原文/下载原件"）。
-   ★ 有意**不把裸 <button> 算进去**：提交按钮是"在原位做一件事"，
-   不是"去另一个地方"，拿它当抬起依据会把所有表单卡都染上。
-   用 :has() 而不是给 TSX 加一个 "is-clickable" 类：类名会随页面重构漂移
-   （被删掉、被复制到不该有的地方），而 :has() 直接盯着真实内容，
-   卡片里一旦没有可点的东西，效果自动消失 —— 判据不会说谎。
-   （vite.config.ts 没有设 build.target，:has() 原样透传给浏览器，不需要降级。）
-
-   为什么用 transform 而不是改 margin/padding：改盒模型的属性会触发重排，
-   hover 时整张列表要重新算一遍位置 —— 鼠标快速划过一排卡片会看到下面的
-   卡片跟着上下抖。transform 只重绘、不重排，动的是绘制层。
-
-   位移只有 1px（--raise）：卡片在列表里紧挨着，抬多了相邻卡片之间会互相
-   进入对方的视觉空间。配合阴影加深与描边微收，1px 足够被察觉。 */
-.card:has(a, .link-btn, .side-link) {
-  transition: transform var(--t-base) var(--ease-out), box-shadow var(--t-base) var(--ease-out),
-    border-color var(--t-base) var(--ease-out);
-}
-.card:has(a, .link-btn, .side-link):hover {
-  transform: translateY(var(--raise));
-  box-shadow: var(--shadow-raise);
-  /* 描边同时收紧一格。暗色下 --shadow-card 本来就是 none，影子那点变化
-     在深底上容易被吃掉，描边变亮才是暗色里真正看得见的那个信号；
-     亮色下这条是锦上添花。两个主题共用一个 token，不用分开写。 */
-  border-color: var(--line-strong);
-}
-
-/* 减弱动效时不抬起：位移本身就是"动"，而兜底只压时长（压到 0.01ms），
-   位移仍会发生一次 —— 对前庭敏感的用户来说，位移量比时长更难受。
-   这里显式取消位移，保留阴影与描边（静态的层次感不受影响）。 */
-@media (prefers-reduced-motion: reduce) {
-  .card:has(a, .link-btn, .side-link):hover { transform: none; }
-}
 .card h2 {
   display: flex;
   align-items: center;
@@ -1183,7 +1134,6 @@ button[type="submit"]:disabled:hover {
 .answer-notes .notice { margin: 0 0 8px; }
 
 /* 「来源」按钮 / 无引用说明，放在回答正文与反馈条之间。 */
-.answer-tools { margin: 12px 0 0; }
 
 /* 回答下方的「下一步」出口（O16）：描边按钮而不是主色实底 ——
    它是"没查到东西时的一条出路"，不是这一页的主操作。 */
@@ -1223,47 +1173,6 @@ button[type="submit"]:disabled:hover {
 /* ── 步骤时间线（O9）───────────────────────────────────────
    与附带说明同一套观感：一行摘要常驻、点开看明细。区别是它描述的是
    **运行过程**，不是回答内容，所以放在正文与「来源」之间。 */
-.step-timeline { margin: 12px 0 0; }
-.step-timeline > summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
-  cursor: pointer;
-  padding: 7px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  /* 摘要是一颗可点的控件，字号与正文同档。 */
-  font-size: 0.875rem;
-  font-weight: 500;
-  color: var(--ink-2);
-}
-.step-timeline > summary:hover { border-color: var(--line-strong); color: var(--ink); }
-.step-timeline[open] > summary { margin-bottom: 8px; }
-.step-list { list-style: none; margin: 0; padding: 0; }
-.step-list li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--line-soft);
-  font-size: 0.875rem;
-}
-.step-list li:last-child { border-bottom: none; }
-.step-time { color: var(--ink-3); font-size: 0.78125rem; min-width: 3.4em; }
-.step-label { font-weight: 500; }
-.step-dur { font-size: 0.8125rem; }
-
-.followup-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  font-size: 0.875rem;
-}
 
 /* ── 回答反馈：赞 / 踩（O5）─────────────────────────────────
    放在回答正文的最下方，用一条分隔线与正文分开：它评价的是**上面那一段**，
@@ -1572,23 +1481,25 @@ button[type="submit"]:disabled:hover {
    `auto-fit` + 下限 180px：窄屏自动落成 2 列 / 1 列，不需要额外断点。 */
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
   gap: 12px;
 }
 .stat-cell {
-  border: 1px solid var(--line);
+  min-width: 0;
+  border: 1px solid var(--line-soft);
   border-radius: var(--radius-sm);
   background: var(--surface-2);
   padding: 12px 14px;
 }
 .stat-label { font-size: 0.875rem; color: var(--ink-3); margin-bottom: 6px; }
 .stat-value {
-  font-size: 1.75rem;
-  font-weight: 600;
+  font-size: 1.5rem;
+  font-weight: 700;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
 }
+.stat-value.is-muted { color: var(--ink-3); }
 .stat-unit { font-size: 0.875rem; font-weight: 500; color: var(--ink-3); margin-left: 4px; }
 
 /* ── 首页「待我处理」（O14）──────────────────────────────────
@@ -1630,16 +1541,6 @@ a.workbench-item:hover { background: var(--surface-2); }
   color: var(--ink-4);
   font-variant-numeric: tabular-nums;
 }
-/* 三件都清零时不画三行 0，给一句结论 —— 空列表只是"这里没东西"，
-   这句话才回答"那我今天还要做什么"。 */
-.workbench-clear {
-  margin: 0;
-  padding: 14px 2px 10px;
-  font-size: 0.9375rem;
-  line-height: 1.7;
-  color: var(--ink-3);
-}
-.workbench-clear strong { color: var(--ink); font-weight: 600; }
 
 /* ── 表格 ───────────────────────────────────────────────── */
 
@@ -1746,15 +1647,8 @@ a.workbench-item:hover { background: var(--surface-2); }
 .hit-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 6px; }
 .hit-title { font-weight: 600; }
 .hit-path { margin: 0 0 8px; font-size: 0.75rem; color: var(--accent-ink); }
-.hit-snippet { margin: 0; font-size: 0.84375rem; line-height: 1.8; word-break: break-word; }
 
 /* 只在结果和证据的实际命中元素上应用。 */
-.hit-snippet mark {
-  background: var(--mark-bg);
-  color: var(--mark-ink);
-  border-radius: 3px;
-  padding: 0 2px;
-}
 
 /* ── 问答 ───────────────────────────────────────────────── */
 
@@ -1832,13 +1726,6 @@ a.workbench-item:hover { background: var(--surface-2); }
 
 /* 被引块在「查看原文」页里的高亮。整块描边而不是染背景：
    同页的其他块也要读，染背景会让人以为那是唯一有效的内容。 */
-.chunk-target {
-  border: 1px solid var(--accent);
-  background: var(--accent-softer);
-  border-radius: var(--radius);
-  padding: 14px 16px;
-  margin-bottom: 12px;
-}
 .chunk-neighbor {
   border-left: 2px solid var(--line);
   padding: 2px 0 2px 15px;
@@ -1930,7 +1817,6 @@ a.workbench-item:hover { background: var(--surface-2); }
 .ask-head .pill { margin-left: auto; flex: 0 0 auto; }
 .sub-journal { font-weight: 500; }
 .sub-meta,
-.sub-dates,
 .asset-meta,
 .asset-dates,
 .upload-meta,
@@ -1941,7 +1827,6 @@ a.workbench-item:hover { background: var(--surface-2); }
   color: var(--ink-2);
   word-break: break-word;
 }
-.sub-dates,
 .asset-dates,
 .upload-dates { color: var(--ink-3); }
 /* 未经核对的分区要显眼 —— 它可能来自联网搜索，没人核对过。
@@ -2043,7 +1928,6 @@ a.workbench-item:hover { background: var(--surface-2); }
   background: var(--line);
 }
 .timeline li:last-child::before { background: var(--accent); }
-.timeline-time { font-size: 0.75rem; color: var(--ink-4); margin-right: 4px; }
 
 /* ── 期刊分区库 ──────────────────────────────────────────── */
 /* 一行分区 = 「体系 年份 维度 档位 Top 备注 来源」一串并列信息。
@@ -2452,7 +2336,6 @@ button.danger:hover:not(:disabled) {
   gap: 14px;
 }
 .auth-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 2px; }
-.auth-title { font-size: 1rem; font-weight: 600; line-height: 1.35; margin: 0 0 2px; }
 /* 登录按钮要占满一行：它是这一页唯一的主操作，
    与表单里那种"跟输入框并排"的按钮不是一回事。 */
 .auth-submit { width: 100%; padding: 10px 12px; }
@@ -2475,15 +2358,6 @@ button.danger:hover:not(:disabled) {
    可读性底线要求"可点的东西有常驻迹象"——这里由**方形按钮的底色与描边（hover 时更明显）
    加上 `title` 气泡**承担，不是靠文字。若日后觉得"看不出那颗是退出"，
    把 title 换成常驻文字即可，别再改回三行。 */
-.sidebar-foot { display: flex; align-items: center; gap: 2px; }
-
-.sidebar-user {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  flex: 1 1 auto;
-  min-width: 0;
-}
 /* 圆形首字母头像。取显示名的第一个字（中文名就是一个姓），
    比引一个头像库或画 SVG 人像省事，而且**不会空**。 */
 .user-avatar {
@@ -2500,48 +2374,9 @@ button.danger:hover:not(:disabled) {
   font-size: 0.875rem;
   font-weight: 600;
 }
-/* 姓名与角色上下两行。min-width: 0 是给下面那条 ellipsis 用的 ——
-   没有它，flex 项不会缩，长名字会把两颗图标按钮顶出去。 */
-.sidebar-user-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
-.sidebar-user-name {
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--ink);
-  /* 显示名可能很长（比如"张三（遥感组）"），侧栏宽度固定 ——
-     截断而不是折行：折行会把这一行垫高，旁边两颗按钮也跟着错位。 */
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sidebar-user-role { font-size: 0.75rem; color: var(--ink-3); }
-.sidebar-user-err { margin: 4px 0 0; font-size: 0.75rem; color: var(--err-ink); }
 
 /* 侧栏底部的图标按钮（主题切换 / 退出）。方形、居中放一枚 15px 图标。
    常驻迹象来自 `--line` 描边：它们贴在侧栏底边，只有底色的话在亮色下几乎看不见。 */
-.icon-btn {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  background: transparent;
-  /* 描边**常驻**（不是 hover 才出现）。这两个按钮没有文字标签，
-     可点的迹象只剩"它被一个框住着"这一条 —— 而"可点的东西必须有常驻迹象"
-     是 2026-10-12 定下的底线。实测过一版透明描边：截图里两颗图标就是
-     两枚飘在侧栏底下的符号，看不出是按钮。 */
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  color: var(--ink-3);
-}
-.icon-btn:hover:not(:disabled) { background: var(--surface-2); border-color: var(--line-strong); color: var(--ink); }
-.icon-btn:disabled { opacity: 0.5; }
-/* 用户行里的「退出」要**贴着主题切换**，不能被推到文字后面去：
-   .sidebar-user 是 flex:1，里面是「头像 + 文字 + 退出」，默认退出紧跟文字，
-   于是两颗图标被文字隔开、看起来一个属于用户、一个属于侧栏。
-   `margin-left: auto` 把退出推到这一块的最右边，与隔壁的主题按钮凑成一组。 */
-.sidebar-user .icon-btn { margin-left: auto; }
 
 /* 右栏里的上传者。比标题更淡：它是注解，不是这一条的主体。 */
 .rail-by {
@@ -2823,9 +2658,7 @@ button.danger:hover:not(:disabled) {
   to { opacity: 1; transform: none; }
 }
 
-/* 减弱动效时不滑入：位移本身是"动"。全局那条兜底只把时长压到 0.01ms，
-   动画仍会跑完一次（只是快到看不见），位移照样发生一次 —— 与卡片抬起
-   （见 .card:has(...):hover 那条）同一个理由，所以这里显式取消。 */
+/* 系统启用减弱动效时，提示直接出现。 */
 @media (prefers-reduced-motion: reduce) {
   .toast { animation: none; }
 }
@@ -2876,7 +2709,7 @@ button.danger:hover:not(:disabled) {
   border-top: 0;
   border-bottom: 0;
   border-right: 0;
-  animation: drawer-in 180ms var(--ease-out);
+  animation: drawer-in var(--t-slow) var(--ease-out);
 }
 .dialog-drawer .drawer-lead {
   margin: 0 0 12px;
@@ -3042,7 +2875,6 @@ button.danger:hover:not(:disabled) {
   align-items: baseline;
   margin: 0 0 10px;
 }
-.kb-group-time { font-size: 0.8125rem; color: var(--ink-3); }
 /* 动作推到最右，与列表里状态标签推右是同一个手法：
    一眼就能把每一批的"能做什么"对齐着看下来。 */
 .kb-group-actions { margin-left: auto; }
@@ -3115,13 +2947,6 @@ button.danger:hover:not(:disabled) {
 /* 落库的说明：驳回原因，或"这次没能做冲突检测"的原因。
    用一道左侧竖线标成"附注"而不是知识正文；不上底色是因为它经常
    和冲突块前后脚出现，两块浅底挨着会让人以为是同一个东西。 */
-.kb-note {
-  margin: 8px 0 0;
-  padding-left: 9px;
-  border-left: 2px solid var(--line-strong);
-  font-size: 0.8125rem;
-  color: var(--ink-2);
-}
 
 /* 冲突块：装着"两条知识打架"的证据（对方摘录或全文）。
    用 warn 的浅底而不是描边：它是一段要读的文字，描边一圈会让它

@@ -18,7 +18,7 @@ export default function SourceMarkdown({ text, quote }: { text: string; quote?: 
   useEffect(() => scrollToSourceQuote(root.current), [text, quote]);
 
   function render(node: Node): ReactNode {
-    const children = 'children' in node
+    const children = node.type !== 'table' && 'children' in node
       ? node.children.map((child, i) => <Fragment key={i}>{render(child)}</Fragment>) : null;
     switch (node.type) {
       case 'root': return children;

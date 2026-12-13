@@ -38,6 +38,7 @@
     "verify-ledger-import": "node --import tsx src/ledger/ledger-check.ts",
     "verify-ledger-export": "node --import tsx src/ledger/export-check.ts",
     "verify-auth": "node --import tsx src/auth/auth-check.ts",
+    "verify-qq-gateway": "node --import tsx --test src/im/qq/gateway-check.mjs",
     "verify-knowledge": "node --import tsx src/knowledge/knowledge-check.ts",
     "verify-patrol": "node --import tsx src/patrol/patrol-check.ts",
     "verify-feedback": "node --import tsx src/feedback/feedback-check.ts",
@@ -87,6 +88,7 @@
     "@knowpilot/shared": "*",
     "@napi-rs/canvas": "^0.1.80",
     "@qdrant/js-client-rest": "1.20.0",
+    "@tencent-connect/qqbot-nodejs": "1.1.0",
     "@types/proper-lockfile": "^4.1.4",
     "exceljs": "^4.4.0",
     "hono": "^4.13.9",
@@ -103,6 +105,7 @@
     "@types/node": "^22.18.0",
     "@types/pg": "8.23.1",
     "tsx": "^4.23.15",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "ws": "8.23.1"
   }
 }

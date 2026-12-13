@@ -1,4 +1,5 @@
 import { Type, type Static } from 'typebox';
+import { KnowledgeAnswerSchema } from './knowledge-workflow.ts';
 import { PlatformIdSchema, PlatformRevisionSchema } from './platform-fields.ts';
 
 const job = {
@@ -23,3 +24,17 @@ export const KnowledgeJobReceiptV1Schema = Type.Union([
   }, { additionalProperties: false }),
 ]);
 export type KnowledgeJobReceiptV1 = Static<typeof KnowledgeJobReceiptV1Schema>;
+
+export const KnowledgeJobV2Schema = Type.Object({
+  id: PlatformIdSchema,
+  kind: Type.Enum(['wiki', 'faq', 'answer']),
+  status: Type.Enum(['queued', 'running', 'completed', 'failed', 'cancelled']),
+  progress: Type.Integer({minimum: 0, maximum: 100}),
+  cancelRequested: Type.Boolean(),
+  errorCode: Type.Union([Type.String(), Type.Null()]),
+  createdAt: Type.String(),
+  updatedAt: Type.String(),
+  result: Type.Union([KnowledgeAnswerSchema, Type.Object({proposalId: PlatformIdSchema}), Type.Null()]),
+}, {additionalProperties: false});
+export type KnowledgeJobV2 = Static<typeof KnowledgeJobV2Schema>;
+export type KnowledgeJobResponse = {version: 2; job: KnowledgeJobV2};

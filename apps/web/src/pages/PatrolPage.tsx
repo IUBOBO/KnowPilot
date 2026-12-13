@@ -18,7 +18,7 @@ import { apiGet, apiPatch, apiPost, isAbort, toApiError, type ApiError } from '.
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { EmptyState } from '../components/EmptyState.tsx';
 import { ErrorNotice } from '../components/ErrorNotice.tsx';
-import { SkeletonLines, SkeletonTable } from '../components/Skeleton.tsx';
+import { SkeletonTable } from '../components/Skeleton.tsx';
 import { useToast } from '../components/Toast.tsx';
 import { fmtDateTime } from '../format.ts';
 

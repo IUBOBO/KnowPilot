@@ -5,6 +5,7 @@ import { NavIcon } from '../../nav-icons.tsx';
 import { useAuth } from '../../auth.tsx';
 import { apiPost } from '../../api.ts';
 import { Modal } from '../../components/Modal.tsx';
+import { PageTitle } from '../../components/PageTitle.tsx';
 import { ImportDialog } from './ImportDialog.tsx';
 import { History } from './History.tsx';
 import { Conditions } from './Conditions.tsx';
@@ -38,7 +39,7 @@ function GrowthPage({ advice }: { advice: boolean }) {
   return (
     <section className="gr-workspace">
       <header className="page-head">
-        <h1>{title}</h1>
+        <PageTitle icon={advice ? 'experience' : 'docs'}>{title}</PageTitle>
         {!advice && people.length > 0 && (
           <button className="btn-primary gr-import-action" disabled={!selected} onClick={() => openImport(true)}>
             <NavIcon name="upload" />

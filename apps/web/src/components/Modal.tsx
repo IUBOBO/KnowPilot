@@ -22,6 +22,7 @@ export interface ModalProps {
   className?: string;
   open: boolean;
   title: string;
+  closeLabel?: string;
   onClose: () => void;
   /** 弹窗主体（通常是表单本体）。 */
   children: ReactNode;
@@ -60,12 +61,15 @@ function focusablesIn(root: HTMLElement | null): HTMLElement[] {
     ...root.querySelectorAll<HTMLElement>(
       'button:not([disabled]), [href], input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
     ),
-  ];
+  ].filter((element) => element.tabIndex >= 0 && !element.matches(':disabled') &&
+    !element.closest('[inert]') && element.getClientRects().length > 0 &&
+    getComputedStyle(element).visibility === 'visible');
 }
 
 export function Modal({
   open,
   title,
+  closeLabel,
   onClose,
   children,
   footer,
@@ -90,8 +94,9 @@ export function Modal({
     // 焦点停在第一个输入上，比停在"取消"或弹窗本身省一次 Tab。
     // 找不到输入才退回第一个可聚焦元素，再退回弹窗本体（tabIndex=-1）。
     const root = dialogRef.current;
-    const firstInput = root?.querySelector<HTMLElement>('input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled])');
-    (initialFocusTo?.current ?? firstInput ?? focusablesIn(root)[0] ?? root)?.focus();
+    const controls = focusablesIn(root);
+    const firstInput = controls.find((el) => el.matches('input, textarea, select'));
+    (initialFocusTo?.current ?? firstInput ?? controls[0] ?? root)?.focus();
     return () => {
       // 触发按钮可能已经随列表一起消失了（提交成功后那个块就没了），
       // 此时 focus() 打在游离节点上是空操作 —— 可接受：提示已经给出，
@@ -106,6 +111,7 @@ export function Modal({
     const onKeyDown = (event: KeyboardEvent) => {
       const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
       if (dialogs[dialogs.length - 1] !== dialogRef.current) return;
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') {
         if (document.querySelector('[data-ui-menu][data-state="open"]')) return;
         // An expanded combobox uses the first Escape to dismiss its own suggestions.
@@ -117,11 +123,20 @@ export function Modal({
       }
       if (event.key !== 'Tab') return;
       const list = focusablesIn(dialogRef.current);
-      if (list.length === 0) return;
+      if (list.length === 0) {
+        event.preventDefault();
+        dialogRef.current?.focus();
+        return;
+      }
       const first = list[0];
       const last = list[list.length - 1];
       if (first === undefined || last === undefined) return;
       const active = document.activeElement;
+      if (!dialogRef.current?.contains(active)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return;
+      }
       // 反向 Tab 在第一项上、正向 Tab 在最后一项上时，绕回另一头。
       if (event.shiftKey && (active === first || active === dialogRef.current)) {
         event.preventDefault();
@@ -138,6 +153,7 @@ export function Modal({
 
   if (!open) return null;
 
+  const heading = <h2 className="dialog-title" id={titleId}>{title}</h2>;
   return createPortal(
     <div
       className={variant === 'drawer' ? 'dialog-backdrop drawer-backdrop' : 'dialog-backdrop'}
@@ -163,9 +179,11 @@ export function Modal({
         ref={dialogRef}
         tabIndex={-1}
       >
-        <h2 className="dialog-title" id={titleId}>
-          {title}
-        </h2>
+        {closeLabel ? (
+          <header className="drawer-heading">{heading}
+            <button type="button" className="drawer-close" aria-label={closeLabel} onClick={onClose}>关闭</button>
+          </header>
+        ) : heading}
         <div className="dialog-body">{children}</div>
         {footer !== undefined && <div className="dialog-actions">{footer}</div>}
       </div>

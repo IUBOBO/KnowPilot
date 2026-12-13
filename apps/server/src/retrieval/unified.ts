@@ -1,7 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {Value} from 'typebox/value';
-import {AppError,RetrievalRequestV2Schema,SourceRefV2Schema,type RetrievalRequestV2,type RetrievalResultV2,type RetrievalHitV2,type SourceRefV2,type RagDiagnostics,type RagIntent} from '@knowpilot/shared';
+import {AppError,RetrievalRequestV2Schema,SourceRefV2Schema,type RetrievalResultV2,type RetrievalHitV2,type SourceRefV2,type RagDiagnostics,type RagIntent} from '@knowpilot/shared';
 import type {AppConfig} from '../config.ts';
 import {embeddingModelKey} from '../config.ts';
 import {PgDatabase} from '../db/pg-database.ts';
@@ -67,11 +67,13 @@ export async function retrieveUnified(db:PgDatabase,cfg:AppConfig,request:unknow
  const profile=options.profile??await workspaceRagProfile(db),scope=await authorizedSourceGroups(db,input,options),sources=scope.sources;
  const diag:RagDiagnostics={profileVersion:profile==='rag-v2'?RAG_PROFILE_VERSION:'legacy',intent:options.intent??'fact',actualRanking:'rrf',bm25Candidates:0,denseCandidates:0,fusedCandidates:0,rerankedCandidates:0,scopePartial:scope.partial,timings:{}};
  if(scope.cursor)diag.scopeCursor=scope.cursor;
+ if(scope.missingIndex)diag.scopeMissingIndex=true;
  const base={version:2 as const,queryId:randomUUID(),requestedStrategy:input.requestedStrategy,scopeRevision:hash([db.postgres.identity(),input.sourceIds,input.sourceRefs,options.authorizedSourceIds,sources.map(sourceKey)]),corpusVersion:hash(sources.map(sourceKey))};
  const finish=(result:RetrievalResultV2)=>{diag.timings['total']=performance.now()-started;options.onDiagnostics?.(diag);return result;};
  if(input.requestedStrategy==='structured')return finish({...base,state:'unavailable',actualStrategy:null,hits:[],diagnostics:['index_unavailable']});
  if(!sources.length)return finish(scope.missingIndex?{...base,state:'unavailable',actualStrategy:null,hits:[],diagnostics:['index_unavailable']}:{...base,state:'empty',actualStrategy:input.requestedStrategy,hits:[],diagnostics:[]});
  const vectors=options.vectors??vectorIndex(cfg),diagnostics=new Set<Diagnostic>();if(sources.some(s=>s.index_stale))diagnostics.add('index_stale');if(scope.partial)diagnostics.add('index_unavailable');
+ let pageFailed=false;
  let queryVector:Float32Array|undefined;
  if(input.requestedStrategy!=='keyword'){const t=performance.now();try{if(options.embedQuery)queryVector=await options.embedQuery(input.query);else if(isModelReady(cfg))queryVector=(await embedTexts(cfg,[input.query]))[0];}catch{diagnostics.add('vector_unavailable');}if(!queryVector)diagnostics.add('vector_unavailable');diag.timings['embedding']=performance.now()-t;}
  const routeLists={bm25:new Map<string,{id:string;score:number}[]>(),dense:new Map<string,{id:string;score:number}[]>()};let bm25Worked=false,denseWorked=false,requests=0,visited=0;
@@ -92,11 +94,14 @@ export async function retrieveUnified(db:PgDatabase,cfg:AppConfig,request:unknow
    const modes:Promise<boolean>[]=[];
    if(input.requestedStrategy!=='semantic'||!queryVector)modes.push(run('bm25',group));
    if(input.requestedStrategy!=='keyword'&&queryVector)modes.push(run('dense',denseEligible));
-   const outcomes=await Promise.all(modes);if(input.requestedStrategy==='semantic'&&!outcomes.some(Boolean))await run('bm25',group);
+   const outcomes=await Promise.all(modes);if(input.requestedStrategy==='semantic'&&!outcomes.some(Boolean))outcomes.push(await run('bm25',group));
+   if(!outcomes.some(Boolean))pageFailed=true;
   }
   visited+=size;
  }
  options.signal?.throwIfAborted();
+ // A failed shard must be retried at this page's start, even when another shard returned evidence.
+ if(pageFailed){diag.scopePartial=true;diag.scopeCursor=options.scopeAfter??'';}
  if(!bm25Worked&&!denseWorked)return finish({...base,state:'unavailable',actualStrategy:null,hits:[],diagnostics:[...diagnostics,'index_unavailable']});
  const routes={bm25:mergeCollectionRanks(routeLists.bm25),dense:mergeCollectionRanks(routeLists.dense)};diag.bm25Candidates=routes.bm25.length;diag.denseCandidates=routes.dense.length;
  const pointIds=[...new Set([...routes.bm25,...routes.dense].map(h=>h.id))],allowed=new Set(sources.map(sourceKey));

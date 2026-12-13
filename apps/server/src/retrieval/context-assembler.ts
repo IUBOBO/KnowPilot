@@ -14,6 +14,8 @@ interface Wanted{range:SourceRange;role:Role;required:boolean;priority:number}
 interface Prepared{bundle:EvidenceBundle;ir?:DocumentIR;wanted:Wanted[];required:SourceRange[];field?:{key:string;text:string;prefixEnd:number;nodeId:string};legacy:boolean}
 export interface AssembleOptions{intent?:RagIntent;maxTokens?:number;ledger?:RunEvidenceBudget;authorizedSourceIds?:readonly string[];signal?:AbortSignal;allowFullDocument?:boolean;
  legacyMode?:'section'|'document';
+ /** A zero-hit follow-up names the missing query while earlier readable evidence stays available. */
+ followUpQuery?:string;
  /** Only host-generated read plans may set these ranges. Never bind HTTP/model input here. */
  readPlan?:{ranges:SourceRange[];required:SourceRange[];scope:EvidenceCoverage['scope'];scopeId:string}}
 const hash=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
@@ -104,5 +106,6 @@ export async function assembleEvidenceBundles(db:PgDatabase,cfg:AppConfig,hits:r
   options.signal?.throwIfAborted();await readSourceRef(db,b.source);
  }
  const bundles=prepared.map(p=>p.bundle),partial=!bundles.length||bundles.some(b=>b.coverage.state==='partial')||(options.intent==='comparison'&&new Set(bundles.map(b=>b.source.sourceId)).size<2);
- return {bundles,ledger,tokens:max-remaining,countType:'estimated' as const,requirements:prepared.flatMap(p=>[{source:p.bundle.source,parseId:p.ir?.parseId??'fields',ranges:p.required,scope:p.bundle.coverage.scope}]),coverage:{state:partial?'partial' as const:'complete' as const,scope:options.intent==='comparison'?'selected_documents' as const:'relevant_context' as const,readNodeIds:bundles.flatMap(b=>b.coverage.readNodeIds),missing:[...bundles.flatMap(b=>b.coverage.missing),...(!bundles.length?['没有可核对资料']:[]),...(options.intent==='comparison'&&new Set(bundles.map(b=>b.source.sourceId)).size<2?['尚未读取至少两份比较资料']:[])]}};
+ const emptyGap=options.followUpQuery?`补查「${options.followUpQuery}」未找到可核对的原文。`:'没有可核对资料';
+ return {bundles,ledger,tokens:max-remaining,countType:'estimated' as const,requirements:prepared.flatMap(p=>[{source:p.bundle.source,parseId:p.ir?.parseId??'fields',ranges:p.required,scope:p.bundle.coverage.scope}]),coverage:{state:partial?'partial' as const:'complete' as const,scope:options.intent==='comparison'?'selected_documents' as const:'relevant_context' as const,readNodeIds:bundles.flatMap(b=>b.coverage.readNodeIds),missing:[...bundles.flatMap(b=>b.coverage.missing),...(!bundles.length?[emptyGap]:[]),...(options.intent==='comparison'&&new Set(bundles.map(b=>b.source.sourceId)).size<2?['尚未读取至少两份比较资料']:[])]}};
 }

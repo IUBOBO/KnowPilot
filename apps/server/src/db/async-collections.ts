@@ -12,7 +12,3 @@ export async function everyAsync<T>(values: readonly T[], predicate: (value:T,in
   for(let i=0;i<values.length;i++) if(!await predicate(values[i]!,i,values)) return false;
   return true;
 }
-export async function findAsync<T>(values: readonly T[], predicate: (value:T,index:number,array:readonly T[]) => unknown): Promise<T|undefined> {
-  for(let i=0;i<values.length;i++) if(await predicate(values[i]!,i,values)) return values[i];
-  return undefined;
-}

@@ -12,7 +12,6 @@ import { openCliApplicationDb } from '../db/application.ts';
  *   "跑完才发现库被动了"的意外。
  */
 import { loadConfig } from '../config.ts';
-import { openDb } from '../db/index.ts';
 import { countUserQuotas, listRules, listTasks } from './repo.ts';
 import { reconcile } from './scan.ts';
 

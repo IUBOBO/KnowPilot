@@ -44,7 +44,7 @@ try {
     assert.equal((await get('legacy', '')).status, 401);
     assert.equal((await get('missing')).status, 404);
     const unsafe = await get('unsafe');
-    assert.equal(unsafe.status, 500);
+    assert.equal(unsafe.status, 403);
     assert(unsafe.headers.get('x-request-id'));
     assert(!(await unsafe.text()).includes(root));
     const form = new FormData();

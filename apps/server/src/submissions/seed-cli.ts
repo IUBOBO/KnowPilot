@@ -6,7 +6,6 @@ import { openCliApplicationDb } from '../db/application.ts';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadConfig } from '../config.ts';
-import { openDb } from '../db/index.ts';
 import { importSeed, readSeedFile } from './seed/import.ts';
 
 async function main(): Promise<void> {

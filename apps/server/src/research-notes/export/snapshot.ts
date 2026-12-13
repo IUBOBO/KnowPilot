@@ -16,11 +16,11 @@ export async function collectNoteExport(db: Db, owner: AuthUser, noteId: string)
       const record = (await readCitationCount.get(run.runId, owner.id)) as { citation_count: number } | undefined;
       return { run, expected: record?.citation_count };
     })));
-    const restricted = runs.some(({ run, expected }) => expected === undefined || expected > run.sources.length ||
+    const restricted = runs.some(({ run, expected }) => run.question === undefined || expected === undefined || expected > run.sources.length ||
       run.sources.some((source) => source.status !== 'available'));
     const sources = (await Promise.all(runs.map(async ({ run, expected }, index) => {
       const round = '第 ' + String(index + 1) + ' 轮';
-      if (expected === undefined) return [round + '：问答记录已失效或无权访问'];
+      if (run.question === undefined || expected === undefined) return [round + '：问答记录已失效或无权访问'];
       const missing = expected > run.sources.length ? [round + '：部分引用记录缺失，无法核验'] : [];
       if (run.sources.length === 0) return missing.length > 0 ? missing : [round + '：本轮未保留可核验来源'];
       return [...missing, ...(await Promise.all(run.sources.map(async (source) => {

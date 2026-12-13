@@ -1,9 +1,11 @@
+import { researchInputsCurrent, type RunInputs } from '../research/provenance.ts';
+import { everyAsync } from '../db/async-collections.ts';
 import { cursorColumn } from '../db/dialect.ts';
 import { withWriteTransaction } from '../db/index.ts';
 import { randomUUID } from 'node:crypto';
 import {
   AppError, NOTE_RUN_LIMIT, RECORD_TYPES,
-  type CreateResearchNote, type EvidenceLocator, type NoteRunInput, type NoteRunMode,
+  type AuthUser, type CreateResearchNote, type EvidenceLocator, type NoteRunInput, type NoteRunMode,
   type ResearchNoteSummary, type TraceCitationRef, type TraceRecordEvidence, type UpdateResearchNote,
 } from '@knowpilot/shared';
 import type { Db } from '../db/index.ts';
@@ -34,15 +36,27 @@ function summary(row: Omit<NoteRow, 'body'>): ResearchNoteSummary {
     revision: row.revision, createdAt: row.created_at, updatedAt: row.updated_at };
 }
 
-export async function listResearchNotes(db: Db, owner: string, query: string, limit: number, offset: number) {
+export async function listResearchNotes(db: Db, user: AuthUser, query: string, limit: number, offset: number) {
   const rows = (await db.prepare(`
     SELECT id,title,tags_json,revision,created_at,updated_at FROM research_notes
      WHERE owner_id = ? AND (
       ? = '' OR instr(lower(title), lower(?)) > 0 OR instr(lower(body), lower(?)) > 0 OR
       EXISTS (SELECT 1 FROM json_each(tags_json) WHERE instr(lower(value), lower(?)) > 0)
      ) ORDER BY updated_at DESC, id LIMIT ? OFFSET ?`)
-    .all(owner, query, query, query, query, limit + 1, offset)) as Omit<NoteRow, 'body'>[];
-  return { items: rows.slice(0, limit).map(summary), nextOffset: rows.length > limit ? offset + limit : null };
+    .all(user.id, query, query, query, query, limit + 1, offset)) as Omit<NoteRow, 'body'>[];
+  const page = rows.slice(0, limit);
+  const links = await db.prepare(`
+    SELECT n.note_id,r.id,r.owner_id,r.topic_id,r.updated_at,r.projection_json,r.evidence_json
+    FROM research_note_runs n JOIN research_runs r ON r.id=n.run_id
+    WHERE n.note_id IN (SELECT value FROM json_each(?))`)
+    .all(JSON.stringify(page.map(row => row.id))) as unknown as (RunInputs & {note_id:string})[];
+  const items = [];
+  for (const row of page) {
+    const current = await everyAsync(links.filter(link => link.note_id === row.id), run => researchInputsCurrent(db, user, run));
+    if (current) items.push(summary(row));
+    else if (!query) items.push({...summary(row), title: '研究笔记来源核对', tags: []});
+  }
+  return { items, nextOffset: rows.length > limit ? offset + limit : null };
 }
 
 async function requireOwned(db: Db, owner: string, id: string): Promise<NoteRow> {

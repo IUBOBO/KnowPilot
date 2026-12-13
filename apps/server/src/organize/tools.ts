@@ -14,7 +14,7 @@
  */
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { Type, type Static } from '../agent/tool-schema.ts';
+import { Type } from '../agent/tool-schema.ts';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 import { ORGANIZE_LIST_LIMIT, ORGANIZE_MAX_DEPTH, type OrganizePlan } from '@knowpilot/shared';
 import { AppError } from '@knowpilot/shared';
@@ -123,10 +123,6 @@ const SubmitPlanParams = Type.Object({
     { description: '整理规则清单，按顺序应用。' },
   ),
 });
-
-export type ListDirArgs = Static<typeof ListDirParams>;
-export type ReadFileArgs = Static<typeof ReadFileParams>;
-export type SubmitPlanArgs = Static<typeof SubmitPlanParams>;
 
 export interface ListDirDetails {
   path: string;

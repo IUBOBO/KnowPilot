@@ -11,8 +11,9 @@
  *
  * 三项都**没有权限就不查**，返回 null 由界面说明原因；不要用 0 冒充。
  */
-import type { MeKnowledgeSummary, MePendingSummary } from '@knowpilot/shared';
+import type { HomeLibraryItem, HomeLibrarySummary, MeKnowledgeSummary, MePendingSummary } from '@knowpilot/shared';
 import type { Db } from '../db/index.ts';
+import { PgDatabase } from '../db/pg-database.ts';
 
 export interface MePendingScope {
   canSubmitKnowledge: boolean;
@@ -62,5 +63,74 @@ export async function knowledgeSummary(db: Db, model: string): Promise<MeKnowled
       'SELECT COUNT(DISTINCT chunk_id) AS n FROM chunk_embeddings WHERE model = ?',
       model,
     )),
+  };
+}
+
+export async function homeLibrary(db: Db, userId: string): Promise<HomeLibrarySummary> {
+  type Row = HomeLibraryItem & { total: number };
+  let rows: Row[];
+  if (db instanceof PgDatabase) {
+    // Sources are RLS-scoped. An upload has only a document row until its first
+    // version is staged. Include it in recent activity immediately. The count
+    // follows the full library, where it appears once staging completes.
+    rows = await db.postgres.query<Row>(`
+      WITH visible AS (
+        SELECT id, updated_at, 'source' AS target FROM platform_sources WHERE state <> 'deleted'
+        UNION ALL
+        SELECT d.id, d.created_at::timestamptz, 'document' FROM documents d
+        WHERE d.uploaded_by = $1 AND NOT EXISTS (SELECT 1 FROM platform_sources s WHERE s.id = d.id)
+          AND NOT EXISTS (SELECT 1 FROM document_deletion_requests r WHERE r.document_id = d.id)
+      ), recent AS (
+        SELECT *, count(*) FILTER (WHERE target = 'source') OVER () AS total
+        FROM visible ORDER BY updated_at DESC, id LIMIT 3
+      )
+      SELECT r.total, r.id, r.target, coalesce(s.title, d.title) AS title,
+        CASE WHEN s.state = 'withdrawn' THEN 'withdrawn'
+          WHEN s.state = 'published' AND active.generation IS NOT NULL THEN
+            CASE WHEN knowpilot.source_is_grounded(s.id, s.current_revision) THEN 'ready' ELSE 'review' END
+          WHEN ix.status = 'failed' THEN 'failed'
+          WHEN s.pending_generation IS NOT NULL THEN 'processing'
+          WHEN s.id IS NOT NULL THEN 'unavailable'
+          WHEN j.status IN ('QUEUED','PROCESSING','INDEXING') THEN 'processing'
+          WHEN j.status = 'FAILED' OR d.status = 'failed' THEN 'failed'
+          WHEN j.status = 'COMPLETED' THEN 'review'
+          WHEN d.status = 'uploaded' THEN 'processing' ELSE 'unavailable' END AS status,
+        CASE WHEN ix.status = 'failed' THEN CASE ix.error_code
+          WHEN 'actor_revoked' THEN '发起处理的账号已失去权限。'
+          WHEN 'model_unavailable' THEN '处理这份资料所需的模型暂时不可用。'
+          WHEN 'retry_exhausted' THEN '多次重试后仍未能完成处理。'
+          ELSE '系统未能把这份资料加入检索。' END
+          ELSE coalesce(j.error, d.ingest_note) END AS "failureReason"
+      FROM recent r
+      LEFT JOIN platform_sources s ON r.target = 'source' AND s.id = r.id
+      LEFT JOIN index_outbox active ON active.generation = s.active_generation
+        AND active.revision = s.current_revision AND active.status = 'completed'
+      LEFT JOIN index_outbox ix ON ix.generation = s.pending_generation
+      LEFT JOIN documents d ON r.target = 'document' AND d.id = r.id
+      LEFT JOIN document_ingest_jobs j ON j.document_id = d.id
+      ORDER BY r.updated_at DESC, r.id`, [userId]);
+  } else {
+    // The legacy library shares documents directly and supports keyword search.
+    rows = db.prepare(`
+      WITH recent AS (
+        SELECT d.*, count(*) OVER () AS total FROM documents d
+        WHERE NOT EXISTS (SELECT 1 FROM document_deletion_requests r WHERE r.document_id = d.id)
+        ORDER BY d.created_at DESC, d.id LIMIT 3
+      )
+      SELECT d.total, d.id, d.title, 'document' AS target,
+        CASE WHEN d.status = 'ready' AND EXISTS (SELECT 1 FROM doc_chunks c WHERE c.doc_id = d.id) THEN 'ready'
+          WHEN j.status IN ('QUEUED','PROCESSING','INDEXING') THEN 'processing'
+          WHEN j.status = 'FAILED' OR d.status = 'failed' THEN 'failed'
+          WHEN d.status = 'uploaded' THEN 'processing' ELSE 'unavailable' END AS status,
+        coalesce(CASE WHEN d.uploaded_by = ? THEN j.error END, d.ingest_note) AS failureReason
+      FROM recent d LEFT JOIN document_ingest_jobs j ON j.document_id = d.id
+      ORDER BY d.created_at DESC, d.id`).all(userId) as unknown as Row[];
+  }
+  return {
+    total: rows[0]?.total ?? 0,
+    collection: db instanceof PgDatabase ? 'sources' : 'documents',
+    recent: rows.map(({id, title, target, status, failureReason}) => ({
+      id, title, target, status, failureReason: status === 'failed' ? failureReason : null,
+    })),
   };
 }

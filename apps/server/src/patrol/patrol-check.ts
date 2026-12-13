@@ -11,7 +11,7 @@
  *   这一类**跨层**的行为，只调 repo 是测不出权限闸门那一段的。
  */
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DAY_MS, type AdminUsageResponse } from '@knowpilot/shared';

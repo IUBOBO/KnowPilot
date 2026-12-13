@@ -17,7 +17,6 @@ import { withWriteTransaction } from '../db/index.ts';
  *   那是语义问题不是结构问题。换模型时只能靠人明确说一句"全部重算"。
  */
 import { embeddingModelKey, loadConfig } from '../config.ts';
-import { openDb } from '../db/index.ts';
 import { EMBED_DIM, embedTexts, isModelReady } from './embed.ts';
 import { findById } from './repo.ts';
 import { countEmbeddings, invalidateVectorCache, saveEmbeddings } from './vector.ts';

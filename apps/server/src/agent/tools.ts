@@ -210,6 +210,8 @@ export interface RetrieveDetails extends QueryDetails {
   hitCount: number;
   /** Set only when the tool reached the search service and got results. */
   searched: boolean;
+  /** The authorized source cursor advanced, even if this page yielded no evidence. */
+  scopeAdvanced?: boolean;
   lookup?: import('@knowpilot/shared').AskProcessLookup;
   /** Safe telemetry from the actual retrieval response, for the process and Trace views. */
   ranking?: { mode: 'rerank' | 'rrf'; candidates: number; fallback: boolean; ms?: number };

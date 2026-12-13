@@ -204,15 +204,3 @@ export function expandRules(root: string, plan: OrganizePlan): ExpandedPlan {
 
   return { preview, moves, mkdirs };
 }
-
-/**
- * 一个相对路径解析成绝对路径，并过一遍越界判据。
- *
- * 执行端拼路径只走这一个口子 —— 与 `normalizeRule` 里那道判断同一份实现，
- * 所以"预览时判定合法、执行时又判定合法"不会因为两处写法不同而出现分叉。
- */
-export function resolveInside(root: string, rel: string, what: string): string {
-  const abs = join(root, rel);
-  assertInsideDir(root, abs, what);
-  return abs;
-}

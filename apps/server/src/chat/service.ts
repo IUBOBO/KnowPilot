@@ -1,7 +1,10 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {Value} from 'typebox/value';
-import {AppError,hasPermission,KnowledgeAnswerSchema,ResolveChatSchema,ImportQuickChatSchema,type ResolveChat,type ChatTurnResult,type ChatHistoryItem,type AuthUser,RECORD_TYPES,type AskResponse,type TraceCitationRef,type Citation,type KnowledgeAnswer} from '@knowpilot/shared';
-import type {PgDatabase} from '../db/pg-database.ts';
+import {AppError,sourceRefKey,hasPermission,KnowledgeAnswerSchema,ResolveChatSchema,ImportQuickChatSchema,type ResolveChat,type ChatTurnResult,type ChatHistoryItem,type AuthUser,RECORD_TYPES,type AskResponse,type TraceCitationRef,type Citation,type KnowledgeAnswer} from '@knowpilot/shared';
+import { researchInputsCurrent } from '../research/provenance.ts';
+import type { ResearchRun } from '../research/repo.ts';
+import type { Db } from '../db/index.ts';
+import {PgDatabase} from '../db/pg-database.ts';
 import {withWriteTransaction} from '../db/index.ts';
 import type {AppConfig} from '../config.ts';
 import {answerKnowledge} from '../knowledge/faq.ts';
@@ -135,6 +138,17 @@ export async function legacyResponse(db:PgDatabase,cfg:AppConfig,user:AuthUser,r
  }catch{return null;}
 }
 
+export async function publicResearchResponse(db: Db, cfg: AppConfig, user: AuthUser, run: ResearchRun) {
+  const stored = responseOf(run);
+  if (!stored) return null;
+  const authorized = db instanceof PgDatabase ? await legacyResponse(db, cfg, user, stored) : stored;
+  if (!authorized) return null;
+  const historical = new Set(authorized.answer.citations.flatMap(c =>
+    c.sourceType === 'knowledge' && c.evidenceReference?.historical ? [sourceRefKey(c.source)] : []));
+  if (!await researchInputsCurrent(db, user, run, cfg.codeRoots, historical)) return null;
+  return historical.size ? authorized : stored;
+}
+
 async function legacySummaryReadable(db:PgDatabase,cfg:AppConfig,user:AuthUser,id:string,citationCount:number):Promise<boolean>{
  if(!citationCount)return true;
  try{const trace=(await db.postgres.query<{citation_map_json:string}>('SELECT citation_map_json FROM ask_run_traces WHERE run_id=$1',[id]))[0];
@@ -168,7 +182,7 @@ export async function readChatHistory(db:PgDatabase,cfg:AppConfig,user:AuthUser,
   const job=(await db.postgres.query<{input:{question:string};result:unknown;status:string}>("SELECT input,result,status FROM platform_jobs WHERE id=$1 AND kind='answer'",[id]))[0];if(!job)throw new AppError('not_found','历史任务不存在。');return {version:2,kind,question:job.input.question,status:job.status,answer:await readableAnswer(db,job.result,true)};
  }
  if(kind==='research'){
-  const run=await runFor(db,user.id,id),stored=responseOf(run),response=stored?await legacyResponse(db,cfg,user,stored):null;
+  const run=await runFor(db,user.id,id),stored=responseOf(run),response=await publicResearchResponse(db,cfg,user,run);
   const link=(await db.postgres.query<{thread_id:string}>("SELECT thread_id FROM chat_turns WHERE id=$1 AND answer->>'format'='topic-session-v1'",[id]))[0];
   return {version:2,kind,question:run.question,status:run.status,topicId:run.topic_id,...(link?{threadId:link.thread_id}:{}),runId:run.id,response,text:response?.answer.answer??(stored?changed.text:'该研究任务尚未完成。'),notice:stored&&!response?'来源已变化，已保留原运行记录。':''};
  }

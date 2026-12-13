@@ -7,8 +7,10 @@ import type {AppConfig} from '../../config.ts';
 import {answerKnowledge} from '../../knowledge/faq.ts';
 import {readSourceRef,type UnifiedRetrievalOptions} from '../../retrieval/unified.ts';
 import {qqCredentials,QqTransport} from './credentials.ts';
-type Event={id:string;channel_id:string;workspace_id:string;owner_id:string|null;audience:'private'|'group';sender_id:string;target_id:string;message_id:string;content:string;occurred_at:string;lease_token:string;lease_until:string};
-type Channel={id:string;revision:number;enabled:boolean;outbound_enabled:boolean;public_url:string|null;urls_approved:boolean};
+import {shortGroupAnswer} from './group-answer.ts';
+type TransportMode='websocket'|'webhook';
+type Event={id:string;channel_id:string;workspace_id:string;owner_id:string|null;transport:TransportMode;audience:'private'|'group';sender_id:string;target_id:string;message_id:string;content:string;occurred_at:string;lease_token:string;lease_until:string};
+type Channel={id:string;revision:number;enabled:boolean;outbound_enabled:boolean;transport:TransportMode;public_url:string|null;urls_approved:boolean};
 type Scope={source_ids:string[];revision:number;enabled:boolean};
 type Binding={owner_id:string;active:boolean;revision:number};
 export function qqShortAnswer(answer:KnowledgeAnswer):string{
@@ -20,28 +22,53 @@ export function qqShortAnswer(answer:KnowledgeAnswer):string{
 export async function processQqEvent(db:PgDatabase,cfg:AppConfig,id:string,token:string,transport=new QqTransport(),options:UnifiedRetrievalOptions={}){
  const event=(await db.postgres.query<Event&Record<string,unknown>>('SELECT * FROM qq_inbox WHERE id=$1 AND lease_token=$2 AND status=\'processing\'',[id,token]))[0];if(!event)return;
  const channel=(await db.postgres.query<Channel&Record<string,unknown>>('SELECT * FROM qq_channels WHERE id=$1',[event.channel_id]))[0];if(!channel)throw new Error('Channel missing');
+ const websocketGroup = event.transport === 'websocket';
+ if (event.transport !== channel.transport || (websocketGroup && (event.audience !== 'group' || event.owner_id !== null))) {
+  throw new AppError('permission_denied','渠道接收方式已变化。');
+ }
  const getBinding=async()=>(await db.postgres.query<Binding&Record<string,unknown>>('SELECT owner_id,active,revision FROM qq_bindings WHERE channel_id=$1 AND platform_id=$2',[channel.id,event.sender_id]))[0];
  const binding=event.owner_id?await getBinding():undefined;
  const getScope=async()=>(await db.postgres.query<Scope&Record<string,unknown>>('SELECT source_ids,revision,enabled FROM qq_group_scopes WHERE channel_id=$1 AND group_openid=$2',[channel.id,event.target_id]))[0];
  const scope=event.audience==='group'?await getScope():undefined;
+ if (websocketGroup && (!scope?.enabled || !scope.source_ids.length)) {
+  throw new AppError('permission_denied','本群的资料授权已撤销。');
+ }
  const command=event.content.replace(/^\s*<@!?[A-Za-z0-9_]+>\s*/u,'').trim();
  let answer:KnowledgeAnswer;
  const bind=/^\/绑定\s+([A-Fa-f0-9]{16})(?![\s\S])/.exec(command);
  if(bind&&event.audience==='private'){
   const accepted=(await db.postgres.query<{ok:boolean}>('SELECT knowpilot.present_qq_binding($1,$2,$3) AS ok',[channel.id,createHash('sha256').update(bind[1]!.toUpperCase()).digest('hex'),event.sender_id]))[0]?.ok;
   answer={version:2,mode:'evidence_only',text:accepted?'已收到绑定请求，请返回 KnowPilot 确认 QQ 身份和私聊投递权限。':'绑定码已失效或已使用，请回到 KnowPilot 获取新的绑定码。',citations:[],diagnostics:[]};
- }else if(!binding?.active||binding.owner_id!==event.owner_id){
+ }else if(!websocketGroup&&(!binding?.active||binding.owner_id!==event.owner_id)){
   answer={version:2,mode:'evidence_only',text:'请先在 KnowPilot 的「QQ 机器人」页面获取绑定码，私聊发送 /绑定 绑定码，再返回站内确认。绑定完成后才能查询资料。',citations:[],diagnostics:[]};
  }else if(event.audience==='group'&&(!scope?.enabled||!scope.source_ids.length)){
   answer={version:2,mode:'evidence_only',text:'本群尚未获准使用知识资料。请组内管理员在 KnowPilot 配置本群资料白名单。',citations:[],diagnostics:[]};
  }else{
   const [question,...provided]=command.split(/\n条件[:：]/u);const conditions=provided.join('\n').split(/[\n；;]/u).map(c=>c.trim()).filter(Boolean);
-  answer=await answerKnowledge(db,cfg,question?.slice(0,2000)??'',undefined,conditions,{...options,...(event.audience==='group'?{publicOnly:true,authorizedSourceIds:scope!.source_ids}:{})});
+  if (websocketGroup && (!question?.trim() || question.length > 2000 || conditions.some(c => c.length > 200))) {
+   answer={version:2,mode:'evidence_only',text:'请 @ 我并写下一个具体问题（最多 2000 字，单条条件最多 200 字）。',citations:[],diagnostics:[]};
+  }else{
+   const query = question?.slice(0,2000) ?? '';
+   const retrieval: UnifiedRetrievalOptions = {...options};
+   if (event.audience === 'group') {
+    retrieval.publicOnly = true;
+    retrieval.authorizedSourceIds = scope?.source_ids ?? [];
+   }
+   if (websocketGroup) retrieval.evidenceProtocol = 3;
+   answer = await answerKnowledge(db, cfg, query, undefined, conditions, retrieval);
+   if (websocketGroup) {
+    const remaining = Math.min(Date.parse(event.lease_until), Date.parse(event.occurred_at) + 300000) - Date.now() - 10000;
+    answer = await shortGroupAnswer(answer, command, cfg.qqLocalModel, remaining);
+   }
+  }
  }
- const deliveryId=randomUUID();let content=qqShortAnswer(answer);
- const link=channel.urls_approved&&channel.public_url?channel.public_url.replace(/\/$/u,'')+'/workbench?receipt='+deliveryId:undefined;
- content+='\n范围：'+(event.audience==='group'?'本群白名单内、当前仍有效的资料。':'本人在当前课题组可访问的资料。');
- content+=link?'\n详情（需登录）：'+link:'\n站内查询回执：'+deliveryId;
+ const deliveryId=randomUUID();
+ let content=answer.text;
+ if(!websocketGroup){
+  const link=channel.urls_approved&&channel.public_url?channel.public_url.replace(/\/$/u,'')+'/workbench?receipt='+deliveryId:undefined;
+  content=qqShortAnswer(answer)+'\n范围：'+(event.audience==='group'?'本群白名单内、当前仍有效的资料。':'本人在当前课题组可访问的资料。');
+  content+=link?'\n详情（需登录）：'+link:'\n站内查询回执：'+deliveryId;
+ }
  await db.postgres.query(`INSERT INTO qq_deliveries(id,inbox_id,workspace_id,owner_id,channel_id,answer,content,policy_revision,channel_revision,binding_revision)
   VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10) ON CONFLICT(inbox_id) DO NOTHING`,[deliveryId,id,event.workspace_id,event.owner_id,channel.id,JSON.stringify(answer),content,scope?.revision??null,channel.revision,binding?.revision??null]);
  const own=(await db.postgres.query<{id:string;status:string}>('SELECT id,status FROM qq_deliveries WHERE inbox_id=$1',[id]))[0];if(!own||own.id!==deliveryId||own.status!=='prepared')return;
@@ -49,9 +76,9 @@ export async function processQqEvent(db:PgDatabase,cfg:AppConfig,id:string,token
   if(Date.now()-Date.parse(event!.occurred_at)>300000||Date.parse(event!.occurred_at)>Date.now()+60000)throw new AppError('invalid_argument','QQ 回复窗口已失效。');
   const current=(await db.postgres.query<Channel&Record<string,unknown>>('SELECT * FROM qq_channels WHERE id=$1',[channel!.id]))[0];
   const live=await db.postgres.query('SELECT id FROM qq_inbox WHERE id=$1 AND lease_token=$2 AND status=\'processing\' AND lease_until>now()',[id,token]);
-  if(!live.length||!current?.enabled||!current.outbound_enabled||current.revision!==channel!.revision)throw new AppError('permission_denied','QQ 渠道权限已变化。');
+  if(!live.length||!current?.enabled||!current.outbound_enabled||current.revision!==channel!.revision||current.transport!==event!.transport)throw new AppError('permission_denied','QQ 渠道权限已变化。');
   if(binding){const fresh=await getBinding();if(!fresh?.active||fresh.owner_id!==event!.owner_id||fresh.revision!==binding.revision)throw new AppError('permission_denied','QQ 绑定已变化。');}
-  if(event!.audience==='group'&&answer.citations.length){const fresh=await getScope();if(!fresh?.enabled||fresh.revision!==scope?.revision)throw new AppError('permission_denied','群范围已变化。');for(const c of answer.citations){if(!fresh.source_ids.includes(c.source.sourceId)||!(await db.postgres.query<{ok:boolean}>('SELECT knowpilot.source_group_readable($1) AS ok',[c.source.sourceId]))[0]?.ok)throw new AppError('permission_denied','群资料范围已变化。');}}
+  if(event!.audience==='group'&&(websocketGroup||answer.citations.length)){const fresh=await getScope();if(!fresh?.enabled||fresh.revision!==scope?.revision)throw new AppError('permission_denied','群范围已变化。');for(const c of answer.citations){if(!fresh.source_ids.includes(c.source.sourceId)||!(await db.postgres.query<{ok:boolean}>('SELECT knowpilot.source_group_readable($1) AS ok',[c.source.sourceId]))[0]?.ok)throw new AppError('permission_denied','群资料范围已变化。');}}
   for(const c of answer.citations)await readSourceRef(db,c.source);
  }
  const credentials=await qqCredentials(cfg,channel.id);if(!credentials)throw new Error('Credentials unavailable');

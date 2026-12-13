@@ -42,6 +42,27 @@ export interface MeKnowledgeSummary {
   embedded: number;
 }
 
+export type HomeLibraryItem = {
+  id: string;
+  title: string;
+  target: 'source' | 'document';
+  status: 'ready' | 'processing' | 'failed' | 'review' | 'withdrawn' | 'unavailable';
+  failureReason: string | null;
+};
+
+export interface HomeLibrarySummary {
+  /** Visible entries in the full library. Recent activity also includes uploads awaiting admission. */
+  total: number;
+  collection: 'sources' | 'documents';
+  recent: readonly HomeLibraryItem[];
+}
+
+export interface HomeOverviewResponse {
+  askRecords: readonly AskRecord[];
+  pending: MePendingSummary;
+  library: HomeLibrarySummary | null;
+}
+
 export interface MeOverviewResponse {
   /**
    * 我最近登记的投稿。**strictly 我自己的** —— 不含公共历史数据。

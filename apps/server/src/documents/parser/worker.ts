@@ -12,7 +12,6 @@ export interface ParserEvent {state:string;code?:string;rssBytes?:number}
 export class ParserFailure extends AppError{
  constructor(readonly reason:string,message:string){super('upstream_unavailable',message);}
 }
-export const PARSER_VERSION='2.156.0';
 export function parserResourceState(availableBytes=freemem()):'ready'|'resource_wait'{return availableBytes>=4*1024**3?'ready':'resource_wait';}
 export function parserPaths(cfg:AppConfig){return {python:process.env['RAG_PARSER_PYTHON']??'E:/tool/venvs/knowpilot-docling-2.156.0/Scripts/python.exe',modelRoot:process.env['RAG_PARSER_MODEL_ROOT']??'E:/tool/models/docling/2.156.0',worker:join(cfg.repoRoot,'services/document-parser/worker.py')};}
 async function sha(path:string){const h=createHash('sha256');for await(const data of createReadStream(path))h.update(data);return h.digest('hex');}

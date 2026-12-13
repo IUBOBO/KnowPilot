@@ -49,7 +49,7 @@ try {
   const role = (await db.query<{rolsuper:boolean;rolbypassrls:boolean; owns:boolean}>(`SELECT r.rolsuper,r.rolbypassrls,
    EXISTS(SELECT 1 FROM pg_class c WHERE c.relowner=r.oid AND c.relname='platform_sources') AS owns FROM pg_roles r WHERE rolname=current_user`))[0]!;
   assert.equal(role.rolsuper,false); assert.equal(role.rolbypassrls,false); assert.equal(role.owns,false);
-  assert.deepEqual(db.query('SELECT id FROM platform_sources'),[]);
+  assert.deepEqual(await db.query('SELECT id FROM platform_sources'),[]);
   await assert.rejects(db.query("INSERT INTO platform_sources(id,workspace_id,kind,owner_id,title) VALUES('test-forged','test-wa','wiki','test-a','x')"));
   const a=await context('test-a'), b=await context('test-b'), a2=await context('test-a2','test-wa');
   await assert.rejects(context('test-a','test-wb'));
@@ -60,7 +60,7 @@ try {
       assert.deepEqual(rows.map(r=>r.id),i%2?['test-private','test-sa']:['test-sb']);
     });
   }));
-  assert.deepEqual(db.query('SELECT id FROM platform_sources'),[]);
+  assert.deepEqual(await db.query('SELECT id FROM platform_sources'),[]);
   assert.deepEqual(await db.withIdentity(a2,()=>db.query<{id:string}>('SELECT id FROM platform_sources')), [{id:'test-sa'}]);
   await owner.query("UPDATE resource_grants SET revoked_at=NULL WHERE id='test-share'");
   assert.equal((await db.withIdentity(b,()=>db.query("SELECT id FROM platform_sources WHERE id='test-sa'"))).length,1);
